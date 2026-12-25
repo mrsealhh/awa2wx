@@ -7,7 +7,7 @@
     <div class="hero">
         <text class="eyebrow">awa2wx · C# code-behind component</text>
         <div class="title">@Title</div>
-        <text class="summary">@Summary</text>
+        <text class="summary">@SummaryText()</text>
     </div>
 
     <div class="composer">
@@ -18,12 +18,12 @@
     <div class="toolbar">
         @foreach (var f in Filters)
         {
-            <div class="@f.ActiveClass" @onclick="SetFilter(f.Kind)">@f.Label (@f.Count)</div>
+            <div class="@ChipClass(f)" @onclick="() => SetFilter(f.Kind)">@ChipLabel(f)</div>
         }
         <div class="chip" @onclick="ClearDone">清理已完成</div>
     </div>
 
-    @if (!HasNotes)
+    @if (ShowEmpty())
     {
         <div class="empty">还没有记录。写一条试试：<text class="mono">修图表 #bug !2</text></div>
     }
@@ -31,12 +31,16 @@
     {
         @foreach (var n in VisibleNotes)
         {
-            <div @key="n.Id" class="@n.RowClass">
-                <div class="note-main" @onclick="Toggle(n.Id)">
+            <div @key="n.Id" class="@NoteRowClass(n)">
+                <div class="note-main" @onclick="() => Toggle(n.Id)">
                     <div class="note-title">@n.Title</div>
-                    <div class="note-meta">@n.Meta</div>
+                    <div class="note-meta">@NoteMeta(n)</div>
                 </div>
-                <div class="@n.PriorityClass">P@(n.Priority)</div>
+                <div class="@PriorityClass(n.Priority)">@PriorityTag(n.Priority)</div>
+                @if (n.Priority >= 2)
+                {
+                    <text class="hot">重点</text>
+                }
             </div>
         }
     }
@@ -78,20 +82,26 @@
     int _nextId = 1;
 
     public string Title => "Field Notes";
-    public string Summary
-    {
-        get
-        {
-            int active = _notes.Count(n => !n.Done);
-            var sb = new StringBuilder();
-            sb.Append(_notes.Count);
-            sb.Append(" 条记录 · ");
-            sb.Append(active);
-            sb.Append(" 条未完成");
-            return sb.ToString();
-        }
-    }
     public bool HasNotes => _notes.Count > 0;
+
+    // C# template expressions: these helpers are invoked from .awaui markup.
+    string SummaryText()
+    {
+        int active = _notes.Count(n => !n.Done);
+        var sb = new StringBuilder();
+        sb.Append(_notes.Count);
+        sb.Append(" 条记录 · ");
+        sb.Append(active);
+        sb.Append(" 条未完成");
+        return sb.ToString();
+    }
+    bool ShowEmpty() => _notes.Count == 0;
+    static string ChipClass(FilterView f) => f.Active ? "chip active" : "chip";
+    static string ChipLabel(FilterView f) => f.Label + " (" + f.Count + ")";
+    static string NoteRowClass(NoteView n) => n.Done ? "note done" : "note";
+    static string NoteMeta(NoteView n) => n.Meta;
+    static string PriorityClass(int priority) => "priority p" + priority;
+    static string PriorityTag(int priority) => "P" + priority;
     public string Footer => "启动于 " + _startedAt.ToString("HH:mm:ss") + " · 当前筛选：" + FilterLabel(_filterKind);
 
     public List<NoteView> VisibleNotes

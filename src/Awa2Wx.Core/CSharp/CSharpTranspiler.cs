@@ -1,0 +1,375 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Awa2Wx.Core.CSharp;
+
+/// <summary>
+/// Experimental restricted C# -> JavaScript transpiler (v0.3).
+/// Compiles plain C# classes / records / structs / enums / static classes into a CommonJS module
+/// that runs on the Awa2Wx csharp-runtime.js helper library. Unsupported C# constructs fail loudly.
+/// </summary>
+public static class CSharpTranspiler
+{
+    private static readonly Lazy<IReadOnlyList<MetadataReference>> References = new(LoadReferences, isThreadSafe: true);
+
+    public static CSharpCompileResult Compile(string source, CSharpTranspileOptions? options = null)
+    {
+        return Compile(new[] { new CSharpSourceFile("Input.cs", source) }, options);
+    }
+
+    public static CSharpCompileResult Compile(IReadOnlyList<CSharpSourceFile> sources, CSharpTranspileOptions? options = null)
+    {
+        if (sources.Count == 0) throw new CompileException("No C# source files were provided.");
+        options ??= new CSharpTranspileOptions();
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview, DocumentationMode.None, SourceCodeKind.Regular);
+        var trees = new List<SyntaxTree>();
+        foreach (CSharpSourceFile source in sources)
+        {
+            SyntaxTree tree = CSharpSyntaxTree.ParseText(source.Text, parseOptions, source.Path, Encoding.UTF8);
+            var syntaxErrors = tree.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+            if (syntaxErrors.Count > 0)
+            {
+                throw new CompileException("C# syntax error: " + FormatDiagnostic(syntaxErrors[0]));
+            }
+            trees.Add(tree);
+        }
+
+        CSharpCompilation compilation = CSharpCompilation.Create(
+            "Awa2WxUserCode",
+            trees,
+            References.Value,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: false, nullableContextOptions: NullableContextOptions.Disable));
+
+        var semanticErrors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+        if (semanticErrors.Count > 0)
+        {
+            string details = string.Join("; ", semanticErrors.Take(5).Select(FormatDiagnostic));
+            throw new CompileException("C# compile error: " + details);
+        }
+
+        var ctx = new TranspileContext(compilation, trees);
+        foreach (SyntaxTree tree in trees)
+        {
+            SemanticModel model = compilation.GetSemanticModel(tree);
+            ctx.Models[tree] = model;
+            SyntaxNode root = tree.GetRoot();
+            if (root.DescendantNodes().OfType<GlobalStatementSyntax>().Any())
+            {
+                throw new CompileException($"Top-level statements are not supported in '{tree.FilePath}'. Put logic in classes/methods.");
+            }
+            foreach (MemberDeclarationSyntax member in root.ChildNodes().OfType<MemberDeclarationSyntax>())
+            {
+                CollectTypes(member, ctx);
+            }
+        }
+        if (ctx.SourceTypes.Count == 0)
+        {
+            throw new CompileException("No classes, records, structs or enums were found in the C# sources.");
+        }
+
+        // JS name allocation + conflict detection.
+        foreach (INamedTypeSymbol type in ctx.SourceTypes)
+        {
+            string jsName = JsNames.Identifier(type.Name);
+            if (ctx.JsNamesBySimple.TryGetValue(jsName, out INamedTypeSymbol? existing) && !SymbolEqualityComparer.Default.Equals(existing, type))
+            {
+                throw new CompileException($"C# types '{existing.ToDisplayString()}' and '{type.ToDisplayString()}' share the simple name '{type.Name}'. Rename one of them (namespaces are flattened in JS).");
+            }
+            ctx.JsNamesBySimple[jsName] = type;
+            ctx.TypeJsNames[type] = jsName;
+        }
+
+        ValidateBaseTypes(ctx);
+
+        var metadata = new List<CSharpTypeMetadata>();
+        foreach (INamedTypeSymbol type in ctx.SourceTypes)
+        {
+            metadata.Add(BuildMetadata(ctx, type));
+        }
+        var emitter = new CSharpEmitter(ctx, metadata);
+        string code = emitter.EmitModule(options);
+
+        return new CSharpCompileResult
+        {
+            JsModule = options.RuntimeRequire,
+            Code = code,
+            Types = metadata,
+            TypeNames = new HashSet<string>(metadata.Select(m => m.FullName), StringComparer.Ordinal),
+        };
+    }
+
+    private static void CollectTypes(MemberDeclarationSyntax member, TranspileContext ctx)
+    {
+        if (member is BaseNamespaceDeclarationSyntax ns)
+        {
+            foreach (MemberDeclarationSyntax child in ns.Members) CollectTypes(child, ctx);
+            return;
+        }
+        if (member is BaseTypeDeclarationSyntax typeDecl)
+        {
+            SemanticModel model = ctx.Models[typeDecl.SyntaxTree];
+            if (model.GetDeclaredSymbol(typeDecl) is not INamedTypeSymbol symbol) return;
+            if (symbol.ContainingType != null)
+            {
+                throw new CompileException($"Nested type '{symbol.ToDisplayString()}' is not supported yet (line {GetLine(typeDecl)}).");
+            }
+            if (symbol.TypeKind is TypeKind.Class or TypeKind.Struct or TypeKind.Enum)
+            {
+                if (!ctx.SourceTypes.Contains(symbol, SymbolEqualityComparer.Default)) ctx.SourceTypes.Add(symbol);
+            }
+            else if (symbol.TypeKind == TypeKind.Interface)
+            {
+                // Interfaces carry no runtime code in the current subset; ignore.
+            }
+            else
+            {
+                throw new CompileException($"Type kind '{symbol.TypeKind}' ('{symbol.Name}') is not supported yet.");
+            }
+            return;
+        }
+        if (member is DelegateDeclarationSyntax)
+        {
+            // Delegates map to JS functions; no codegen needed at declaration time.
+            return;
+        }
+        if (member is GlobalStatementSyntax)
+        {
+            throw new CompileException("Top-level statements are not supported.");
+        }
+    }
+
+    private static void ValidateBaseTypes(TranspileContext ctx)
+    {
+        foreach (INamedTypeSymbol type in ctx.SourceTypes)
+        {
+            if (type.TypeKind != TypeKind.Class) continue;
+            INamedTypeSymbol? baseType = type.BaseType;
+            if (baseType == null) continue;
+            string full = baseType.ToDisplayString();
+            if (baseType.SpecialType == SpecialType.System_Object || full == "System.ValueType") continue;
+            if (!ctx.SourceTypes.Contains(baseType, SymbolEqualityComparer.Default))
+            {
+                throw new CompileException($"Type '{type.ToDisplayString()}' inherits external base type '{full}', which is not supported yet. Only classes defined in the compiled sources can be inherited.");
+            }
+        }
+    }
+
+    private static CSharpTypeMetadata BuildMetadata(TranspileContext ctx, INamedTypeSymbol type)
+    {
+        string jsName = ctx.TypeJsNames[type];
+        var viewMembers = new List<string>();
+        var methods = new List<CSharpMethodMetadata>();
+        if (type.TypeKind != TypeKind.Enum)
+        {
+            CollectViewMembers(type, ctx, viewMembers);
+            CollectMethodMetadata(type, ctx, methods);
+        }
+        bool hasParameterless = HasParameterlessConstructor(type, ctx);
+        return new CSharpTypeMetadata
+        {
+            FullName = GetFullName(type),
+            JsName = jsName,
+            Kind = type.TypeKind == TypeKind.Enum ? "enum" : type.IsStatic ? "staticClass" : type.IsRecord ? "record" : type.TypeKind == TypeKind.Struct ? "struct" : "class",
+            IsStatic = type.IsStatic,
+            ViewMembers = viewMembers,
+            Methods = methods,
+            HasParameterlessConstructor = hasParameterless,
+        };
+    }
+
+    private static void CollectViewMembers(INamedTypeSymbol type, TranspileContext ctx, List<string> into)
+    {
+        var chain = new List<INamedTypeSymbol>();
+        for (INamedTypeSymbol? t = type; t != null; t = t.BaseType)
+        {
+            if (!ctx.SourceTypes.Contains(t, SymbolEqualityComparer.Default)) break;
+            chain.Insert(0, t);
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (INamedTypeSymbol t in chain)
+        {
+            foreach (ISymbol member in t.GetMembers())
+            {
+                string? name = null;
+                if (member is IFieldSymbol field && field.DeclaredAccessibility == Accessibility.Public && !field.IsStatic && !field.IsConst && !field.IsImplicitlyDeclared)
+                {
+                    name = field.Name;
+                }
+                else if (member is IPropertySymbol property && property.DeclaredAccessibility == Accessibility.Public && !property.IsStatic && !property.IsIndexer && property.GetMethod != null)
+                {
+                    name = property.Name;
+                }
+                if (name != null && seen.Add(name))
+                {
+                    into.Add(JsNames.Identifier(name));
+                }
+            }
+        }
+    }
+
+    private static void CollectMethodMetadata(INamedTypeSymbol type, TranspileContext ctx, List<CSharpMethodMetadata> into)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var overloads = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (INamedTypeSymbol? t = type; t != null; t = t.BaseType)
+        {
+            if (!ctx.SourceTypes.Contains(t, SymbolEqualityComparer.Default)) break;
+            foreach (IMethodSymbol method in t.GetMembers().OfType<IMethodSymbol>())
+            {
+                if (method.MethodKind != MethodKind.Ordinary || method.DeclaredAccessibility != Accessibility.Public || method.IsStatic || method.IsGenericMethod || method.IsImplicitlyDeclared)
+                {
+                    continue;
+                }
+                if (method.Name is "ToString" or "Equals" or "GetHashCode" or "GetType" or "Finalize") continue;
+                if (method.Parameters.Any(p => p.RefKind != RefKind.None)) continue;
+                overloads[method.Name] = overloads.TryGetValue(method.Name, out int c) ? c + 1 : 1;
+                if (seen.Add(method.Name))
+                {
+                    into.Add(new CSharpMethodMetadata(
+                        JsNames.Identifier(method.Name),
+                        method.Parameters.Select(p => SimpleTypeName(p.Type)).ToList()));
+                }
+            }
+        }
+        foreach (var pair in overloads)
+        {
+            if (pair.Value > 1)
+            {
+                throw new CompileException($"Overloaded method '{type.Name}.{pair.Key}' is not supported yet (JS classes cannot overload by parameter types).");
+            }
+        }
+    }
+
+    private static bool HasParameterlessConstructor(INamedTypeSymbol type, TranspileContext ctx)
+    {
+        if (type.IsStatic || type.TypeKind == TypeKind.Enum) return false;
+        var explicitCtors = type.InstanceConstructors.Where(c => !c.IsImplicitlyDeclared).ToList();
+        if (explicitCtors.Count > 0) return explicitCtors.Any(c => c.Parameters.Length == 0);
+        // Record with positional parameters has an implicit constructor with those parameters only.
+        var recordDecl = type.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<RecordDeclarationSyntax>().FirstOrDefault();
+        if (recordDecl?.ParameterList != null) return recordDecl.ParameterList.Parameters.Count == 0;
+        // Struct always has an implicit parameterless constructor in C#.
+        return true;
+    }
+
+    public static string GetFullName(INamedTypeSymbol type)
+    {
+        return type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+    }
+
+    public static string SimpleTypeName(ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType != SpecialType.None)
+        {
+            type = named.OriginalDefinition;
+        }
+        switch (type.SpecialType)
+        {
+            case SpecialType.System_String: return "string";
+            case SpecialType.System_Boolean: return "bool";
+            case SpecialType.System_Int32: return "int";
+            case SpecialType.System_Int64: return "long";
+            case SpecialType.System_Int16: return "short";
+            case SpecialType.System_Byte: return "byte";
+            case SpecialType.System_Double: return "double";
+            case SpecialType.System_Single: return "float";
+            case SpecialType.System_Decimal: return "decimal";
+            case SpecialType.System_Object: return "object";
+            case SpecialType.System_Char: return "char";
+        }
+        if (type is IArrayTypeSymbol) return "array";
+        return type.Name;
+    }
+
+    private static string FormatDiagnostic(Microsoft.CodeAnalysis.Diagnostic diagnostic)
+    {
+        FileLinePositionSpan span = diagnostic.Location.GetMappedLineSpan();
+        string where = span.IsValid ? $"{span.Path}({span.StartLinePosition.Line + 1},{span.StartLinePosition.Character + 1})" : "unknown";
+        return $"{where}: {diagnostic.GetMessage()} [{diagnostic.Id}]";
+    }
+
+    private static int GetLine(SyntaxNode node) => node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+
+    private static IReadOnlyList<MetadataReference> LoadReferences()
+    {
+        var list = new List<MetadataReference>();
+        string? tpa = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string;
+        if (!string.IsNullOrEmpty(tpa))
+        {
+            foreach (string path in tpa.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                try
+                {
+                    if (File.Exists(path)) list.Add(MetadataReference.CreateFromFile(path));
+                }
+                catch (IOException)
+                {
+                    // ignore optional/unreadable framework assemblies
+                }
+            }
+        }
+        return list;
+    }
+}
+
+internal sealed class TranspileContext
+{
+    public TranspileContext(CSharpCompilation compilation, List<SyntaxTree> trees)
+    {
+        Compilation = compilation;
+        Trees = trees;
+    }
+
+    public CSharpCompilation Compilation { get; }
+    public List<SyntaxTree> Trees { get; }
+    public Dictionary<SyntaxTree, SemanticModel> Models { get; } = new();
+    public List<INamedTypeSymbol> SourceTypes { get; } = new();
+    public Dictionary<INamedTypeSymbol, string> TypeJsNames { get; } = new(SymbolEqualityComparer.Default);
+    public Dictionary<string, INamedTypeSymbol> JsNamesBySimple { get; } = new(StringComparer.Ordinal);
+
+    public SemanticModel Model(SyntaxNode node) => Models[node.SyntaxTree];
+
+    public bool IsSourceType(ITypeSymbol? type)
+    {
+        return type is INamedTypeSymbol named && SourceTypes.Contains(named, SymbolEqualityComparer.Default);
+    }
+
+    public string JsName(INamedTypeSymbol type)
+    {
+        if (TypeJsNames.TryGetValue(type, out string? name)) return name;
+        return JsNames.Identifier(type.Name);
+    }
+}
+
+internal static class JsNames
+{
+    private static readonly HashSet<string> Reserved = new(StringComparer.Ordinal)
+    {
+        "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum",
+        "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "let", "new",
+        "null", "return", "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with",
+        "yield", "await", "implements", "interface", "package", "private", "protected", "public", "static",
+    };
+
+    public static string Identifier(string name)
+    {
+        string clean = name.StartsWith("@", StringComparison.Ordinal) ? name[1..] : name;
+        clean = clean.Replace('.', '_');
+        if (Reserved.Contains(clean)) return "$" + clean;
+        return clean;
+    }
+
+    private static readonly JsonSerializerOptions StringJson = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public static string String(string value) => JsonSerializer.Serialize(value, StringJson);
+}

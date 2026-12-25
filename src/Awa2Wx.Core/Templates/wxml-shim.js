@@ -226,14 +226,14 @@
   function applyQuery(params) {
     if (!params) return;
     var sample = params.get('sample');
-    if (sample) {
+    if (sample && typeof page.__event === 'function') {
       page.__event({ currentTarget: { dataset: { evt: 'SelectSample', arg0: sample } }, detail: {} });
     }
     var tab = params.get('tab');
-    if (tab) {
+    if (tab && typeof page.__event === 'function') {
       page.__event({ currentTarget: { dataset: { evt: 'SwitchTab', arg0: tab } }, detail: {} });
     }
-    if (params.get('dark') === '1' && !page.data.dark) {
+    if (params.get('dark') === '1' && typeof page.ToggleTheme === 'function' && !page.data.dark) {
       page.ToggleTheme({});
     }
   }

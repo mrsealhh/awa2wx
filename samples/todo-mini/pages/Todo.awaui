@@ -1,0 +1,57 @@
+@namespace TodoMini.Pages
+
+@* No hand-written JavaScript behavior: this page is bound to the compiled C# class TodoMini.TodoPage. *@
+<div class="todo-root">
+    <div class="todo-page">
+        <div class="hero">
+            <text class="eyebrow">awa2wx · C# → JS</text>
+            <div class="title">待办清单</div>
+            <text class="summary">@Summary · 共 @TotalCount 项</text>
+        </div>
+
+        <div class="composer">
+            <input class="todo-input" value="@NewTitle" placeholder="添加一条待办..." @oninput="OnNewTitleInput" />
+            <div class="add-btn" @onclick="AddTodo">添加</div>
+        </div>
+
+        <div class="filters">
+            <div class="@(Filter == 0 ? 'filter-chip active' : 'filter-chip')" @onclick="SetFilter(0)">全部 @TotalCount</div>
+            <div class="@(Filter == 1 ? 'filter-chip active' : 'filter-chip')" @onclick="SetFilter(1)">未完成 @ActiveCount</div>
+            <div class="@(Filter == 2 ? 'filter-chip active' : 'filter-chip')" @onclick="SetFilter(2)">已完成 @DoneCount</div>
+            <div class="filter-spacer"></div>
+            @if (DoneCount > 0)
+            {
+                <div class="clear-btn" @onclick="ClearDone">清除已完成</div>
+            }
+        </div>
+
+        @if (VisibleItems.length == 0)
+        {
+            <div class="empty">
+                <div class="empty-icon">✓</div>
+                <div class="empty-title">@EmptyText</div>
+                <text class="empty-hint">上面的输入框和按钮由 C# 方法驱动（TodoPage.cs → JS）。</text>
+            </div>
+        }
+        else
+        {
+            <div class="todo-list">
+                @foreach (var item in VisibleItems)
+                {
+                    <div @key="item.Id" class="@(item.Done ? 'todo-item done' : 'todo-item')">
+                        <div class="check" @onclick="ToggleTodo(item.Id)">
+                            <text class="check-mark">@(item.Done ? '✓' : '')</text>
+                        </div>
+                        <div class="todo-copy">
+                            <text class="todo-title">@item.Title</text>
+                            <text class="todo-meta">@(item.Done ? '已完成 · 点击圆点可恢复' : '待办 · 点击圆点完成')</text>
+                        </div>
+                        <div class="remove-btn" @onclick="RemoveTodo(item.Id)">×</div>
+                    </div>
+                }
+            </div>
+        }
+
+        <div class="footnote">没有手写 JS 行为：.awaui + TodoPage.cs 由 awa2wx 编译为 WXML / WXSS / JS。</div>
+    </div>
+</div>

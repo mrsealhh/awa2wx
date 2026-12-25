@@ -107,6 +107,62 @@ public sealed class BuildTests : IDisposable
     }
 
     [Fact]
+    public void Builds_todo_csharp_component_sample_with_generated_behavior()
+    {
+        string sample = Path.Combine(FindRepoRoot(), "samples", "todo-mini");
+        string outDir = Path.Combine(_tempDir, "todo-out");
+        BuildResult result = Awa2WxCompiler.Build(sample, outDir);
+
+        Assert.NotNull(result.CSharp);
+        Assert.Equal("generated/csharp.js", result.CSharpModulePath);
+        Assert.Contains("TodoMini.TodoPage", result.CSharp!.TypeNames);
+        string modulePath = Path.Combine(result.MiniProgramDirectory, "generated", "csharp.js");
+        string runtimePath = Path.Combine(result.MiniProgramDirectory, "runtime", "awa2wx-runtime.js");
+        Assert.True(File.Exists(modulePath));
+        Assert.True(File.Exists(runtimePath));
+        string generatedJs = File.ReadAllText(modulePath);
+        Assert.Contains("class TodoPage", generatedJs);
+        Assert.Contains("class TodoItem", generatedJs);
+        Assert.Contains("__cs.linq", generatedJs);
+        string pageJs = File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "pages", "todo", "todo.js"));
+        Assert.Contains("__rt.createPage(__component)", pageJs);
+        Assert.Contains("generated/csharp.js", pageJs);
+        string pageWxml = File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "pages", "todo", "todo.wxml"));
+        Assert.Contains("data-evt=\"ToggleTodo\" data-arg0=\"{{item.Id}}\"", pageWxml);
+        Assert.Contains("bindinput=\"OnNewTitleInput\"", pageWxml);
+        Assert.True(File.Exists(Path.Combine(result.PreviewDirectory!, "modules.js")));
+        Assert.Contains("generated/csharp.js", File.ReadAllText(Path.Combine(result.PreviewDirectory!, "modules.js")));
+        Assert.Contains("C# -> JS", File.ReadAllText(result.ReportPath));
+    }
+
+    [Fact]
+    public void Rejects_component_without_csharp_sources_or_ctor()
+    {
+        string projectDir = Path.Combine(_tempDir, "bad-component");
+        Directory.CreateDirectory(projectDir);
+        File.WriteAllText(Path.Combine(projectDir, "p.awaui"), "<div><text>hi</text></div>");
+        File.WriteAllText(Path.Combine(projectDir, "a.cs"), "namespace Demo; public class A { public A(int x) {} }");
+        File.WriteAllText(Path.Combine(projectDir, "awa2wx.json"), """
+            {
+              "name": "bad-component",
+              "pages": [ { "name": "p", "markup": "p.awaui", "component": "Demo.A" } ]
+            }
+            """);
+        var ex = Assert.Throws<CompileException>(() => Awa2WxCompiler.Build(projectDir, Path.Combine(_tempDir, "bad-out")));
+        Assert.Contains("csharp.sources", ex.Message);
+
+        File.WriteAllText(Path.Combine(projectDir, "awa2wx.json"), """
+            {
+              "name": "bad-component",
+              "csharp": { "sources": ["a.cs"] },
+              "pages": [ { "name": "p", "markup": "p.awaui", "component": "Demo.A" } ]
+            }
+            """);
+        var ctorEx = Assert.Throws<CompileException>(() => Awa2WxCompiler.Build(projectDir, Path.Combine(_tempDir, "bad-out")));
+        Assert.Contains("parameterless constructor", ctorEx.Message);
+    }
+
+    [Fact]
     public void Builds_multiple_pages_with_per_page_previews()
     {
         string projectDir = Path.Combine(_tempDir, "multi");

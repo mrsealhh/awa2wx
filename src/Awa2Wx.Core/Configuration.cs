@@ -15,6 +15,8 @@ public sealed class Awa2WxProject
     public WindowConfig Window { get; set; } = new();
     public bool Preview { get; set; } = true;
     public List<PageConfig> Pages { get; set; } = new();
+    /// <summary>Optional C# sources to compile to a JS module (experimental restricted transpiler).</summary>
+    public CSharpConfig? CSharp { get; set; }
 
     /// <summary>Absolute project directory (set by <see cref="Load"/>).</summary>
     public string Directory { get; private set; } = string.Empty;
@@ -73,10 +75,20 @@ public sealed class PageConfig
     public List<string> ExtraClasses { get; set; } = new();
     /// <summary>Optional WXSS file appended after extracted shared rules (mobile layout overrides).</summary>
     public string? PageWxss { get; set; }
-    /// <summary>Page behavior JS file (Page({...})); copied to pages/&lt;name&gt;/&lt;name&gt;.js.</summary>
+    /// <summary>Page behavior JS file (Page({...})); copied to pages/&lt;name&gt;/&lt;name&gt;.js. Either behavior or component is required.</summary>
     public string Behavior { get; set; } = string.Empty;
+    /// <summary>Fully-qualified C# component class name (e.g. TodoMini.TodoPage). When set, behavior JS is generated automatically.</summary>
+    public string? Component { get; set; }
     /// <summary>Optional runtime JS file; copied to runtime/&lt;fileName&gt; so behavior can require it via ../../runtime/&lt;fileName&gt;.</summary>
     public string Runtime { get; set; } = string.Empty;
     /// <summary>Optional data module; copied to pages/&lt;name&gt;/data.js.</summary>
     public string? Data { get; set; }
+}
+
+public sealed class CSharpConfig
+{
+    /// <summary>C# source files relative to the project directory.</summary>
+    public List<string> Sources { get; set; } = new();
+    /// <summary>Generated module path relative to the miniprogram root. Default: generated/csharp.js.</summary>
+    public string Output { get; set; } = "generated/csharp.js";
 }

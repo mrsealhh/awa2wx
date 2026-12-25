@@ -344,7 +344,7 @@ public sealed class WxmlEmitter
                 string key = attr.Value.Trim();
                 if (key == forEach.VarName) return "*this";
                 var match = Regex.Match(key, "^" + Regex.Escape(forEach.VarName) + @"\.([A-Za-z_][A-Za-z0-9_]*)$");
-                if (match.Success) return Expr.LowerFirst(match.Groups[1].Value);
+                if (match.Success) return match.Groups[1].Value;
             }
         }
         return null;

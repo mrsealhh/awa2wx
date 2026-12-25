@@ -1,0 +1,34 @@
+{
+  "name": "todo-mini",
+  "appId": "touristappid",
+  "preview": true,
+  "window": {
+    "navigationBarTitleText": "Todo · C# → JS",
+    "navigationBarBackgroundColor": "#f7f4ee",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f7f4ee",
+    "backgroundTextStyle": "light"
+  },
+  "csharp": {
+    "sources": [
+      "logic/TodoModels.cs",
+      "logic/TodoPage.cs"
+    ],
+    "output": "generated/csharp.js"
+  },
+  "pages": [
+    {
+      "name": "todo",
+      "title": "Todo · C# → JS",
+      "markup": "pages/Todo.awaui",
+      "styleSheet": "styles/theme.css",
+      "extraClasses": [
+        "todo-item",
+        "done",
+        "filter-chip",
+        "active"
+      ],
+      "component": "TodoMini.TodoPage"
+    }
+  ]
+}

@@ -13,7 +13,7 @@
 - [x] 微信开发者工具真实模拟器验证（CLI preview 编译 + automator 交互，0 异常）
 - [x] GitHub Actions CI、GitHub Release v0.1.0
 
-## v0.2 — 工程化与多页（当前版本）
+## v0.2 — 工程化与多页
 
 主题：让工具适用于真实项目，而不是单个演示页。
 
@@ -34,15 +34,30 @@
 - [ ] 从 `data.js` / runtime 自动推导动态 class（弱化 `extraClasses`）
 - [ ] NuGet.org 正式发布 `Awa2Wx.Core` / `Awa2Wx.Cli`
 
-## v0.3 — 受限 C# 前端（Roslyn）
+## v0.3 — C# → JS（Roslyn）（当前版本）
 
-主题：降低 `.awaui` 迁移成本，但不做完整 C# 运行时。
+主题：让 AwAUI/页面逻辑直接用 C# 编写，编译为 JS 在小程序运行；不做完整 .NET 运行时。
 
-- [ ] 用 Roslyn 解析 `.awaui` 中的 C# 表达式，支持 `string.IsNullOrEmpty` 等少量安全帮助方法映射
-- [ ] 纯函数 / 计算属性子集转译为 JS（无反射、无 async、无泛型集合依赖）
-- [ ] `@code` 中简单状态字段 + 事件方法（仅基础类型/字符串/数组）生成 JS behavior 骨架
-- [ ] 复杂逻辑明确诊断并提示手写 JS（保持边界清晰）
-- [ ] 与 AwAUI 源生成器共享语义模型（可选）
+- [x] `csharp.sources` + 受限 Roslyn 前端（语法/语义错误带位置报错）
+- [x] class / struct / record / static class / enum；字段、自动属性、计算属性、方法、构造函数
+- [x] 控制流：if / for / foreach / while / do / switch / try-catch / throw
+- [x] 表达式：字符串插值、可选参数、lambda、LINQ 子集、集合/对象初始化器、`is null`、casts
+- [x] JS 运行时：`List`、`Dictionary`、LINQ、字符串、Math、`__cs.fmt` 格式、`toPlain`
+- [x] `component` 页面模式：public 成员 → data，public 方法 → 事件，参数类型转换，顶层 diff `setData`
+- [x] `samples/todo-mini`：无手写 JS behavior，C# 页面组件 + 模型 + 样式 + 验证脚本
+- [x] 同源一致性测试：同一段 C# 在 .NET 与编译后 JS 执行结果一致
+- [x] 微信开发者工具模拟器实测 C# 页面交互通过
+- [ ] 与 AwAUI 源生成器共享语义模型 / `@code` 块直接编译（当前用独立 `.cs` + `component`）
+- [ ] 模板表达式交给 Roslyn（当前模板表达式为 JS 兼容子集）
+- [ ] 扩展 C# 子集：`async/await` + 定时器、`wx.*` API 桥、更多 BCL（DateTime/Regex/Json/StringBuilder）、泛型/重载/接口
+
+### v0.3.x — C# 运行时补齐
+
+- [ ] `async/await`、Promise 调度、`setTimeout`、`Task.Delay`
+- [ ] `wx.*` 平台服务桥（storage/clipboard/request/share 等）与能力探测
+- [ ] 泛型方法/泛型类实例化与接口多态
+- [ ] 更多字符串/日期/JSON 运行时，并补充与 .NET 的差异测试
+- [ ] 增量/路径级 `setData` diff 和大列表虚拟化
 
 ## v0.4 — 自绘与高频交互（Canvas 桥）
 

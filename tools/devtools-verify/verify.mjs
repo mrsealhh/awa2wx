@@ -8,6 +8,7 @@
 //   3. npm install (in this folder), then:
 //        node verify.mjs --ws ws://127.0.0.1:9424 --scenario basic
 //        node verify.mjs --ws ws://127.0.0.1:9424 --scenario awalens --out ../../artifacts/devtools
+//        node verify.mjs --ws ws://127.0.0.1:9424 --scenario todo --out ../../artifacts/devtools-todo
 //
 // The script connects to the already-running automation endpoint, checks console/exceptions,
 // drives simple interactions and saves simulator screenshots. It never stores tokens or AppIDs.
@@ -23,7 +24,7 @@ function parseArgs(argv) {
     else if (a === '--scenario' && i + 1 < argv.length) opts.scenario = argv[++i];
     else if (a === '--out' && i + 1 < argv.length) opts.out = argv[++i];
     else if (a === '--help' || a === '-h') {
-      console.log('Usage: node verify.mjs [--ws ws://127.0.0.1:9424] [--scenario basic|awalens] [--out dir]');
+      console.log('Usage: node verify.mjs [--ws ws://127.0.0.1:9424] [--scenario basic|awalens|todo] [--out dir]');
       process.exit(0);
     }
   }
@@ -34,6 +35,52 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const opts = parseArgs(process.argv.slice(2));
 const outDir = path.resolve(process.cwd(), opts.out);
 mkdirSync(outDir, { recursive: true });
+
+async function runTodo(mp) {
+  let page = await waitForPage(mp);
+  if (page.path !== 'pages/todo/todo') throw new Error('todo scenario expects pages/todo/todo, got ' + page.path);
+  await sleep(1500);
+  let data = await page.data();
+  if (data.TotalCount !== 3 || data.ActiveCount !== 2 || data.DoneCount !== 1) {
+    throw new Error('unexpected initial todo state: ' + JSON.stringify({ TotalCount: data.TotalCount, ActiveCount: data.ActiveCount, DoneCount: data.DoneCount }));
+  }
+  console.log('initial:', JSON.stringify({ summary: data.Summary, visible: data.VisibleItems && data.VisibleItems.length }));
+  await mp.screenshot({ path: path.join(outDir, 'todo-overview.png') });
+
+  // input + add (C# string.Trim, List.Add, setData diff)
+  const input = await page.$('.todo-input');
+  if (!input) throw new Error('todo input not found');
+  await input.input('从 C# 编译的待办');
+  await sleep(400);
+  await (await page.$('.add-btn')).tap();
+  await sleep(500);
+  data = await page.data();
+  if (data.TotalCount !== 4 || data.NewTitle !== '' || data.VisibleItems.length !== 4) {
+    throw new Error('add todo failed: ' + JSON.stringify({ TotalCount: data.TotalCount, NewTitle: data.NewTitle, visible: data.VisibleItems && data.VisibleItems.length }));
+  }
+  console.log('after add:', JSON.stringify({ summary: data.Summary, last: data.VisibleItems[3] }));
+  await mp.screenshot({ path: path.join(outDir, 'todo-added.png') });
+
+  // toggle first item + filter done
+  const checks = await page.$$('.check');
+  if (!checks.length) throw new Error('checkbox not found');
+  await checks[0].tap();
+  await sleep(500);
+  data = await page.data();
+  if (data.DoneCount !== 2 || data.ActiveCount !== 2) {
+    throw new Error('toggle todo failed: ' + JSON.stringify({ ActiveCount: data.ActiveCount, DoneCount: data.DoneCount }));
+  }
+  const chips = await page.$$('.filter-chip');
+  if (chips.length < 3) throw new Error('filter chips not found');
+  await chips[2].tap();
+  await sleep(500);
+  data = await page.data();
+  if (data.Filter !== 2 || data.VisibleItems.length !== 2) {
+    throw new Error('filter todo failed: ' + JSON.stringify({ Filter: data.Filter, visible: data.VisibleItems && data.VisibleItems.length }));
+  }
+  console.log('after toggle+filter:', JSON.stringify({ summary: data.Summary, filter: data.Filter, visible: data.VisibleItems.length }));
+  await mp.screenshot({ path: path.join(outDir, 'todo-filter.png') });
+}
 
 const errors = [];
 const logs = [];
@@ -132,6 +179,7 @@ async function runAwalens(mp) {
     mp.on('console', msg => logs.push(msg));
     mp.on('exception', e => errors.push(e));
     if (opts.scenario === 'awalens') await runAwalens(mp);
+    else if (opts.scenario === 'todo') await runTodo(mp);
     else if (opts.scenario === 'basic') await runBasic(mp);
     else throw new Error('unknown scenario: ' + opts.scenario);
     if (errors.length) throw new Error('WeChat DevTools reported exceptions: ' + JSON.stringify(errors).slice(0, 1000));

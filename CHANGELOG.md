@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.0 — 2026-12-25
+
+核心：基于 Roslyn 的**受限 C# → JS 编译**落地，页面逻辑不再必须手写 JS。
+
+### Added
+
+- `Awa2Wx.Core.CSharp`：Roslyn 解析/语义模型 + 类型/语句/表达式发射器
+  - class / struct / record / static class / enum，字段/属性/计算属性/方法/构造函数
+  - if / for / foreach / while / do / switch / try-catch / return / break / continue / throw
+  - 字符串插值（含格式）、lambda、LINQ 子集、`List<T>` / `Dictionary<K,V>`、对象/集合初始化器、`is null`、casts
+  - 不支持构造明确抛出 `CompileException`（async、重载、泛型方法、ref/out、装饰器等）
+- `runtime/awa2wx-runtime.js`：`List` / `Dictionary` / LINQ / 字符串包装 / Math / 格式化 / `toPlain`
+- 页面 `component` 模式：`public` 可读成员 → 视图 data；`public` 方法 → Page 事件包装；`__event` 按 `__methods` 做参数类型转换；`syncPage` 顶层 diff `setData`；`OnLoad` / `OnShow` 生命周期
+- `samples/todo-mini`：C# 页面组件 + 模型的完整 Todo 示例（**无手写 JS behavior**），含 `verify.js`
+- 同源一致性测试：同一段 C# 分别在 .NET 与编译后 JS 中执行并比较结果
+- `tools/devtools-verify` 新增 `todo` 场景，在真实微信开发者工具模拟器验证 C# 编译页面（输入添加/切换/筛选，0 异常）
+- `docs/csharp-subset.md` 详细说明支持范围、语义差异与限制
+
+### Changed
+
+- 版本号升级至 0.3.0；`core` 依赖 `Microsoft.CodeAnalysis.CSharp` 5.12
+- `scripts/verify.ps1|sh` 增加 `samples/todo-mini` 构建与 Node 回归；CI 上传 todo 示例产物
+- 文档/README/roadmap 同步 C# → JS 能力与边界
+
+### Verified
+
+- 36 个单元/端到端测试全部通过（含 C#→JS 与同源一致性）
+- `samples/todo-mini`：输入、添加、完成切换、筛选、删除、清除已完成的生成页面逻辑回归通过
+- 微信开发者工具 `2.02.2611301` 模拟器：`todo` 页面真实点击/输入验证通过，0 日志 / 0 异常
+
 ## 0.2.0 — 2026-12-25
 
 面向本地复现与社区生态的迭代。

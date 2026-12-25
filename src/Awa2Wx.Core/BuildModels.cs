@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Awa2Wx.Core.CSharp;
 
 namespace Awa2Wx.Core;
 
@@ -12,6 +13,8 @@ public sealed class BuildResult
     public long MiniProgramBytes { get; init; }
     public long PreviewBytes { get; init; }
     public List<PageBuildResult> Pages { get; init; } = new();
+    public CSharpCompileResult? CSharp { get; init; }
+    public string? CSharpModulePath { get; init; }
 }
 
 public sealed class PageBuildResult

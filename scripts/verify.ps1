@@ -27,9 +27,13 @@ try {
     Write-Host "==> build samples/hello-mini"
     dotnet run --project src/Awa2Wx.Cli -c $Configuration --no-build -- build samples/hello-mini --out artifacts/hello
 
+    Write-Host "==> build samples/todo-mini (C# -> JS)"
+    dotnet run --project src/Awa2Wx.Cli -c $Configuration --no-build -- build samples/todo-mini --out artifacts/todo
+
     Write-Host "==> node regression"
     node samples/awalens-mini/verify.js artifacts/sample/miniprogram
     node samples/hello-mini/verify.js artifacts/hello/miniprogram
+    node samples/todo-mini/verify.js artifacts/todo/miniprogram
 
     Write-Host "All checks passed. Sample preview: artifacts/sample/preview/index.html"
     Write-Host "Local preview server: dotnet run --project src/Awa2Wx.Cli -c $Configuration --no-build -- serve artifacts/sample --port 5173"

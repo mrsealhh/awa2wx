@@ -40,7 +40,30 @@
 | `appId` | 否 | 写入 `project.config.json`；默认 `touristappid`。CLI 可用 `--appid` 覆盖；微信开发者工具 CLI 需要有效测试 AppID |
 | `preview` | 否 | 是否生成浏览器预览，默认 `true`；CLI `--no-preview` 可覆盖 |
 | `window` | 否 | 写入 `app.json` 的 `window` 配置；缺省值见 `WindowConfig` |
+| `csharp` | 否 | C# → JS 编译配置：`sources`（相对路径数组）、`output`（模块输出路径，默认 `generated/csharp.js`）；详见 [csharp-subset.md](csharp-subset.md) |
 | `pages` | 是 | 至少 1 个页面；页面 `name` 必须匹配 `^[a-z][a-z0-9-]*$` 且不重复 |
+
+### C# 组件模式示例
+
+```json
+{
+  "name": "todo-mini",
+  "csharp": {
+    "sources": ["logic/TodoModels.cs", "logic/TodoPage.cs"],
+    "output": "generated/csharp.js"
+  },
+  "pages": [
+    {
+      "name": "todo",
+      "markup": "pages/Todo.awaui",
+      "styleSheet": "styles/theme.css",
+      "component": "TodoMini.TodoPage"
+    }
+  ]
+}
+```
+
+配置 `component` 后不需要 `behavior`；awa2wx 会编译 C# 并生成 `pages/<name>/<name>.js` 与 `runtime/awa2wx-runtime.js`。C# 子集与绑定约定见 [csharp-subset.md](csharp-subset.md)。
 
 ## 页面字段 `PageConfig`
 
@@ -52,8 +75,9 @@
 | `styleSheet` | 否 | AwAUI 风格样式表（如 `app.css`）；用于抽取 `:root` / `.lens-root.dark` Token 与按可达 class 过滤共享规则 |
 | `extraClasses` | 否 | 运行期动态生成、但 WXML 静态扫描不到的 class（如 `insight-card tone-positive`），用于让 CSS 抽取保留对应规则 |
 | `pageWxss` | 否 | 追加到共享规则之后的 WXSS（移动端布局覆盖、`mp-*` 等自有类） |
-| `behavior` | 是 | 页面逻辑 JS（`Page({...})`），原样复制为 `pages/<name>/<name>.js` |
-| `runtime` | 否 | 运行时 JS，复制为 `runtime/<文件名>`；所有页面可共用 |
+| `behavior` | 二选一 | 页面逻辑 JS（`Page({...})`），原样复制为 `pages/<name>/<name>.js` |
+| `component` | 二选一 | C# 页面组件全名（如 `TodoMini.TodoPage`）；与 `behavior` 互斥，配置后自动生成 Page 行为并调用 `createPage()` |
+| `runtime` | 否 | 运行时 JS，复制为 `runtime/<文件名>`；所有页面可共用。`component` 模式自动使用内置 `runtime/awa2wx-runtime.js` |
 | `data` | 否 | 数据模块，复制为 `pages/<name>/data.js` |
 
 ### 样式抽取规则

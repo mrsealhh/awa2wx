@@ -40,9 +40,10 @@ src/Awa2Wx.Core/
   IconLibrary.cs      CSS mask 图标集合（base64 SVG，40+ 图标）
   ProjectAudit.cs     .awaui 静态审计（元素/指令/事件/C# 依赖信号），供 CLI analyze 使用
   Scaffolding.cs      `awa2wx init` 最小 starter 模板
-  TemplateAssets.cs   读取内嵌预览模板资源
-  Templates/          preview 的内嵌 index.html / preview-boot.js / wxml-shim.js
-  Awa2WxCompiler.cs   配置校验、两阶段构建、多页面预览打包、报告生成
+  CSharp/             受限 C# → JS 编译器（Roslyn 前端 + 语句/表达式发射器）
+  TemplateAssets.cs   读取内嵌模板资源
+  Templates/          preview 的 index.html / preview-boot.js / wxml-shim.js + csharp-runtime.js
+  Awa2WxCompiler.cs   配置校验、C# 编译、两阶段构建、多页面预览打包、报告生成
 
 src/Awa2Wx.Cli/
   Program.cs          awa2wx build / dev / serve / init / analyze；PackAsTool = awa2wx
@@ -113,11 +114,40 @@ samples/awalens-mini/
 - 运行时需要随 NuGet 发布的预览模板（`index.html`、`wxml-shim.js`、`preview-boot.js`）作为 `EmbeddedResource` 打进 `Awa2Wx.Core`，`LogicalName = Awa2Wx.Templates.<file>`，CLI 无需依赖源码树路径。
 - 预览 boot 的页面模块路径与 HTML 标题在构建时以占位符替换。
 
+### 3.9 C# → JS 编译（v0.3）
+
+```
+csharp.sources (.cs)
+   │  Roslyn ParseText + CSharpCompilation（TPA 引用，无需 NuGet 依赖声明）
+   │    ├─ 语法/语义错误 → CompileException（带 file:line）
+   ▼
+CSharpEmitter（限制子集）
+   ├─ 类型：class / record / struct / static class / enum；JS 类 + 静态元数据
+   │    Class.__view    = ["PublicProp", ...]       // 视图成员（public 实例可读成员）
+   │    Class.__methods = { "Add": [], "Toggle": ["int"], ... }
+   ├─ 表达式：语义模型识别 string 拼接/整数除法/ToString/LINQ 扩展/BCL 静态方法
+   │          → __cs.cat / __cs.idiv / __cs.linq.* / __cs.math.* / __cs.s(...)
+   └─ 输出 generated/csharp.js（CommonJS，require("./runtime/awa2wx-runtime.js")）
+   │
+   ├─ runtime/awa2wx-runtime.js：List / Dictionary / LINQ / 字符串 / Math / 格式 / toPlain
+   │      + createPage(component) + syncPage()（顶层 JSON diff → setData）
+   │
+   └─ 页面 component 模式：
+         pages/<name>/<name>.js = Page(__rt.createPage(new __types["Ns.Component"]()))
+         public 方法 → Page 同名包装方法（input 事件可自动取 e.detail.value）
+         带参 @onclick → __event 按 __methods 参数类型转换 dataset 后派发
+         每次事件后 syncPage() 读取 __view 成员 → toPlain → 仅 setData 变化字段
+```
+
+- 预览器把 `generated/csharp.js` 与 `runtime/awa2wx-runtime.js` 一起打进 `preview/modules.js`，因此浏览器预览与小程序共用同一份 C# 编译产物。
+- 受限语法、BCL 子集与语义差异见 [csharp-subset.md](csharp-subset.md)。不支持项在编译期失败，不生成“看似可用”的错误代码。
+
 ## 4. 扩展点（面向演进）
 
 | 扩展点 | 位置 | 计划 |
 | --- | --- | --- |
-| 语法/语义前端 | `AwauiParser` / `Expr` | 接入 Roslyn 解析 `.awaui` 里的 C# 表达式；受限纯函数转译 |
+| 语法/语义前端 | `AwauiParser` / `Expr` | 将 `.awaui` 模板表达式也交给 Roslyn 语义模型（当前模板表达式仍为 JS 兼容子集） |
+| C# → JS | `CSharp/CSharpTranspiler.cs` / `CSharpEmitter.cs` | 扩展 BCL、`async/await`、WX API 桥、泛型/接口/重载支持 |
 | 组件/模板复用 | `WxmlEmitter` 之前增加 partial/component lowering | 自定义组件、slot、父子通信 |
 | CSS 处理 | `CssTools.Analyze` | 支持嵌套规则、`@media`、`rpx` 转换、CSS 兼容诊断 |
 | 数据与样式推断 | `Awa2WxCompiler` | 自动从 `data.js`/behavior 推导 `extraClasses`，去掉手工列表 |

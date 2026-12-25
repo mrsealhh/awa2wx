@@ -41,13 +41,17 @@ cd tools/devtools-verify; npm install; node verify.mjs --ws ws://127.0.0.1:9424 
 - `src/Awa2Wx.Core/Expr.cs`：表达式黑名单 / 赋值校验 / 事件参数切分
 - `src/Awa2Wx.Core/WxmlEmitter.cs`：AST → WXML（标签映射、`span` 降级、AppIcon、事件、`wx:key`）
 - `src/Awa2Wx.Core/CssTools.cs`：Token 抽取（全自定义属性规则）、可达共享规则、keyframes、预览 CSS 转换
-- `src/Awa2Wx.Core/Awa2WxCompiler.cs`：配置校验、两阶段构建、预览打包、报告
+- `src/Awa2Wx.Core/CSharp/`：**C# → JS 编译器**（Roslyn 前端、类型/语句/表达式发射、元数据）
+- `src/Awa2Wx.Core/Templates/csharp-runtime.js`：C# 运行时（List/Dictionary/LINQ/字符串/`createPage`）
+- `src/Awa2Wx.Core/Awa2WxCompiler.cs`：配置校验、C# 编译编排、两阶段构建、预览打包、报告
 - `src/Awa2Wx.Core/Scaffolding.cs`：`awa2wx init` 模板
 - `src/Awa2Wx.Core/IconLibrary.cs`：CSS mask 图标集
 - `src/Awa2Wx.Cli/Program.cs`：`build / dev / serve / init / analyze`
 - `src/Awa2Wx.Cli/PreviewServer.cs`：零依赖静态预览服务器
 - `samples/awalens-mini/`：真实 AwaLens 示例；`samples/hello-mini/`：最小 starter
-- `tools/devtools-verify/`：可选的微信开发者工具自动化脚本
+- `samples/todo-mini/`：C# → JS 示例（无手写 JS behavior）
+- `tools/devtools-verify/`：可选的微信开发者工具自动化脚本（`basic` / `awalens` / `todo`）
+- `docs/csharp-subset.md`：C# 支持范围、语义差异与限制（扩展 C# 子集前必读）
 
 ## 贡献原则
 
@@ -64,7 +68,9 @@ cd tools/devtools-verify; npm install; node verify.mjs --ws ws://127.0.0.1:9424 
 - 把 `CssTools` 的顶层规则解析从简单扫描升级为完整嵌套规则/媒体查询支持
 - 从 `data.js` / runtime 自动推导动态 class，减少手工 `extraClasses`
 - 预览器增强：更多 WXML 事件、`wx:model`、多主题切换、错误浮层
-- `samples/` 增加真实小项目（Todo、Dashboard、表单流）作为示例集
+- C# → JS 扩展：`async/await`、`wx.*` 桥、更多 BCL（参见 `docs/csharp-subset.md` 未覆盖列表）
+- 用同一段 C# 补充更多 .NET 与 JS 结果一致性测试（字符串格式、LINQ、数值边界）
+- `samples/` 增加真实小项目（Dashboard、表单流、API 对接）作为示例集
 - 文档翻译（English）与快速上手视频/GIF
 
 完整规划见 [`docs/roadmap.md`](docs/roadmap.md)。也欢迎直接认领已有 Issue。

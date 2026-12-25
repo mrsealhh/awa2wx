@@ -1,0 +1,62 @@
+using System;
+using System.Collections.Generic;
+
+namespace Awa2Wx.Core.CSharp;
+
+public sealed class CSharpSourceFile
+{
+    public CSharpSourceFile(string path, string text)
+    {
+        Path = path;
+        Text = text;
+    }
+
+    public string Path { get; }
+    public string Text { get; }
+}
+
+public sealed class CSharpTranspileOptions
+{
+    /// <summary>Relative require path from the compiled module to csharp-runtime.js (e.g. "../runtime/awa2wx-runtime.js").</summary>
+    public string RuntimeRequire { get; set; } = "../runtime/awa2wx-runtime.js";
+}
+
+public sealed class CSharpMethodMetadata
+{
+    public CSharpMethodMetadata(string name, List<string> parameterTypes)
+    {
+        Name = name;
+        ParameterTypes = parameterTypes;
+    }
+
+    public string Name { get; }
+    public List<string> ParameterTypes { get; }
+}
+
+public sealed class CSharpTypeMetadata
+{
+    public string FullName { get; init; } = string.Empty;
+    public string JsName { get; init; } = string.Empty;
+    public string Kind { get; init; } = string.Empty;
+    public bool IsStatic { get; init; }
+    public List<string> ViewMembers { get; init; } = new();
+    public List<CSharpMethodMetadata> Methods { get; init; } = new();
+    public bool HasParameterlessConstructor { get; init; }
+}
+
+public sealed class CSharpCompileResult
+{
+    public string JsModule { get; init; } = string.Empty;
+    public List<CSharpTypeMetadata> Types { get; init; } = new();
+    public HashSet<string> TypeNames { get; init; } = new(StringComparer.Ordinal);
+    public string Code { get; init; } = string.Empty;
+
+    public CSharpTypeMetadata? FindType(string fullOrSimpleName)
+    {
+        foreach (CSharpTypeMetadata type in Types)
+        {
+            if (type.FullName == fullOrSimpleName || type.JsName == fullOrSimpleName) return type;
+        }
+        return null;
+    }
+}

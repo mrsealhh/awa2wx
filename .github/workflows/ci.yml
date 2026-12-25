@@ -42,3 +42,5 @@ jobs:
             artifacts/sample/preview
             artifacts/sample/REPORT.md
             artifacts/hello/miniprogram
+            artifacts/todo/miniprogram
+            artifacts/todo/preview

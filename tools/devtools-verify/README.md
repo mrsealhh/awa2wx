@@ -37,6 +37,9 @@ cd tools/devtools-verify
 # AwaLens 示例：Tab 切换、输入“华东”搜索、切换 SaaS 示例、深色主题
 node verify.mjs --ws ws://127.0.0.1:9424 --scenario awalens --out ../../artifacts/devtools
 
+# C# → JS 示例（Todo）：输入添加、切换完成、筛选
+node verify.mjs --ws ws://127.0.0.1:9424 --scenario todo --out ../../artifacts/devtools-todo
+
 # 任意项目：只检查页面加载、打印 data 字段、截图、收集异常
 node verify.mjs --ws ws://127.0.0.1:9424 --scenario basic --out ../../artifacts/devtools
 ```

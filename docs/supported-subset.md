@@ -1,6 +1,12 @@
 # 支持的 `.awaui` 子集（v0.4）
 
-awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不支持的写法都会在编译期抛出 `CompileException`，而不是悄悄生成错误的小程序代码；`@code` 等 C# 逻辑块目前需要放到独立 `.cs` 文件（用 `component` 模式）或手写 JS behavior。模板表达式当前是 **JS 兼容子集**，尚未接入 Roslyn 语义编译（Issue #10）。
+awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不支持的写法都会在编译期抛出 `CompileException`，而不是悄悄生成错误的小程序代码。
+
+模板表达式有两种模式：
+- **旧版 JS 兼容子集**（默认，无 `@code` 且未开启 `csharpTemplates`）：保持原样，按 JS 语义输出 `{{expr}}`（见第 4 节）。
+- **C# 模板模式**（页面有 `@code` 自动启用；或 `component` 页面在 `awa2wx.json` 设置 `"csharpTemplates": true`）：表达式、条件、循环成员与 lambda 事件经 Roslyn 语义编译为生成的 C# 成员（`<markup>.tpl.g.cs`）与 WXML 安全表达式（见第 5 节）。
+
+`@code` 块会作为 partial 组件类的一部分进入 C# 编译（需 `@namespace` 或在配置中指定 `component`）。
 
 ## 1. 元素与标签映射
 
@@ -35,8 +41,8 @@ awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不�
 | `@foreach (var item in expr) { ... }` | `<block wx:for="{{expr}}" wx:for-item="item" wx:for-index="itemIdx" ...>` |
 | `@key`（写在循环子元素上） | `@key="item.id"` → `wx:key="id"`；`@key="item"` → `wx:key="*this"`；其他表达式不输出 `wx:key` |
 | `@* ... *@` | 注释，编译期剥离 |
-| `@namespace` / `@using` 开头行 | 跳过 |
-| `@code { ... }` | 编译错误（逻辑写到 behavior JS） |
+| `@namespace` / `@using` 开头行 | 捕获进 C# 编译；不会输出到 WXML |
+| `@code { ... }` | 捕获为 C# partial 组件类成员并自动启用 C# 模板模式 |
 | `@inject` / `@for` / `@while` / `@switch` | 编译错误 |
 
 空白文本节点会自动忽略；文本中的换行/连续空白折叠为单个空格。
@@ -79,7 +85,37 @@ __event: function (e) {
 }
 ```
 
-- 不支持 `@onclick="() => Store.SetTab(...)"` 这类 lambda 表达式：编译期报错，提示把逻辑移入 behavior。
+- 不支持 `@onclick="() => Store.SetTab(...)"` 这类 lambda 表达式（旧版 JS/纯 component 无模板模式）：编译期报错；C# 模板模式见第 5 节。
+
+## 5. C# 模板模式（`@code` 自动启用 / `csharpTemplates` 显式开启）
+
+在 C# 模板模式下，模板里的表达式/条件/事件按 **C# 语义**经 Roslyn 编译；不再应用旧版 JS 兼容子集的禁用词表。生成的 WXML 只引用安全的数据路径（`__tpl_*` / `item.__tpl_*`）和组件/包装方法。
+
+### 5.1 支持的表达式与条件
+- 文本/属性插值：`@expr` 简写既支持成员路径也支持方法调用（如 `@Format(Count)`、`@Rows.ToString("N0", CultureInfo.InvariantCulture)`），以及 `@(任意 C# 表达式)`（三元、`?.`、字符串方法、`switch` 表达式、LINQ 等 C# 子集支持的表达式）。
+- 顶层（不在 `@foreach` 内）表达式编译为 `public object __tpl_N => expr;` 只读属性，条件编译为 `public object __tpl_cond_N => cond;`（条件必须是 `bool`）；随组件 `__view` 自动同步到 `page.data`。
+- 顶层简单的 public 属性/字段路径（如 `@Label`、`@if (ShowNote)`）直接保留原 WXML 表达式以兼容既有页面。
+- 未解析的符号/语法错误报告为 `CompileException`，定位到 `.awaui:行号`。
+
+### 5.2 `@foreach` 循环包装
+- `@foreach (var item in CollectionExpr)` 会生成一个私有嵌套包装类 `__LoopNItem` 与组件属性 `__loop_N`：
+  - 集合表达式与循环内表达式/条件/方法调用在组件上下文中求值；
+  - 循环内 `@item.Name` 等简单成员通过包装属性暴露，WXML 保留 `item.Name`；
+  - 复杂表达式/条件生成包装计算属性（`item.__tpl_N` / `item.__tpl_cond_N`）；
+  - `@key="item.Id"` 生成 `wx:key="Id"`；复杂 key 表达式生成 `item.__key_N` 与 `wx:key="__key_N"`。
+- WXML 为 `wx:for="{{__loop_N}}"`、`wx:for-item="item"`；`page.data.__loop_N` 是普通对象数组。
+- 支持单层循环；**嵌套 `@foreach` 会明确报错**（暂不支持）。
+
+### 5.3 事件与 lambda
+- `@onclick="Handler"` 直接绑定；`@onclick="Method(arg, ...)"`（含循环内 `Select(item.Id)` 与 `() => Select(item.Id)` 这类简单方法调用 lambda）生成 `__event` + `data-argN` 派发。
+- 顶层复杂 lambda（`() => Store.ClearFilters()`、`() => Store.Count++`、`() => _ = LoadAsync()`）、方法组（`Store.ClearFilters`）生成组件包装方法 `__evt_N`（异步 Task lambda 生成 `async Task` 包装），通过 `__bindings` 元数据注册到 Page；WXML 直接绑定 `__evt_N`。
+- 输入事件 lambda `e => OnSearch(e.Value)` 生成 `__evt_N(AwAUI.InputEvent e)`，运行时从 `e.detail.value` 构造 `InputEvent`。
+- 不支持：block lambda `() => { ... }`、`@foreach` 内带参数/复杂闭包的 lambda、`async` 关键字 lambda、多参数 lambda；均报告 `.awaui:行号` 的 `CompileException`。
+
+### 5.4 其他限制
+- `@if` 中的模式变量绑定（如 `is { Length: > 0 } starsText`）暂不支持，需改写为纯 bool 表达式。
+- 内联语句块 `@{ ... }` 暂不支持，需移到 `@code` 或事件方法。
+- 循环元素类型为匿名类型时暂不支持（请在 `@code` 中定义具名类型）。
 
 ## 6. `<AppIcon>` 图标库
 

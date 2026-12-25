@@ -79,6 +79,7 @@
 | `pageWxss` | 否 | 追加到共享规则之后的 WXSS（移动端布局覆盖、`mp-*` 等自有类） |
 | `behavior` | 二选一 | 页面逻辑 JS（`Page({...})`），原样复制为 `pages/<name>/<name>.js` |
 | `component` | 二选一 | C# 页面组件全名（如 `TodoMini.TodoPage`）；与 `behavior` 互斥，配置后自动生成 Page 行为并调用 `createPage()` |
+| `csharpTemplates` | 否 | 对没有 `@code` 块的 `component` 页面显式启用 C# 模板表达式/循环/事件 lowering（默认 `false`；有 `@code` 时自动启用）。组件类必须声明为 `partial`，生成成员写入 `<markup>.tpl.g.cs` |
 | `runtime` | 否 | 运行时 JS，复制为 `runtime/<文件名>`；所有页面可共用。`component` 模式自动使用内置 `runtime/awa2wx-runtime.js` |
 | `data` | 否 | 数据模块，复制为 `pages/<name>/data.js` |
 

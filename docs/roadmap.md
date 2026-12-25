@@ -5,7 +5,7 @@
 - [x] `awa2wx import <sourceDir> --out <targetDir> [--name <name>] [--force]`：扫描已有 AwAUI 项目，产出可构建骨架 + `IMPORT_REPORT.md` + `import-manifest.json`
 - [x] 导入器自动识别页面/样式/组件/逻辑，生成 `awa2wx.json`、C# 组件绑定或 JS 占位 behavior、逐页子集预检与自动构建尝试（失败原文如实上报）
 - [x] Gap 映射到 Issue #5（Canvas 图表）、#6（真机）、#9（BCL）、#10（`@code`/模板表达式）、#11（泛型/重载/接口）
-- [ ] `.awaui` `@code` 块 / 模板表达式 Roslyn 语义化（Issue #10）
+- [x] `.awaui` `@code` 块编译为 partial C# 组件（`[State]` 包装、嵌套类型展平、生命周期映射）与 C# 模板表达式/循环包装/lambda 事件 lowering（Issue #10；嵌套循环、block lambda、`@if` 模式绑定等限制见 `supported-subset.md`）
 - [ ] 更多 BCL / 类型化 `Wx.*` 桥（Issue #9）
 
 ## v0.5.0 — 现代 C# 语法子集 + 运行时语义修复
@@ -75,8 +75,8 @@
 ## 下一步（v0.4.x / v0.5）
 
 ### C# 与 AwAUI 兼容
-- [ ] 支持 `.awaui` `@code` 块 / partial 组件类直接进入同一 Roslyn 编译
-- [ ] 模板表达式（`@(...)` / `@expr`）交给 Roslyn 语义模型，支持 C# 字符串/方法调用/帮助函数
+- [x] 支持 `.awaui` `@code` 块 / partial 组件类直接进入同一 Roslyn 编译
+- [x] 模板表达式（`@(...)` / `@expr`）经 Roslyn 语义模型编译，支持 C# 字符串/方法调用/帮助函数、循环包装与 lambda 事件
 - [ ] `[State]` / `[Computed]` / `[Inject]` 等 AwAUI 源生成器语义映射到 `state` + `syncPage`
 - [ ] 复用 AwAUI 的响应式状态依赖追踪（细粒度 `setData` / 局部重建）
 - [ ] 更多 BCL：DateTime、TimeSpan、Regex、Json、StringBuilder（附 .NET/JS 一致性测试）

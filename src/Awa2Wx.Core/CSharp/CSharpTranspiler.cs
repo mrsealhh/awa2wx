@@ -218,11 +218,13 @@ public static class CSharpTranspiler
     {
         string jsName = ctx.TypeJsNames[type];
         var viewMembers = new List<string>();
+        var props = new List<CSharpPropertyMetadata>();
         var methods = new List<CSharpMethodMetadata>();
         var bindings = new List<CSharpMethodMetadata>();
         if (type.TypeKind != TypeKind.Enum)
         {
             CollectViewMembers(type, ctx, viewMembers);
+            CollectProps(type, ctx, props);
             CollectMethodMetadata(type, ctx, methods, bindings);
         }
         bool hasParameterless = HasParameterlessConstructor(type, ctx);
@@ -233,10 +235,52 @@ public static class CSharpTranspiler
             Kind = type.TypeKind == TypeKind.Enum ? "enum" : type.IsStatic ? "staticClass" : type.IsRecord ? "record" : type.TypeKind == TypeKind.Struct ? "struct" : "class",
             IsStatic = type.IsStatic,
             ViewMembers = viewMembers,
+            Props = props,
             Methods = methods,
             Bindings = bindings,
             HasParameterlessConstructor = hasParameterless,
         };
+    }
+
+    private static void CollectProps(INamedTypeSymbol type, TranspileContext ctx, List<CSharpPropertyMetadata> into)
+    {
+        var chain = new List<INamedTypeSymbol>();
+        for (INamedTypeSymbol? t = type; t != null; t = t.BaseType)
+        {
+            if (!ctx.SourceTypes.Contains(t, SymbolEqualityComparer.Default)) break;
+            chain.Insert(0, t);
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (INamedTypeSymbol t in chain)
+        {
+            foreach (ISymbol member in t.GetMembers())
+            {
+                string? name = null;
+                string? typeName = null;
+                if (member is IFieldSymbol field
+                    && field.DeclaredAccessibility == Accessibility.Public
+                    && !field.IsStatic && !field.IsConst && !field.IsReadOnly && !field.IsImplicitlyDeclared)
+                {
+                    name = field.Name;
+                    typeName = SimpleTypeName(field.Type);
+                }
+                else if (member is IPropertySymbol property
+                    && property.DeclaredAccessibility == Accessibility.Public
+                    && !property.IsStatic && !property.IsIndexer && !property.IsImplicitlyDeclared
+                    && property.SetMethod != null
+                    && property.SetMethod.DeclaredAccessibility == Accessibility.Public
+                    && !property.SetMethod.IsInitOnly)
+                {
+                    name = property.Name;
+                    typeName = SimpleTypeName(property.Type);
+                }
+                if (name == null || name.StartsWith("__", StringComparison.Ordinal)) continue;
+                if (seen.Add(name))
+                {
+                    into.Add(new CSharpPropertyMetadata(JsNames.Identifier(name), typeName!));
+                }
+            }
+        }
     }
 
     private static void CollectViewMembers(INamedTypeSymbol type, TranspileContext ctx, List<string> into)

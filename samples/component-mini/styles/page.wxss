@@ -1,0 +1,9 @@
+/* Mobile overrides for the component sample page. */
+.root {
+  padding-left: 14px;
+  padding-right: 14px;
+}
+
+.row {
+  gap: 8px;
+}

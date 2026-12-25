@@ -44,6 +44,12 @@ internal sealed class CSharpEmitter
         {
             if (meta.Kind == "enum") continue;
             _sb.Append(meta.JsName).Append(".__view = ").Append(JsonSerializer.Serialize(meta.ViewMembers)).AppendLine(";");
+            var props = meta.Props.Select(p => new Dictionary<string, string>
+            {
+                ["name"] = p.Name,
+                ["type"] = p.Type,
+            }).ToList();
+            _sb.Append(meta.JsName).Append(".__props = ").Append(JsonSerializer.Serialize(props)).AppendLine(";");
             var methods = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             foreach (CSharpMethodMetadata m in meta.Methods) methods[m.Name] = m.ParameterTypes;
             _sb.Append(meta.JsName).Append(".__methods = ").Append(JsonSerializer.Serialize(methods)).AppendLine(";");
@@ -1260,6 +1266,17 @@ internal sealed class CSharpEmitter
             return "undefined";
         }
 
+        if (method.Name == "TriggerEvent" && containingFull == "AwAUI.UI.Component")
+        {
+            if (args.Count == 0 || args.Count > 2)
+            {
+                throw Unsupported(invocation, "AwAUI.UI.Component.TriggerEvent supports one or two arguments (name[, detail]).");
+            }
+            string emitName = EmitExpression(args[0]);
+            return args.Count == 1
+                ? $"__cs.emit(this, {emitName})"
+                : $"__cs.emit(this, {emitName}, {EmitExpression(args[1])})";
+        }
         if (containingFull == "System.Threading.Tasks.Task")
         {
             if (method.Name == "Delay") return $"__cs.Task.Delay({ArgsText()})";

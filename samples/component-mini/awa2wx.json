@@ -1,0 +1,28 @@
+{
+  "name": "component-mini",
+  "appId": "touristappid",
+  "preview": true,
+  "window": {
+    "navigationBarTitleText": "Custom Components · StatBadge",
+    "navigationBarBackgroundColor": "#f7f4ee",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f7f4ee",
+    "backgroundTextStyle": "light"
+  },
+  "csharp": {
+    "sources": [
+      "logic/HomePage.cs"
+    ],
+    "output": "generated/csharp.js"
+  },
+  "pages": [
+    {
+      "name": "home",
+      "title": "Custom Components",
+      "markup": "pages/Home.awaui",
+      "styleSheet": "styles/theme.css",
+      "pageWxss": "styles/page.wxss",
+      "component": "ComponentMini.HomePage"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+@namespace ComponentMini.Components
+
+<div class="chip @SelectedClass" @onclick="Tap">
+    <text class="chip-label">@Label</text>
+</div>
+
+@code {
+    public string Label { get; set; } = string.Empty;
+    public bool Selected { get; set; }
+    public string SelectedClass => Selected ? "chip-on" : "chip-off";
+
+    void Tap()
+    {
+        TriggerEvent("select", Label);
+    }
+}

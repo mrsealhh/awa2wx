@@ -33,6 +33,18 @@ public sealed class CSharpMethodMetadata
     public List<string> ParameterTypes { get; }
 }
 
+public sealed class CSharpPropertyMetadata
+{
+    public CSharpPropertyMetadata(string name, string type)
+    {
+        Name = name;
+        Type = type;
+    }
+
+    public string Name { get; }
+    public string Type { get; }
+}
+
 public sealed class CSharpTypeMetadata
 {
     public string FullName { get; init; } = string.Empty;
@@ -40,6 +52,8 @@ public sealed class CSharpTypeMetadata
     public string Kind { get; init; } = string.Empty;
     public bool IsStatic { get; init; }
     public List<string> ViewMembers { get; init; } = new();
+    /// <summary>Public settable instance properties/fields (candidate custom component props).</summary>
+    public List<CSharpPropertyMetadata> Props { get; init; } = new();
     public List<CSharpMethodMetadata> Methods { get; init; } = new();
     /// <summary>Generated template event wrappers (public <c>__evt_*</c> methods) exposed to WXML bindings.</summary>
     public List<CSharpMethodMetadata> Bindings { get; init; } = new();

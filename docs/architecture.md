@@ -49,17 +49,17 @@ src/Awa2Wx.Cli/
   Program.cs          awa2wx build / dev / serve / init / analyze；PackAsTool = awa2wx
   PreviewServer.cs    零依赖 TcpListener 静态预览服务器（127.0.0.1 only）
 
-tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、端到端构建测试（27 个）
+tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS、端到端构建测试（42 个）
 
 samples/awalens-mini/
   awa2wx.json
   pages/Overview.awaui      取自 AwaLens MainView 的移动端 Overview 改编
   styles/app.css            来自 AwaLens 的真实样式表（用于 Token / 共享规则抽取）
   styles/overview.wxss      移动端覆盖与 mp-* 组件样式
-  behavior/overview.page.js 手写页面行为
-  runtime/awaui-mp-runtime.js
-  data/snapshots.js         由 AwaLens.Core 示例数据生成的快照
-  verify.js                 Node 逻辑回归脚本
+  logic/LensModels.cs       C# 视图模型
+  logic/OverviewPage.cs     C# 页面控制器（状态/事件/表格/LINQ）
+  logic/SnapshotData.cs     由 AwaLens.Core 示例数据生成的强类型 C# 数据
+  verify.js                 Node 逻辑回归脚本（执行生成的 C# → JS 页面）
 ```
 
 ## 3. 关键设计决策
@@ -155,7 +155,7 @@ CSharpEmitter（限制子集）
 | C# → JS | `CSharp/CSharpTranspiler.cs` / `CSharpEmitter.cs` | 扩展 BCL、`async/await`、WX API 桥、泛型/接口/重载支持 |
 | 组件/模板复用 | `WxmlEmitter` 之前增加 partial/component lowering | 自定义组件、slot、父子通信 |
 | CSS 处理 | `CssTools.Analyze` | 支持嵌套规则、`@media`、`rpx` 转换、CSS 兼容诊断 |
-| 数据与样式推断 | `Awa2WxCompiler` | 自动从 `data.js`/behavior 推导 `extraClasses`，去掉手工列表 |
+| 数据与样式推断 | `Awa2WxCompiler` | 自动从 C# 源码/运行时数据推导动态 class，去掉手工 `extraClasses` |
 | 多页与预览 | `Awa2WxCompiler` | 每页独立 preview；共享 layout/app 级样式 |
 | 自绘/Gesture | 新增 `Awa2Wx.Canvas` 层 | Canvas 2D 桥、DisplayList 序列化、WXS 手势 |
 | DevTools 验证 | 独立脚本（可选依赖 `miniprogram-automator`） | CI 内跑模拟器截图/断言门禁 |

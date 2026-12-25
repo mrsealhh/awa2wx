@@ -1,6 +1,6 @@
-# 支持的 `.awaui` 子集（v0.1）
+# 支持的 `.awaui` 子集（v0.4）
 
-awa2wx v0.1 面向**声明式 UI 骨架**。所有不支持的写法都会在编译期抛出 `CompileException`，而不是悄悄生成错误的小程序代码；`@code` 等 C# 逻辑块需要移到手写 JS behavior。
+awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不支持的写法都会在编译期抛出 `CompileException`，而不是悄悄生成错误的小程序代码；`@code` 等 C# 逻辑块目前需要放到独立 `.cs` 文件（用 `component` 模式）或手写 JS behavior。模板表达式当前是 **JS 兼容子集**，尚未接入 Roslyn 语义编译（Issue #10）。
 
 ## 1. 元素与标签映射
 
@@ -67,7 +67,7 @@ awa2wx v0.1 面向**声明式 UI 骨架**。所有不支持的写法都会在编
 <input value="@search" @oninput="OnSearchInput" />
 ```
 
-- behavior 里通常实现统一派发（示例见 `samples/awalens-mini/behavior/overview.page.js`）：
+- JS behavior 模式下通常实现统一派发（示例见 `samples/hello-mini/behavior/hello.page.js`）；C# `component` 模式由内置 `createPage` 自动生成包装与 `__event` 派发：
 
 ```js
 __event: function (e) {

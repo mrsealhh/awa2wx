@@ -1,7 +1,7 @@
 # AGENTS.md — awa2wx 项目入口（人类 + AI 协作者）
 
 > **先读这一页**。目标：用最短上下文让 Agent 能定位代码、做修改、跑验证、不破坏边界。
-> 仓库：`awa2wx`（AwAUI `.awaui` + C# → 微信小程序 WXML/WXSS/JS/JSON）。当前版本 `0.4.0`。
+> 仓库：`awa2wx`（AwAUI `.awaui` + C# → 微信小程序 WXML/WXSS/JS/JSON）。当前版本 `0.5.0`。
 
 ## 1. 一句话与成功标准
 
@@ -52,7 +52,7 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 | `src/Awa2Wx.Core/Templates/csharp-runtime.js` | C# JS 运行时：`List`/`Dictionary`/LINQ/`CsString`/Math/`Task`/`wx`/`createPage`/`syncPage` | `createPage`、`toPlain`、`wxApi` |
 | `src/Awa2Wx.Core/Templates/wxml-shim.js` | 浏览器预览版 WXML 解释器（`wx:if/for`、`{{}}`、`bindtap/bindinput`） | 仅预览用，非小程序运行时 |
 | `src/Awa2Wx.Core/Templates/preview-boot.js` | 预览启动（加载页面模块 + shim） | 占位符 `__PAGE_MODULE__` |
-| `src/Awa2Wx.Core/Scaffolding.cs` | `awa2wx init` starter 模板 | 修改 starter 后同步 `samples/hello-mini` 可重生成 |
+| `src/Awa2Wx.Core/Scaffolding.cs` | `awa2wx init` starter 模板（JS 模式与 `--csharp` 组件模式） | 修改 starter 后同步 `samples/hello-mini` 可重生成 |
 | `src/Awa2Wx.Core/IconLibrary.cs` | CSS mask 图标集（base64 SVG） | `Templates` 通过 `app.wxss` 输出 |
 | `src/Awa2Wx.Core/ProjectAudit.cs` | `awa2wx analyze` 审计 | — |
 | `src/Awa2Wx.Cli/Program.cs` | `init/build/dev/serve/analyze` 命令 | 命令参数 |
@@ -91,10 +91,11 @@ awa2wx.json
 
 ## 5. 当前能力与明确边界
 
-**可用（v0.4.0）**
+**可用（v0.5.0）**
 - `.awaui`: `div/span/text/input/scroll-view/image/button`、`@if/else if/else`、`@foreach`、`@key`、`@expr`/`@(expr)`、`@onclick/@oninput/...`、`<AppIcon>`；模板表达式目前是 **JS 兼容子集**（单引号字符串、`.length` 等），不是 Roslyn 语义编译。
-- C# 子集：class/struct/record/static class/enum；字段/自动属性/计算属性/构造/方法；if/for/foreach/while/do/switch/try-catch/throw；字符串插值/格式化、lambda、LINQ 子集、`List<T>`/`Dictionary<K,V>`、`async/await`、`Task.Delay/FromResult/CompletedTask`、`Wx.*` 桥（`ShowToast/ShowLoading/HideLoading/SetStorage/GetStorage/RemoveStorage/SetClipboard/GetClipboard/VibrateShort/ShowModal`）。
-- 不支持（**必须明确抛 `CompileException`**）：`@code`/模板 C# 语义化、方法重载、泛型方法、`ref/out`、外部基类、`DateTime/Regex/JSON/StringBuilder`、`?.`、元组、`switch` 表达式、`wx.request` 等。
+- C# 子集：class/struct/record/static class/enum；字段/自动属性/计算属性/构造/方法（含 C# 12 primary constructor）/继承与 `override`/局部函数/方法组；if/for/foreach/while/do/switch（自动 `break`）/try-catch/throw（异常构造映射 `Error`，`ex.Message`→`.message`，`throw;` 重抛）；`?.`/`?[]`、`switch` 表达式与模式匹配（常量/关系/属性/类型/声明/`var`/`not`/`and`/`or`/`_`）、record `with`、nullable `.HasValue/.Value`、字符串插值/格式化、lambda、LINQ 子集、`List<T>`（含 capacity 构造）/`Dictionary<K,V>`、`async/await`、`Task.Delay/FromResult/CompletedTask/WhenAll`、`Wx.*` 桥（`ShowToast/ShowLoading/HideLoading/SetStorage/GetStorage/RemoveStorage/SetClipboard/GetClipboard/VibrateShort/ShowModal/Request`）。
+- 生命周期：`OnLoad(options)`（query 参数传入）、`OnShow`、`OnReady`、`OnHide`、`OnUnload`；异步方法在首个 `await` 前写入的状态会立即 flush 到页面，resolve 后再 sync。
+- 不支持（**必须明确抛 `CompileException`**）：`@code`/模板 C# 语义化、方法重载、泛型方法/泛型类型、`ref/out`/`out var`、外部基类、`DateTime/Regex/JSON/StringBuilder`、元组、范围 `..`、`typeof`、`throw` 表达式、record 值相等/`ToString` 合成。
 
 **非目标（不要尝试）**
 - 把 .NET/NativeAOT 二进制或完整 AwAUI C# 引擎塞进小程序。
@@ -128,7 +129,7 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 
 ## 7. 验证清单（提交前）
 
-- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（37 tests + 3 samples + Node）
+- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（42 tests + 3 samples + Node）
 - [ ] 新增语言/语法特性有失败用例（验证不支持的报错）与成功用例
 - [ ] 涉及 UI 输出时检查 `artifacts/sample/REPORT.md` 包体变化，保持主包 < 2MB
 - [ ] 涉及模板/CSS/事件时更新对应 docs（`supported-subset.md` / `configuration.md` / `csharp-subset.md`）

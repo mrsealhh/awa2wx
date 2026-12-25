@@ -12,7 +12,15 @@
       if (Number.isInteger(v)) return String(v);
       return String(v);
     }
+    if (typeof v === 'string') return v;
     if (Array.isArray(v)) return v.map(str).join(',');
+    if (typeof v.ToString === 'function') {
+      try {
+        var s = v.ToString();
+        if (typeof s === 'string') return s;
+        if (typeof s === 'number' || typeof s === 'boolean') return String(s);
+      } catch (_) { /* fall through */ }
+    }
     return String(v);
   }
 
@@ -88,6 +96,10 @@
     return value;
   }
 
+  function update(obj, key, fn) {
+    return set(obj, key, fn(get(obj, key)));
+  }
+
   function size(x) {
     if (x === null || x === undefined) return 0;
     if (x instanceof List) return x.Count;
@@ -111,6 +123,13 @@
   function init(obj, props) {
     Object.keys(props).forEach(function (k) { obj[k] = props[k]; });
     return obj;
+  }
+  function withCopy(obj, props) {
+    if (obj === null || obj === undefined) throw new TypeError('NullReferenceException: with receiver is null');
+    var copy = Object.create(Object.getPrototypeOf(obj));
+    Object.keys(obj).forEach(function (k) { copy[k] = obj[k]; });
+    Object.keys(props).forEach(function (k) { copy[k] = props[k]; });
+    return copy;
   }
 
   function List(items) {
@@ -240,11 +259,17 @@
     },
     min: function (src, sel) {
       var a = toArray(src).map(function (v) { return sel ? sel(v) : v; });
-      return a.length ? Math.min.apply(null, a) : 0;
+      if (!a.length) return 0;
+      var best = a[0];
+      for (var i = 1; i < a.length; i++) if (a[i] < best) best = a[i];
+      return best;
     },
     max: function (src, sel) {
       var a = toArray(src).map(function (v) { return sel ? sel(v) : v; });
-      return a.length ? Math.max.apply(null, a) : 0;
+      if (!a.length) return 0;
+      var best = a[0];
+      for (var i = 1; i < a.length; i++) if (a[i] > best) best = a[i];
+      return best;
     },
     average: function (src, sel) {
       var a = toArray(src);
@@ -264,9 +289,24 @@
     Abs: function (x) { return Math.abs(x); },
     Max: function (a, b) { return Math.max(a, b); },
     Min: function (a, b) { return Math.min(a, b); },
-    Round: function (x, d) {
-      if (d) { var p = Math.pow(10, d); return Math.round(x * p) / p; }
-      return Math.round(x);
+    Round: function (x, d, mode) {
+      // C# default MidpointRounding.ToEven (banker's rounding).
+      var digits = typeof d === 'number' ? d : 0;
+      var awayFromZero = mode === 1; // MidpointRounding.AwayFromZero
+      var p = Math.pow(10, digits);
+      var scaled = x * p;
+      var sign = scaled < 0 ? -1 : 1;
+      var abs = Math.abs(scaled);
+      var floor = Math.floor(abs);
+      var frac = abs - floor;
+      var eps = 1e-9;
+      var result;
+      if (Math.abs(frac - 0.5) < eps) {
+        result = awayFromZero ? floor + 1 : (floor % 2 === 0 ? floor : floor + 1);
+      } else {
+        result = Math.round(abs);
+      }
+      return sign * result / p;
     },
     Floor: function (x) { return Math.floor(x); },
     Ceiling: function (x) { return Math.ceil(x); },
@@ -279,28 +319,79 @@
     E: Math.E
   };
 
+  function isIgnoreCase(arg) {
+    // StringComparison: CurrentCultureIgnoreCase=1, InvariantCultureIgnoreCase=3, OrdinalIgnoreCase=5
+    return arg === 1 || arg === 3 || arg === 5;
+  }
   function CsString(value) { this.value = value; }
   CsString.prototype.ToLower = function () { return this.value.toLowerCase(); };
   CsString.prototype.ToLowerInvariant = CsString.prototype.ToLower;
   CsString.prototype.ToUpper = function () { return this.value.toUpperCase(); };
   CsString.prototype.ToUpperInvariant = CsString.prototype.ToUpper;
-  CsString.prototype.Trim = function () { return this.value.trim(); };
+  CsString.prototype.Trim = function (ch) {
+    if (ch === undefined || ch === null) return this.value.trim();
+    var c = String(ch);
+    var s = this.value;
+    var a = 0, b = s.length;
+    while (a < b && c.indexOf(s.charAt(a)) >= 0) a++;
+    while (b > a && c.indexOf(s.charAt(b - 1)) >= 0) b--;
+    return s.slice(a, b);
+  };
   CsString.prototype.TrimStart = function () { return this.value.replace(/^\s+/, ''); };
   CsString.prototype.TrimEnd = function () { return this.value.replace(/\s+$/, ''); };
-  CsString.prototype.Contains = function (x) { return this.value.indexOf(String(x)) >= 0; };
-  CsString.prototype.StartsWith = function (x) { return this.value.indexOf(String(x)) === 0; };
-  CsString.prototype.EndsWith = function (x) { return this.value.slice(-String(x).length) === String(x); };
+  CsString.prototype.Contains = function (x, cmp) {
+    return isIgnoreCase(cmp)
+      ? this.value.toLowerCase().indexOf(String(x).toLowerCase()) >= 0
+      : this.value.indexOf(String(x)) >= 0;
+  };
+  CsString.prototype.StartsWith = function (x, cmp) {
+    var v = isIgnoreCase(cmp) ? this.value.toLowerCase() : this.value;
+    var s = isIgnoreCase(cmp) ? String(x).toLowerCase() : String(x);
+    return v.indexOf(s) === 0;
+  };
+  CsString.prototype.EndsWith = function (x, cmp) {
+    var v = isIgnoreCase(cmp) ? this.value.toLowerCase() : this.value;
+    var s = isIgnoreCase(cmp) ? String(x).toLowerCase() : String(x);
+    return v.length >= s.length && v.slice(v.length - s.length) === s;
+  };
   CsString.prototype.Replace = function (a, b) { return this.value.split(String(a)).join(String(b)); };
   CsString.prototype.Split = function (sep, options) {
-    var parts = sep === undefined ? this.value.split(/\s+/) : this.value.split(String(sep));
+    var parts;
+    if (sep === undefined) parts = this.value.split(/\s+/);
+    else if (Array.isArray(sep)) { parts = [this.value]; sep.forEach(function (d) { parts = parts.reduce(function (acc, piece) { return acc.concat(piece.split(String(d))); }, []); }); }
+    else parts = this.value.split(String(sep));
     if (options) parts = parts.filter(function (p) { return p.length > 0; });
     return parts;
   };
   CsString.prototype.Substring = function (start, len) {
+    if (start < 0 || start > this.value.length) throw new RangeError('startIndex out of range');
     if (len === undefined) return this.value.substring(start);
+    if (len < 0 || start + len > this.value.length) throw new RangeError('length out of range');
     return this.value.substring(start, start + len);
   };
-  CsString.prototype.IndexOf = function (x) { return this.value.indexOf(String(x)); };
+  CsString.prototype.IndexOf = function (x, startOrCmp) {
+    if (isIgnoreCase(startOrCmp)) return this.value.toLowerCase().indexOf(String(x).toLowerCase());
+    return this.value.indexOf(String(x), typeof startOrCmp === 'number' ? startOrCmp : 0);
+  };
+  CsString.prototype.LastIndexOf = function (x, startOrCmp) {
+    if (isIgnoreCase(startOrCmp)) return this.value.toLowerCase().lastIndexOf(String(x).toLowerCase());
+    return this.value.lastIndexOf(String(x));
+  };
+  CsString.prototype.Insert = function (index, text) { return this.value.slice(0, index) + String(text) + this.value.slice(index); };
+  CsString.prototype.Remove = function (start, count) {
+    if (count === undefined) return this.value.slice(0, start);
+    return this.value.slice(0, start) + this.value.slice(start + count);
+  };
+  CsString.prototype.ToCharArray = function () { return this.value.split(''); };
+  CsString.prototype.Equals = function (other, cmp) {
+    if (other === null || other === undefined) return false;
+    var o = String(other);
+    return isIgnoreCase(cmp) ? this.value.toLowerCase() === o.toLowerCase() : this.value === o;
+  };
+  CsString.prototype.CompareTo = function (other) {
+    var o = String(other);
+    return this.value < o ? -1 : (this.value > o ? 1 : 0);
+  };
   CsString.prototype.PadLeft = function (len, ch) { return this.value.padStart(len, ch === undefined ? ' ' : ch); };
   CsString.prototype.PadRight = function (len, ch) { return this.value.padEnd(len, ch === undefined ? ' ' : ch); };
   CsString.prototype.ToString = function () { return this.value; };
@@ -438,33 +529,67 @@
           resolve(true);
         }
       });
+    },
+    Request: function (url, method, body) {
+      var verb = method === undefined || method === null || method === '' ? 'GET' : String(method).toUpperCase();
+      return new Promise(function (resolve, reject) {
+        if (hasWx() && typeof wx.request === 'function') {
+          wx.request({
+            url: str(url),
+            method: verb,
+            data: body,
+            header: { 'content-type': 'application/json' },
+            success: function (res) {
+              var data = res ? res.data : '';
+              if (typeof data === 'string') resolve(data);
+              else if (data === undefined || data === null) resolve('');
+              else { try { resolve(JSON.stringify(data)); } catch (_) { resolve(String(data)); } }
+            },
+            fail: function (err) { reject(err); }
+          });
+          return;
+        }
+        if (typeof fetch === 'function') {
+          var init = { method: verb, headers: { 'content-type': 'application/json' } };
+          if (verb !== 'GET' && verb !== 'HEAD' && body !== undefined && body !== null) init.body = String(body);
+          fetch(str(url), init).then(function (r) { return r.text(); }).then(resolve, reject);
+          return;
+        }
+        resolve('');
+      });
     }
   };
 
-  function toPlain(v, seen) {
+  function toPlain(v, stack) {
     if (v === null || v === undefined) return null;
     if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return v;
-    seen = seen || [];
-    if (seen.indexOf(v) >= 0) return null;
-    seen.push(v);
-    if (v instanceof List) {
-      return v._a.map(function (x) { return toPlain(x, seen); });
-    }
-    if (v instanceof Dictionary) {
-      var obj = {};
-      v._m.forEach(function (val, key) { obj[String(key)] = toPlain(val, seen); });
-      return obj;
-    }
-    if (Array.isArray(v)) return v.map(function (x) { return toPlain(x, seen); });
-    var view = v.constructor && v.constructor.__view ? v.constructor.__view : null;
-    var out = {};
-    if (view) {
-      view.forEach(function (k) { out[k] = toPlain(v[k], seen); });
-    } else {
-      Object.keys(v).forEach(function (k) {
-        var val = v[k];
-        if (typeof val !== 'function') out[k] = toPlain(val, seen);
-      });
+    stack = stack || [];
+    // Detect only ancestor cycles; shared references must serialize normally in each location.
+    if (stack.indexOf(v) >= 0) return null;
+    stack.push(v);
+    var out;
+    try {
+      if (v instanceof List) {
+        out = v._a.map(function (x) { return toPlain(x, stack); });
+      } else if (v instanceof Dictionary) {
+        out = {};
+        v._m.forEach(function (val, key) { out[String(key)] = toPlain(val, stack); });
+      } else if (Array.isArray(v)) {
+        out = v.map(function (x) { return toPlain(x, stack); });
+      } else {
+        var view = v.constructor && v.constructor.__view ? v.constructor.__view : null;
+        out = {};
+        if (view) {
+          view.forEach(function (k) { out[k] = toPlain(v[k], stack); });
+        } else {
+          Object.keys(v).forEach(function (k) {
+            var val = v[k];
+            if (typeof val !== 'function') out[k] = toPlain(val, stack);
+          });
+        }
+      }
+    } finally {
+      stack.pop();
     }
     return out;
   }
@@ -518,17 +643,19 @@
       if (typeof fn === 'function') {
         var params = methods[name] || [];
         var args = [];
-        for (var i = 0; i < 4; i++) {
+        var count = Math.max(params.length, 4);
+        for (var i = 0; i < count; i++) {
           var k = 'arg' + i;
-          if (!Object.prototype.hasOwnProperty.call(ds, k)) continue;
-          var v = ds[k];
+          var has = Object.prototype.hasOwnProperty.call(ds, k);
+          if (!has && i >= params.length) continue;
+          var v = has ? ds[k] : undefined;
           var pt = params[i];
           if (pt === 'int' || pt === 'long' || pt === 'short' || pt === 'byte' || pt === 'double' || pt === 'float' || pt === 'decimal' || pt === 'number') {
-            args.push(Number(v));
+            args.push(has ? Number(v) : 0);
           } else if (pt === 'bool' || pt === 'boolean') {
-            args.push(v === true || v === 'true' || v === 1 || v === '1');
-          } else if (pt === 'string' && v !== null && v !== undefined) {
-            args.push(String(v));
+            args.push(has ? (v === true || v === 'true' || v === 1 || v === '1') : false);
+          } else if (pt === 'string') {
+            args.push(has && v !== null && v !== undefined ? String(v) : '');
           } else {
             args.push(v);
           }
@@ -539,23 +666,31 @@
       return undefined;
     };
 
-    config.onLoad = function () {
-      var fn = typeof component.OnLoad === 'function' ? component.OnLoad : (typeof component.onLoad === 'function' ? component.onLoad : null);
-      if (fn) return invokeComponent(this, component, fn, []);
-      syncPage(this, component);
-      return undefined;
-    };
-    config.onShow = function () {
-      if (typeof component.OnShow === 'function') return invokeComponent(this, component, component.OnShow, []);
-      syncPage(this, component);
-      return undefined;
-    };
+    function lifecycle(upper, lower) {
+      config[lower] = function (options) {
+        var fn = typeof component[upper] === 'function' ? component[upper] : (typeof component[lower] === 'function' ? component[lower] : null);
+        if (fn) {
+          var args = lower === 'onLoad' ? [options === undefined ? {} : options] : (lower === 'onShow' ? [options === undefined ? {} : options] : []);
+          return invokeComponent(this, component, fn, args);
+        }
+        syncPage(this, component);
+        return undefined;
+      };
+    }
+    lifecycle('OnLoad', 'onLoad');
+    lifecycle('OnShow', 'onShow');
+    lifecycle('OnReady', 'onReady');
+    lifecycle('OnHide', 'onHide');
+    lifecycle('OnUnload', 'onUnload');
     return config;
   }
 
   function invokeComponent(page, component, fn, args) {
     var out = fn.apply(component, args);
     if (out && typeof out.then === 'function') {
+      // Async methods run synchronously up to their first await; flush that state immediately
+      // so loading flags and optimistic updates are visible before the promise settles.
+      syncPage(page, component);
       return out.then(function (value) {
         syncPage(page, component);
         return value;
@@ -592,17 +727,22 @@
     iter: iter,
     get: get,
     set: set,
+    update: update,
     size: size,
     idiv: idiv,
     defaultValue: defaultValue,
     array: array,
     init: init,
+    withCopy: withCopy,
     List: List,
     Dictionary: Dictionary,
     linq: linq,
     math: math,
     String: StringApi,
-    s: function (v) { return new CsString(str(v)); },
+    s: function (v) {
+      if (v === null || v === undefined) throw new TypeError('NullReferenceException: string receiver is null');
+      return new CsString(String(v));
+    },
     parseInt: parseIntSafe,
     parseNumber: parseNumber,
     parseBool: parseBool,

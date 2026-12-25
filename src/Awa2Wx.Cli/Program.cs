@@ -165,18 +165,20 @@ internal static class Program
     {
         if (args.Length == 0 || args[0].StartsWith("-", StringComparison.Ordinal))
         {
-            Console.Error.WriteLine("Usage: awa2wx init <dir> [--name <project-name>]");
+            Console.Error.WriteLine("Usage: awa2wx init <dir> [--name <project-name>] [--csharp]");
             return 2;
         }
         string dir = args[0];
         string? name = null;
+        bool useCSharp = false;
         for (int i = 1; i < args.Length; i++)
         {
             if (args[i] == "--name" && i + 1 < args.Length) name = args[++i];
+            else if (args[i] == "--csharp") useCSharp = true;
             else { Console.Error.WriteLine($"Unknown init option: {args[i]}"); return 2; }
         }
-        string created = Awa2WxScaffold.Create(dir, name);
-        Console.WriteLine($"awa2wx starter created at: {created}");
+        string created = Awa2WxScaffold.Create(dir, name, useCSharp);
+        Console.WriteLine($"awa2wx starter created at: {created}{((useCSharp) ? " (C# mode)" : string.Empty)}");
         Console.WriteLine("Next steps:");
         Console.WriteLine($"  awa2wx dev \"{created}\" --port {DefaultPort} --open");
         Console.WriteLine($"  awa2wx build \"{created}\" --out \"{Path.Combine(created, "dist")}\" --appid wx你的测试AppID");
@@ -233,8 +235,8 @@ internal static class Program
             "awa2wx " + Awa2WxCompiler.Version + " — AwaUI .awaui markup subset -> WeChat Mini Program compiler\n" +
             "\n" +
             "Usage:\n" +
-            "  awa2wx init <dir> [--name <project-name>]\n" +
-            "      Create a minimal buildable starter project.\n" +
+            "  awa2wx init <dir> [--name <project-name>] [--csharp]\n" +
+            "      Create a minimal buildable starter project (JS behavior or --csharp component).\n" +
             "\n" +
             "  awa2wx build <projectDir> [--out <dir>] [--appid <wx...|touristappid>] [--no-preview]\n" +
             "      Compile awa2wx.json into miniprogram/ + preview/ + REPORT.md.\n" +

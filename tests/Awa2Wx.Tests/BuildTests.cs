@@ -169,6 +169,31 @@ public sealed class BuildTests : IDisposable
     }
 
     [Fact]
+    public void Scaffold_csharp_mode_creates_a_buildable_csharp_component_starter()
+    {
+        string projectDir = Path.Combine(_tempDir, "starter-cs");
+        string created = Awa2WxScaffold.Create(projectDir, useCSharp: true);
+        Assert.Equal(Path.GetFullPath(projectDir), created);
+        Assert.True(File.Exists(Path.Combine(projectDir, "logic", "HelloPage.cs")));
+        Assert.False(File.Exists(Path.Combine(projectDir, "behavior", "hello.page.js")));
+        string config = File.ReadAllText(Path.Combine(projectDir, "awa2wx.json"));
+        Assert.Contains("\"csharp\"", config);
+        Assert.Contains("HelloMini.HelloPage", config);
+
+        string outDir = Path.Combine(_tempDir, "starter-cs-out");
+        BuildResult result = Awa2WxCompiler.Build(projectDir, outDir);
+        Assert.NotNull(result.CSharp);
+        Assert.Contains("HelloMini.HelloPage", result.CSharp!.TypeNames);
+        string pageJs = File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "pages", "hello", "hello.js"));
+        Assert.Contains("__rt.createPage(__component)", pageJs);
+        Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "generated", "csharp.js")));
+        Assert.True(File.Exists(Path.Combine(result.PreviewDirectory!, "index.html")));
+        string wxml = File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "pages", "hello", "hello.wxml"));
+        Assert.Contains("class=\"{{DarkClass}}\"", wxml);
+        Assert.Contains("bindtap=\"Add\"", wxml);
+    }
+
+    [Fact]
     public void Builds_multiple_pages_with_per_page_previews()
     {
         string projectDir = Path.Combine(_tempDir, "multi");

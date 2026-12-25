@@ -6,7 +6,8 @@
   "description": "Optional WeChat DevTools simulator verification helper for awa2wx",
   "scripts": {
     "verify:basic": "node verify.mjs --scenario basic",
-    "verify:awalens": "node verify.mjs --scenario awalens --out ../../artifacts/devtools"
+    "verify:awalens": "node verify.mjs --scenario awalens --out ../../artifacts/devtools",
+    "verify:todo": "node verify.mjs --scenario todo --out ../../artifacts/devtools-todo"
   },
   "dependencies": {
     "miniprogram-automator": "^0.13.0"

@@ -11,7 +11,7 @@ public static class Awa2WxScaffold
 {
     private static readonly UTF8Encoding Utf8NoBom = new(false);
 
-    public static string Create(string projectDirectory, string? name = null)
+    public static string Create(string projectDirectory, string? name = null, bool useCSharp = false)
     {
         string dir = Path.GetFullPath(projectDirectory);
         if (Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any())
@@ -25,12 +25,20 @@ public static class Awa2WxScaffold
         }
 
         Directory.CreateDirectory(dir);
-        Write(Path.Combine(dir, "awa2wx.json"), BuildConfig(projectName));
-        Write(Path.Combine(dir, "pages", "Hello.awaui"), HelloMarkup);
+        Write(Path.Combine(dir, "awa2wx.json"), BuildConfig(projectName, useCSharp));
         Write(Path.Combine(dir, "styles", "theme.css"), ThemeCss);
         Write(Path.Combine(dir, "styles", "hello.wxss"), PageWxss);
-        Write(Path.Combine(dir, "behavior", "hello.page.js"), BehaviorJs);
-        Write(Path.Combine(dir, "README.md"), BuildReadme(projectName));
+        Write(Path.Combine(dir, "README.md"), BuildReadme(projectName, useCSharp));
+        if (useCSharp)
+        {
+            Write(Path.Combine(dir, "pages", "Hello.awaui"), CSharpHelloMarkup);
+            Write(Path.Combine(dir, "logic", "HelloPage.cs"), CSharpHelloPage);
+        }
+        else
+        {
+            Write(Path.Combine(dir, "pages", "Hello.awaui"), HelloMarkup);
+            Write(Path.Combine(dir, "behavior", "hello.page.js"), BehaviorJs);
+        }
         return dir;
     }
 
@@ -43,9 +51,15 @@ public static class Awa2WxScaffold
         return cleaned;
     }
 
-    private static string BuildConfig(string name)
+    private static string BuildConfig(string name, bool useCSharp)
     {
         string n = System.Text.Json.JsonSerializer.Serialize(name);
+        string csharpBlock = useCSharp
+            ? "  \"csharp\": {\n    \"sources\": [\"logic/HelloPage.cs\"]\n  },\n"
+            : string.Empty;
+        string pageBinding = useCSharp
+            ? "      \"component\": \"HelloMini.HelloPage\"\n"
+            : "      \"behavior\": \"behavior/hello.page.js\"\n";
         return "{\n" +
             "  \"name\": " + n + ",\n" +
             "  \"appId\": \"touristappid\",\n" +
@@ -57,6 +71,7 @@ public static class Awa2WxScaffold
             "    \"backgroundColor\": \"#f7f4ee\",\n" +
             "    \"backgroundTextStyle\": \"light\"\n" +
             "  },\n" +
+            csharpBlock +
             "  \"pages\": [\n" +
             "    {\n" +
             "      \"name\": \"hello\",\n" +
@@ -64,23 +79,29 @@ public static class Awa2WxScaffold
             "      \"markup\": \"pages/Hello.awaui\",\n" +
             "      \"styleSheet\": \"styles/theme.css\",\n" +
             "      \"pageWxss\": \"styles/hello.wxss\",\n" +
-            "      \"behavior\": \"behavior/hello.page.js\"\n" +
+            pageBinding +
             "    }\n" +
             "  ]\n" +
             "}\n";
     }
 
-    private static string BuildReadme(string name)
+    private static string BuildReadme(string name, bool useCSharp)
     {
+        string mode = useCSharp
+            ? "- 页面逻辑：`logic/HelloPage.cs`（C# → JS，页面行为由 awa2wx 自动生成）\n"
+            : "- 页面行为：`behavior/hello.page.js`（JS 模式）\n";
+        string files = useCSharp
+            ? "- 页面源文件：`pages/Hello.awaui`\n- C# 页面组件：`logic/HelloPage.cs`\n"
+            : "- 页面源文件：`pages/Hello.awaui`\n- 页面行为：`behavior/hello.page.js`\n";
         return "# " + name + "\n\n" +
-            "由 `awa2wx init` 生成的最小可运行项目。\n\n" +
+            "由 `awa2wx init" + (useCSharp ? " --csharp" : string.Empty) + "` 生成的最小可运行项目。\n\n" +
             "```powershell\n" +
             "awa2wx build . --out dist\n" +
             "awa2wx serve dist --port 5173   # 浏览器打开 http://127.0.0.1:5173/\n" +
             "```\n\n" +
-            "- 页面源文件：`pages/Hello.awaui`\n" +
+            files +
             "- 样式与设计 Token：`styles/theme.css`、`styles/hello.wxss`\n" +
-            "- 页面行为：`behavior/hello.page.js`\n" +
+            mode +
             "- 小程序工程输出：`dist/miniprogram/`（导入微信开发者工具，换成自己的测试 AppID）\n";
     }
 
@@ -225,5 +246,52 @@ public static class Awa2WxScaffold
             this.setData({ dark: !this.data.dark });
           }
         });
+        """;
+
+    private const string CSharpHelloPage = """
+        using System;
+
+        namespace HelloMini;
+
+        public class HelloPage
+        {
+            public int Count { get; private set; }
+            public bool Dark { get; private set; }
+
+            public string DarkClass => Dark ? "root dark" : "root";
+            public string Headline => Dark ? "你好，暗色模式" : "你好，小程序（C# → JS）";
+            public string Hint => $"点击了 {Count} 次 · 页面逻辑由 HelloPage.cs 编译为 JS";
+            public bool ShowNote => Count >= 3;
+            public string Note => ShowNote ? $"已经点了 {Count} 次：状态通过 Page.setData 更新。" : string.Empty;
+
+            public void Add()
+            {
+                Count++;
+            }
+
+            public void ToggleTheme()
+            {
+                Dark = !Dark;
+            }
+        }
+        """;
+
+    private const string CSharpHelloMarkup = """
+        @* awa2wx starter (C# mode): this page binds to HelloMini.HelloPage. *@
+        <div class="@DarkClass">
+            <div class="hello">
+                <text class="eyebrow">awa2wx starter · C#</text>
+                <div class="title">@Headline</div>
+                <text class="desc">@Hint</text>
+                <div class="actions">
+                    <div class="btn btn-primary" @onclick="Add">点我 +1</div>
+                    <div class="btn" @onclick="ToggleTheme">切换主题</div>
+                </div>
+                @if (ShowNote)
+                {
+                    <div class="note">@Note</div>
+                }
+            </div>
+        </div>
         """;
 }

@@ -14,6 +14,10 @@
     "backgroundColor": "#f7f4ee",
     "backgroundTextStyle": "light"
   },
+  "csharp": {
+    "sources": ["logic/LensModels.cs", "logic/OverviewPage.cs", "logic/SnapshotData.cs"],
+    "output": "generated/csharp.js"
+  },
   "pages": [
     {
       "name": "overview",
@@ -22,15 +26,13 @@
       "styleSheet": "styles/app.css",
       "extraClasses": ["insight-card", "tone-positive", "kind-chip", "ring-wrap", "warn"],
       "pageWxss": "styles/overview.wxss",
-      "behavior": "behavior/overview.page.js",
-      "runtime": "runtime/awaui-mp-runtime.js",
-      "data": "data/snapshots.js"
+      "component": "AwaLensMini.OverviewPage"
     }
   ]
 }
 ```
 
-> v0.2 起 `runtime` 与 `data` 均为可选：`awa2wx init` 生成的最小项目只有 `markup / styleSheet / pageWxss / behavior` 也能直接构建和预览。
+> 页面用 `component`（C# 组件，推荐）或 `behavior`（JS 文件，二选一）。`runtime` / `data` 均为可选；`awa2wx init <dir> --csharp` 会生成最小 C# 组件 starter，`awa2wx init <dir>` 会生成 JS starter。
 
 ## 顶层字段
 
@@ -90,24 +92,24 @@
 
 > 为什么需要 `extraClasses`？WXML 里像 `class="@ins.toneClass"` 这样的动态 class 无法在编译期从模板直接看到；把运行期会出现的 class 列在 `extraClasses` 中，抽取器才能保留 `.insight-card.tone-positive` 等规则。未来版本会从 data/runtime 自动推导。
 
-## `behavior / runtime / data` 契约
+## JS 模式（`behavior / runtime / data`）契约
 
-awa2wx v0.1 **不解释 JavaScript**，只按约定复制文件；约定如下：
+JS 模式仍可用，但 v0.4 起推荐使用 C# `component` 模式。awa2wx **不翻译**手写 JS，只按约定复制：
 
 - `pages/<name>/<name>.js`（来自 `behavior`）：
   - 调用全局 `Page({...})`；事件方法名与 `.awaui` 中 `@onclick="Method"` 对应；
-  - 对于 `@onclick="Method(arg)"`，编译器输出 `bindtap="__event" data-evt="Method" data-arg0="{{arg}}"`，behavior 中实现 `__event(e)` 做派发（示例见 `samples/awalens-mini/behavior/overview.page.js`）；
+  - 对于 `@onclick="Method(arg)"`，编译器输出 `bindtap="__event" data-evt="Method" data-arg0="{{arg}}"`，behavior 中实现 `__event(e)` 做派发（参考 `samples/hello-mini/behavior/hello.page.js` 与 C# 模式的 `createPage` 自动派发）；
   - `@oninput` 等直接绑定为 `bindinput="Handler"`，`Handler(e)` 从 `e.detail.value` 取值；
   - 通过 `require('./data.js')` 读取数据模块；通过 `require('../../runtime/<runtime 文件名>')` 读取运行时。
-- `runtime/<文件名>`（来自 `runtime`）：纯 CommonJS 模块，封装视图数据构建、差量策略等；所有页面共用（同名文件内容必须一致）。
-- `pages/<name>/data.js`（来自 `data`）：纯 CommonJS 模块，建议用 `module.exports = {...}` 导出可序列化数据。
+- `runtime/<文件名>`（来自 `runtime`）：纯 CommonJS 模块；所有页面共用（同名文件内容必须一致）。
+- `pages/<name>/data.js`（来自 `data`）：纯 CommonJS 模块，用 `module.exports = {...}` 导出可序列化数据。
 
-预览器会把以上三个模块用内置 CommonJS loader 打包进 `preview/modules.js`，与小程序的 `require` 语义保持一致（仅限这三个模块；额外依赖模块暂不支持预览）。
+预览器会用内置 CommonJS loader 把页面 JS、data/runtime 以及 C# 模式的 `generated/csharp.js`、`runtime/awa2wx-runtime.js` 一起打包进 `preview/modules.js`。
 
 ## CLI
 
 ```text
-awa2wx init <dir> [--name <project-name>]
+awa2wx init <dir> [--name <project-name>] [--csharp]
 awa2wx build <projectDir> [--out <dir>] [--appid <wx...|touristappid>] [--no-preview]
 awa2wx dev <projectDir> [--out <dir>] [--appid <...>] [--port 5173] [--open]
 awa2wx serve <buildOutputDir> [--port 5173] [--open]

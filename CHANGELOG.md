@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.0 — 2026-12-26
+
+补齐现代 C# 常用语法与运行时语义，修复编译器/运行时评审发现的问题，并完善脚手架与文档。
+
+### Added
+
+- C# `?.` / `?[]` 空条件链；`switch` 表达式（关系/逻辑/类型/声明/`var`/递归属性/位置模式）与扩展 `is` 模式
+- 局部函数（箭头函数保留 `this`）、方法组作为委托、record/对象 `with { ... }`、C# 12 primary constructor 参数捕获
+- Nullable 值类型 `.HasValue`/`.Value`；`virtual`/`override`/`abstract` 方法与属性支持（修复 override 误判为重载、abstract 属性被初始化）
+- 异常映射：`new XxxException(...)` → `Error`、`ex.Message`/`StackTrace`、`throw;` 重抛；`Task.WhenAll(...)` 正确收集参数
+- `awa2wx init <dir> --csharp` 生成 C# 组件 starter（`logic/HelloPage.cs` + `component` 配置）
+- `Wx.Request(url)` / `Wx.Request(url, method, body)` 微信请求桥（小程序走 `wx.request`，浏览器/Node 走 `fetch`）
+- 生命周期：`OnLoad(options)`（query 参数）、`OnShow`、`OnReady`、`OnHide`、`OnUnload`；异步方法首个 `await` 前状态立即 flush 到页面
+- 字符串补齐：`Equals/LastIndexOf/Insert/Remove/ToCharArray/CompareTo`、`StringComparison` 忽略大小写、字符 `Trim`、数组分隔符 `Split`
+- 测试：新增模式/空条件、语义修复、局部函数/with、运行时生命周期用例，总计 42 个 xUnit
+
+### Fixed
+
+- 块体 lambda 生成非法 JS、匿名对象在表达式位置缺少括号
+- `foreach` 迭代变量误用 `const`（赋值抛 `TypeError`）→ `let`
+- 元素访问复合赋值（`a[i] /= 2`、`a[i] ??= v`、字符串 `+=`）与重复求值问题；`switch` 语句缺 `break` 导致的 fall-through
+- `new List<T>(capacity)` 被误当作拷贝构造返回空列表；`params` 数组实参未展开
+- 外部枚举常量（如 `MidpointRounding.AwayFromZero`）未折叠为字面量
+- `toPlain` 共享引用被错误置 `null`（现在只打断祖先循环引用）
+- `Math.Round` 未按 C# 默认银行家舍入；`LINQ Min/Max` 字符串返回 `NaN`/大数组栈溢出；`Average` 忽略 selector
+- 对 `null` 字符串调用实例方法错误返回空串（现抛 `TypeError`）；`str()` 忽略自定义 `ToString()`
+- `Wx.Request` 响应为对象时未序列化；`__event` 参数缺失时错位
+- 文档：刷新 `README`/`AGENTS`/`docs/*` 中过时的 v0.1/v0.3 描述；`tools/snapshot-to-cs/README.md`；CI 增加 JS/Python 语法检查
+
 ## 0.4.0 — 2026-12-26
 
 真实 AwaLens 页面切换为 **C# → JS 控制器驱动**，补齐异步与微信 API 桥，并修复大数据 C# 编译性能。

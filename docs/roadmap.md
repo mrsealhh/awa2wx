@@ -1,6 +1,24 @@
 # 路线图
 
-## v0.4.0 — AwaLens C# 迁移 + 异步/Wx 桥（当前版本）
+## v0.5.0 — 现代 C# 语法子集 + 运行时语义修复（当前版本）
+
+主题：让真实 AwAUI / C# 业务代码更少改写就能编译，并修复评审发现的语义缺陷。
+
+- [x] `?.` / `?[]` 空条件链（属性、方法、索引、LINQ、`Count`/`Length`）
+- [x] `switch` 表达式：关系/逻辑/类型/声明/`var`/递归属性/位置模式；`is` 模式扩展
+- [x] 局部函数（保留 `this` 的箭头函数）、方法组作为委托（`Select(Transform)` / `Select(obj.Method)`）
+- [x] record / 对象 `with { ... }` 浅拷贝覆盖
+- [x] `virtual`/`override`/`abstract`：修复 override 被误判为重载、abstract 属性被初始化的问题；C# 12 primary constructor 参数捕获
+- [x] Nullable 值类型 `.HasValue`/`.Value`；`List<T>(capacity)` 构造；`params` 数组实参展开
+- [x] 异常：`new XxxException(...)` → `Error`，`ex.Message`/`StackTrace` 映射，`throw;` 重抛；`Task.WhenAll` 参数收集
+- [x] 元素访问复合赋值单次求值（`a[i] /= 2`、`a[i] ??= v`、字符串 `+=`）；`switch` 语句自动 `break`
+- [x] 运行时：`toPlain` 仅打断祖先循环引用（共享引用不再变 `null`）、银行家 `Math.Round`、`Min`/`Max` 字符串与栈安全、`Average` 选择器、字符串补齐（`Equals/LastIndexOf/Insert/Remove/ToCharArray/CompareTo`/忽略大小写/字符 `Trim`）、`null` 接收者抛错、`str` 尊重自定义 `ToString`
+- [x] `createPage` 生命周期 `OnLoad(options)/OnShow/OnReady/OnHide/OnUnload`；异步方法首个 `await` 前状态立即 flush；`__event` 参数按索引对齐
+- [x] `awa2wx init --csharp`：C# 组件 starter；`Wx.Request(url[, method, body])` 桥
+- [x] 文档刷新：README/AGENTS/配置/支持子集/架构/快照工具说明；CI 增加 JS/Python 语法检查
+- [x] 测试：42 个 xUnit（新增模式/空条件、语义修复、局部函数/with、运行时生命周期用例）
+
+## v0.4.0 — AwaLens C# 迁移 + 异步/Wx 桥
 
 主题：用真实的 AwAUI 项目验证「C# 写一次，编译到小程序」，补齐小程序常用底层能力。
 
@@ -54,7 +72,8 @@
 - [ ] `[State]` / `[Computed]` / `[Inject]` 等 AwAUI 源生成器语义映射到 `state` + `syncPage`
 - [ ] 复用 AwAUI 的响应式状态依赖追踪（细粒度 `setData` / 局部重建）
 - [ ] 更多 BCL：DateTime、TimeSpan、Regex、Json、StringBuilder（附 .NET/JS 一致性测试）
-- [ ] `Wx.Request` / WebSocket / File / 设备能力桥；小程序 PlatformServices 适配层
+- [ ] `out var` / `TryParse`、元组、`throw` 表达式、record 值相等与 `ToString` 合成
+- [ ] 强类型 `Wx.Request`（headers/JSON/错误模型）、WebSocket / File / 设备能力桥；小程序 PlatformServices 适配层
 - [ ] 泛型方法/泛型类、方法重载、接口多态、继承 BCL 类型
 - [ ] 增量/路径级 `setData` diff 与大列表虚拟化（recycle-view 思路）
 - [ ] 与 AwaLens 桌面端共享更多业务模块（过滤器、透视构建、趋势计算）的 C#→JS 编译

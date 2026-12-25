@@ -19,6 +19,9 @@ internal sealed class CSharpEmitter
     private int _indent;
     private INamedTypeSymbol? _currentType;
     private bool _inStaticMember;
+    private string? _currentCatchVariable;
+    private string? _bindingReceiver;
+    private int _tempCounter;
 
     public CSharpEmitter(TranspileContext ctx, List<CSharpTypeMetadata> metadata)
     {
@@ -146,7 +149,9 @@ internal sealed class CSharpEmitter
         ConstructorDeclarationSyntax? explicitCtor = explicitCtors.FirstOrDefault();
 
         RecordDeclarationSyntax? recordDecl = declarations.OfType<RecordDeclarationSyntax>().FirstOrDefault();
-        var primaryParams = recordDecl?.ParameterList?.Parameters.ToList() ?? new List<ParameterSyntax>();
+        var primaryParams = recordDecl?.ParameterList?.Parameters.ToList()
+            ?? declarations.Select(d => d.ParameterList).FirstOrDefault(p => p != null)?.Parameters.ToList()
+            ?? new List<ParameterSyntax>();
         if (recordDecl != null && primaryParams.Count > 0 && explicitCtor != null)
         {
             throw new CompileException($"Record '{type.Name}' cannot combine positional parameters with an explicit constructor in awa2wx yet.");
@@ -182,6 +187,7 @@ internal sealed class CSharpEmitter
                 {
                     if (model.GetDeclaredSymbol(propDecl) is not IPropertySymbol symbol) continue;
                     if (!IsAutoProperty(propDecl)) continue;
+                    if (symbol.IsAbstract) continue;
                     string name = JsNames.Identifier(symbol.Name);
                     if (symbol.IsStatic)
                     {
@@ -408,6 +414,7 @@ internal sealed class CSharpEmitter
 
     private void EmitMethod(MethodDeclarationSyntax method, SemanticModel model)
     {
+        if (method.Modifiers.Any(SyntaxKind.AbstractKeyword)) return;
         IMethodSymbol? symbol = model.GetDeclaredSymbol(method);
         if (symbol == null) return;
         if (symbol.IsGenericMethod) throw Unsupported(method, "Generic methods are not supported yet.");
@@ -502,7 +509,7 @@ internal sealed class CSharpEmitter
                 break;
             case ForEachStatementSyntax forEach:
                 if (forEach.AwaitKeyword != default) throw Unsupported(forEach, "await foreach is not supported yet.");
-                Line($"for (const {JsNames.Identifier(forEach.Identifier.Text)} of __cs.iter({EmitExpression(forEach.Expression)})) {{");
+                Line($"for (let {JsNames.Identifier(forEach.Identifier.Text)} of __cs.iter({EmitExpression(forEach.Expression)})) {{");
                 _indent++;
                 EmitEmbedded(forEach.Statement, true);
                 _indent--;
@@ -537,7 +544,14 @@ internal sealed class CSharpEmitter
                 EmitSwitch(sw);
                 break;
             case ThrowStatementSyntax throwStmt:
-                Line(throwStmt.Expression != null ? "throw new Error(__cs.str(" + EmitExpression(throwStmt.Expression) + "));" : "throw new Error('exception');");
+                if (throwStmt.Expression != null)
+                {
+                    Line("throw " + EmitExpression(throwStmt.Expression) + ";");
+                }
+                else
+                {
+                    Line(_currentCatchVariable != null ? "throw " + _currentCatchVariable + ";" : "throw new Error('exception');");
+                }
                 break;
             case TryStatementSyntax tryStmt:
                 if (tryStmt.Catches.Count > 1) throw Unsupported(tryStmt, "Multiple catch clauses are not supported yet.");
@@ -552,7 +566,10 @@ internal sealed class CSharpEmitter
                     string exName = c.Declaration != null ? JsNames.Identifier(c.Declaration.Identifier.Text) : "$ex";
                     Line($"}} catch ({exName}) {{");
                     _indent++;
+                    string? previousCatch = _currentCatchVariable;
+                    _currentCatchVariable = exName;
                     foreach (StatementSyntax s in c.Block.Statements) EmitStatement(s);
+                    _currentCatchVariable = previousCatch;
                     _indent--;
                 }
                 if (tryStmt.Finally != null)
@@ -567,8 +584,9 @@ internal sealed class CSharpEmitter
             case EmptyStatementSyntax:
                 Line(";");
                 break;
-            case LocalFunctionStatementSyntax:
-                throw Unsupported(stmt, "Local functions are not supported yet; use a private method.");
+            case LocalFunctionStatementSyntax localFn:
+                EmitLocalFunction(localFn);
+                break;
             case UsingStatementSyntax:
             case LockStatementSyntax:
             case YieldStatementSyntax:
@@ -581,6 +599,31 @@ internal sealed class CSharpEmitter
             default:
                 throw Unsupported(stmt, "Statement is not supported.");
         }
+    }
+
+    private void EmitLocalFunction(LocalFunctionStatementSyntax localFn)
+    {
+        SemanticModel model = _ctx.Model(localFn);
+        IMethodSymbol? symbol = model.GetDeclaredSymbol(localFn);
+        if (symbol == null) throw Unsupported(localFn, "Could not resolve local function.");
+        if (symbol.IsGenericMethod) throw Unsupported(localFn, "Generic local functions are not supported yet.");
+        string name = JsNames.Identifier(symbol.Name);
+        string paramList = EmitParameterList(localFn.ParameterList, model);
+        string prefix = symbol.IsAsync ? "async " : string.Empty;
+        // Arrow function keeps lexical `this` (C# local functions capture the enclosing instance).
+        Line($"const {name} = {prefix}({paramList}) => {{");
+        _indent++;
+        if (localFn.Body != null)
+        {
+            foreach (StatementSyntax inner in localFn.Body.Statements) EmitStatement(inner);
+        }
+        else if (localFn.ExpressionBody != null)
+        {
+            string expr = EmitExpression(localFn.ExpressionBody.Expression);
+            Line(symbol.ReturnsVoid ? expr + ";" : "return " + expr + ";");
+        }
+        _indent--;
+        Line("};");
     }
 
     private string EmitElseIf(IfStatementSyntax ifStmt)
@@ -692,6 +735,11 @@ internal sealed class CSharpEmitter
             }
             _indent++;
             foreach (StatementSyntax stmt in section.Statements) EmitStatement(stmt);
+            StatementSyntax? last = section.Statements.Count > 0 ? section.Statements[^1] : null;
+            if (last != null && last is not BreakStatementSyntax && last is not ReturnStatementSyntax && last is not ThrowStatementSyntax && last is not ContinueStatementSyntax)
+            {
+                Line("break;");
+            }
             _indent--;
         }
         _indent--;
@@ -758,12 +806,13 @@ internal sealed class CSharpEmitter
                 return EmitIsPattern(isPattern);
             case AwaitExpressionSyntax awaitExpr:
                 return "(await " + EmitExpression(awaitExpr.Expression) + ")";
-            case ConditionalAccessExpressionSyntax:
-                throw Unsupported(expr, "Null-conditional (?.) is not supported yet; use explicit null checks.");
-            case SwitchExpressionSyntax:
-                throw Unsupported(expr, "switch expressions are not supported yet; use if/else or a helper method.");
-            case WithExpressionSyntax:
-                throw Unsupported(expr, "with expressions are not supported yet.");
+            case ConditionalAccessExpressionSyntax conditionalAccess:
+                return EmitConditionalAccess(conditionalAccess);
+            case MemberBindingExpressionSyntax memberBinding:
+                if (_bindingReceiver != null) return EmitMemberBinding(memberBinding, _bindingReceiver);
+                throw Unsupported(memberBinding, "Unexpected member binding outside a null-conditional expression.");
+            case SwitchExpressionSyntax switchExpression:
+                return EmitSwitchExpression(switchExpression);
             case TupleExpressionSyntax:
                 throw Unsupported(expr, "Tuples are not supported yet.");
             case TypeOfExpressionSyntax:
@@ -772,6 +821,8 @@ internal sealed class CSharpEmitter
                 throw Unsupported(expr, "sizeof is not supported yet.");
             case RangeExpressionSyntax:
                 throw Unsupported(expr, "Range expressions (..) are not supported yet.");
+            case WithExpressionSyntax withExpr:
+                return EmitWithExpression(withExpr);
             case ThrowExpressionSyntax:
                 throw Unsupported(expr, "throw expressions are not supported yet.");
             case DeclarationExpressionSyntax:
@@ -837,7 +888,7 @@ internal sealed class CSharpEmitter
         {
             if (field.IsConst && field.HasConstantValue)
             {
-                if (field.ContainingType != null && field.ContainingType.TypeKind == TypeKind.Enum)
+                if (field.ContainingType != null && field.ContainingType.TypeKind == TypeKind.Enum && _ctx.IsSourceType(field.ContainingType))
                 {
                     return _ctx.JsName(field.ContainingType) + "." + JsNames.Identifier(field.Name);
                 }
@@ -872,7 +923,26 @@ internal sealed class CSharpEmitter
         }
         if (symbol is IMethodSymbol method)
         {
-            return JsNames.Identifier(method.Name);
+            // Method group used as a delegate value (not a direct invocation target).
+            if (method.MethodKind == MethodKind.LocalFunction
+                || (node.Parent is InvocationExpressionSyntax invocation && invocation.Expression == node))
+            {
+                return JsNames.Identifier(method.Name);
+            }
+            string methodName = JsNames.Identifier(method.Name);
+            if (method.IsStatic)
+            {
+                string owner = method.ContainingType != null && _ctx.IsSourceType(method.ContainingType)
+                    ? _ctx.JsName((INamedTypeSymbol)method.ContainingType)
+                    : method.ContainingType?.Name ?? "this";
+                return $"((...$a) => {owner}.{methodName}(...$a))";
+            }
+            return $"((...$a) => this.{methodName}(...$a))";
+        }
+        if (symbol is IParameterSymbol parameter && parameter.ContainingSymbol is INamedTypeSymbol)
+        {
+            // C# 12 primary-constructor parameter captured by a member.
+            return "this." + JsNames.Identifier(parameter.Name);
         }
         if (symbol is ILocalSymbol || symbol is IParameterSymbol || symbol is IRangeVariableSymbol)
         {
@@ -910,7 +980,7 @@ internal sealed class CSharpEmitter
         }
         if (symbol is IFieldSymbol field && field.IsConst && field.HasConstantValue)
         {
-            if (field.ContainingType != null && field.ContainingType.TypeKind == TypeKind.Enum)
+            if (field.ContainingType != null && field.ContainingType.TypeKind == TypeKind.Enum && _ctx.IsSourceType(field.ContainingType))
             {
                 return _ctx.JsName(field.ContainingType) + "." + JsNames.Identifier(field.Name);
             }
@@ -936,8 +1006,21 @@ internal sealed class CSharpEmitter
         string receiverExpr = EmitExpression(member.Expression);
         string receiver = NeedsParensForMember(member.Expression) ? "(" + receiverExpr + ")" : receiverExpr;
 
+        if (symbol is IMethodSymbol groupMethod && !(member.Parent is InvocationExpressionSyntax groupInvocation && groupInvocation.Expression == member))
+        {
+            return $"((...$a) => {receiver}.{JsNames.Identifier(groupMethod.Name)}(...$a))";
+        }
+
+        if (symbol is IPropertySymbol nullableProp && !nullableProp.IsStatic
+            && nullableProp.ContainingType?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            if (nullableProp.Name == "HasValue") return $"({receiver} !== null && {receiver} !== undefined)";
+            if (nullableProp.Name == "Value") return receiver;
+        }
         if (symbol is IPropertySymbol prop && !prop.IsStatic)
         {
+            if (prop.Name == "Message" && IsExceptionType(prop.ContainingType)) return receiver + ".message";
+            if (prop.Name == "StackTrace" && IsExceptionType(prop.ContainingType)) return receiver + ".stack";
             if (prop.Name is "Length" or "Count")
             {
                 ITypeSymbol? recvType = model.GetTypeInfo(member.Expression).Type;
@@ -962,6 +1045,16 @@ internal sealed class CSharpEmitter
     private static bool NeedsParensForMember(ExpressionSyntax expr)
     {
         return expr is BinaryExpressionSyntax or ConditionalExpressionSyntax or AssignmentExpressionSyntax or LambdaExpressionSyntax or PrefixUnaryExpressionSyntax or CastExpressionSyntax;
+    }
+
+    private static bool IsExceptionType(ITypeSymbol? type)
+    {
+        for (ITypeSymbol? t = type; t != null; t = t.BaseType)
+        {
+            if (t.Name == "Exception" || t.Name == "Error") return true;
+            if (t.SpecialType == SpecialType.System_Object) break;
+        }
+        return false;
     }
 
     private static bool IsCollectionLike(ITypeSymbol? type)
@@ -1012,19 +1105,23 @@ internal sealed class CSharpEmitter
             throw Unsupported(invocation, "Could not resolve the invoked method.");
         }
         List<ExpressionSyntax> args = SplitArguments(invocation.ArgumentList);
-        string argsText = string.Join(", ", args.Select(EmitExpression));
+        string argsText = EmitCallArguments(method, args);
 
         ITypeSymbol? containing = method.ContainingType;
         if (containing?.ToDisplayString() == "System.Threading.Tasks.Task")
         {
             if (method.Name == "Delay") return $"__cs.Task.Delay({argsText})";
             if (method.Name == "FromResult") return $"Promise.resolve({argsText})";
-            if (method.Name == "WhenAll") return $"Promise.all({argsText})";
+            if (method.Name == "WhenAll") return $"Promise.all([{argsText}])";
         }
         if (method.IsGenericMethod && method.TypeArguments.Length > 0 && method.MethodKind != MethodKind.ReducedExtension)
         {
             // Explicit generic method calls are uncommon in the subset; keep a clear error.
             throw Unsupported(invocation, "Generic method calls are not supported yet.");
+        }
+        if (method.MethodKind == MethodKind.LocalFunction)
+        {
+            return $"{JsNames.Identifier(method.Name)}({argsText})";
         }
 
         // LINQ extension methods.
@@ -1088,12 +1185,14 @@ internal sealed class CSharpEmitter
             throw new CompileException($"Unsupported static BCL method '{typeFull}.{method.Name}' at line {GetLine(invocation)}.");
         }
 
+        string? invokedReceiver = EmitInvocationReceiver(invocation);
+
         // String instance methods -> runtime wrapper.
         if (containing?.SpecialType == SpecialType.System_String)
         {
-            if (invocation.Expression is MemberAccessExpressionSyntax stringMember)
+            if (invokedReceiver != null)
             {
-                return $"__cs.s({EmitExpression(stringMember.Expression)}).{method.Name}({argsText})";
+                return $"__cs.s({invokedReceiver}).{method.Name}({argsText})";
             }
         }
 
@@ -1101,11 +1200,9 @@ internal sealed class CSharpEmitter
         if (method.ContainingType != null && _ctx.IsSourceType(method.ContainingType))
         {
             string methodName = JsNames.Identifier(method.Name);
-            if (invocation.Expression is MemberAccessExpressionSyntax ma)
+            if (invokedReceiver != null)
             {
-                string recv = EmitExpression(ma.Expression);
-                if (NeedsParensForMember(ma.Expression)) recv = "(" + recv + ")";
-                return $"{recv}.{methodName}({argsText})";
+                return $"{invokedReceiver}.{methodName}({argsText})";
             }
             if (invocation.Expression is BaseExpressionSyntax)
             {
@@ -1117,11 +1214,9 @@ internal sealed class CSharpEmitter
         // Instance BCL methods on List/Dictionary/array (runtime keeps C# PascalCase method names).
         if (containing != null && (containing.Name is "List" or "Dictionary" or "ICollection" or "IList" or "IDictionary" or "IReadOnlyList" or "IReadOnlyCollection"))
         {
-            if (invocation.Expression is MemberAccessExpressionSyntax bclMember)
+            if (invokedReceiver != null)
             {
-                string recv = EmitExpression(bclMember.Expression);
-                if (NeedsParensForMember(bclMember.Expression)) recv = "(" + recv + ")";
-                return $"{recv}.{method.Name}({argsText})";
+                return $"{invokedReceiver}.{method.Name}({argsText})";
             }
         }
 
@@ -1130,19 +1225,113 @@ internal sealed class CSharpEmitter
         return $"{target}({argsText})";
     }
 
+    private string? EmitInvocationReceiver(InvocationExpressionSyntax invocation)
+    {
+        if (invocation.Expression is MemberAccessExpressionSyntax member)
+        {
+            string recv = EmitExpression(member.Expression);
+            if (NeedsParensForMember(member.Expression)) recv = "(" + recv + ")";
+            return recv;
+        }
+        if (invocation.Expression is MemberBindingExpressionSyntax && _bindingReceiver != null)
+        {
+            return _bindingReceiver;
+        }
+        return null;
+    }
+
+    private string EmitConditionalAccess(ConditionalAccessExpressionSyntax conditional)
+    {
+        string recv = EmitExpression(conditional.Expression);
+        string temp = "$c" + (++_tempCounter);
+        string inner = EmitConditionalWhenNotNull(conditional.WhenNotNull, temp);
+        return $"(({temp}) => ({temp} === null || {temp} === undefined ? null : {inner}))({recv})";
+    }
+
+    private string EmitConditionalWhenNotNull(ExpressionSyntax whenNotNull, string receiverTemp)
+    {
+        string? previous = _bindingReceiver;
+        _bindingReceiver = receiverTemp;
+        try
+        {
+            if (whenNotNull is ConditionalAccessExpressionSyntax nested)
+            {
+                return EmitConditionalAccess(nested);
+            }
+            if (whenNotNull is InvocationExpressionSyntax invocation
+                && invocation.Expression is MemberBindingExpressionSyntax
+                && _ctx.Model(invocation).GetSymbolInfo(invocation).Symbol is IMethodSymbol method
+                && method.ReducedFrom != null
+                && method.ReducedFrom.ContainingType?.ToDisplayString() == "System.Linq.Enumerable")
+            {
+                return EmitLinqInvocation(method, invocation);
+            }
+            return EmitExpression(whenNotNull);
+        }
+        finally
+        {
+            _bindingReceiver = previous;
+        }
+    }
+
+    private string EmitMemberBinding(MemberBindingExpressionSyntax binding, string receiver)
+    {
+        SemanticModel model = _ctx.Model(binding);
+        ISymbol? symbol = model.GetSymbolInfo(binding).Symbol;
+        if (symbol is IPropertySymbol prop)
+        {
+            if (prop.ContainingType?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+            {
+                if (prop.Name == "HasValue") return $"({receiver} !== null && {receiver} !== undefined)";
+                if (prop.Name == "Value") return receiver;
+            }
+            if (prop.Name == "Message" && IsExceptionType(prop.ContainingType)) return receiver + ".message";
+            if (prop.Name == "Length") return receiver + ".length";
+            if (prop.Name == "Count") return "__cs.size(" + receiver + ")";
+            return receiver + "." + JsNames.Identifier(prop.Name);
+        }
+        if (symbol is IFieldSymbol field) return receiver + "." + JsNames.Identifier(field.Name);
+        if (symbol is IMethodSymbol method) return receiver + "." + JsNames.Identifier(method.Name);
+        return receiver + "." + JsNames.Identifier(binding.Name.Identifier.Text);
+    }
+
     private static List<ExpressionSyntax> SplitArguments(ArgumentListSyntax list)
     {
         return list.Arguments.Select(a => a.Expression).ToList();
     }
 
+    private string EmitCallArguments(IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        // C# params array passed as a single array/List argument: spread it for JS rest parameters.
+        if (method.Parameters.Length > 0 && method.Parameters[^1].IsParams && args.Count == 1)
+        {
+            ITypeSymbol? argType = _ctx.Model(args[0]).GetTypeInfo(args[0]).Type;
+            bool isCollection = argType is IArrayTypeSymbol
+                || (argType is INamedTypeSymbol nt && (nt.OriginalDefinition.ToDisplayString() is "System.Collections.Generic.List<T>" or "System.Collections.Generic.IEnumerable<T>" || nt.Name is "List" or "IEnumerable"));
+            if (isCollection)
+            {
+                return "..." + EmitExpression(args[0]);
+            }
+        }
+        return string.Join(", ", args.Select(EmitExpression));
+    }
+
     private string EmitLinqInvocation(IMethodSymbol method, InvocationExpressionSyntax invocation)
     {
-        if (invocation.Expression is not MemberAccessExpressionSyntax member)
+        string source;
+        if (invocation.Expression is MemberAccessExpressionSyntax member)
+        {
+            source = EmitExpression(member.Expression);
+        }
+        else if (invocation.Expression is MemberBindingExpressionSyntax && _bindingReceiver != null)
+        {
+            source = _bindingReceiver;
+        }
+        else
         {
             throw Unsupported(invocation, "Unexpected LINQ invocation form.");
         }
         List<ExpressionSyntax> args = SplitArguments(invocation.ArgumentList);
-        string source = EmitExpression(member.Expression);
         switch (method.Name)
         {
             case "Where":
@@ -1242,16 +1431,35 @@ internal sealed class CSharpEmitter
             {
                 return $"__cs.set({receiver}, {index}, {right})";
             }
-            string op = kind switch
+            string tmp = "$v" + (++_tempCounter);
+            ITypeSymbol? elemType = _ctx.Model(assignment).GetTypeInfo(element).Type;
+            ITypeSymbol? rightType = _ctx.Model(assignment).GetTypeInfo(assignment.Right).Type;
+            string updated;
+            switch (kind)
             {
-                SyntaxKind.AddAssignmentExpression => "+",
-                SyntaxKind.SubtractAssignmentExpression => "-",
-                SyntaxKind.MultiplyAssignmentExpression => "*",
-                SyntaxKind.DivideAssignmentExpression => "/",
-                SyntaxKind.ModuloAssignmentExpression => "%",
-                _ => throw Unsupported(assignment, $"Compound assignment '{kind}' is not supported yet."),
-            };
-            return $"__cs.set({receiver}, {index}, (__cs.get({receiver}, {index}) {op} {right}))";
+                case SyntaxKind.CoalesceAssignmentExpression:
+                    updated = $"({tmp} ?? {right})";
+                    break;
+                case SyntaxKind.AddAssignmentExpression when IsStringType(elemType):
+                    updated = $"__cs.cat({tmp}, {right})";
+                    break;
+                case SyntaxKind.DivideAssignmentExpression when IsIntegral(elemType) && IsIntegral(rightType):
+                    updated = $"__cs.idiv({tmp}, {right})";
+                    break;
+                default:
+                    string op = kind switch
+                    {
+                        SyntaxKind.AddAssignmentExpression => "+",
+                        SyntaxKind.SubtractAssignmentExpression => "-",
+                        SyntaxKind.MultiplyAssignmentExpression => "*",
+                        SyntaxKind.DivideAssignmentExpression => "/",
+                        SyntaxKind.ModuloAssignmentExpression => "%",
+                        _ => throw Unsupported(assignment, $"Compound assignment '{kind}' is not supported yet."),
+                    };
+                    updated = $"({tmp} {op} {right})";
+                    break;
+            }
+            return $"__cs.update({receiver}, {index}, (({tmp}) => {updated}))";
         }
         string left = EmitExpression(assignment.Left);
         string rhs = EmitExpression(assignment.Right);
@@ -1373,16 +1581,16 @@ internal sealed class CSharpEmitter
     private string EmitLambdaBody(string parameters, CSharpSyntaxNode body, bool isAsync = false)
     {
         string prefix = isAsync ? "async " : string.Empty;
-        if (body is ExpressionSyntax expr) return $"({prefix}({parameters}) => {EmitExpression(expr)})";
+        if (body is ExpressionSyntax expr) return $"({prefix}({parameters}) => ({EmitExpression(expr)}))";
         if (body is BlockSyntax block)
         {
             string code = Capture(() =>
             {
-                Line("({");
+                Line("{");
                 _indent++;
                 foreach (StatementSyntax stmt in block.Statements) EmitStatement(stmt);
                 _indent--;
-                Line("})");
+                Line("}");
             }).TrimEnd();
             return $"({prefix}({parameters}) => {code})";
         }
@@ -1428,8 +1636,11 @@ internal sealed class CSharpEmitter
             if (argumentList != null && argumentList.Arguments.Count > 0)
             {
                 if (argumentList.Arguments.Count != 1) throw Unsupported(argumentList, "Unsupported List constructor arguments.");
-                string arg = EmitExpression(argumentList.Arguments[0].Expression);
+                ExpressionSyntax argExpr = argumentList.Arguments[0].Expression;
+                ITypeSymbol? argType = _ctx.Model(argExpr).GetTypeInfo(argExpr).Type;
+                string arg = EmitExpression(argExpr);
                 if (initializer != null && initializer.Expressions.Count > 0) throw Unsupported(node, "Combining List constructor arguments and collection initializer is not supported yet.");
+                if (argType != null && IsIntegral(argType)) return "new __cs.List()";
                 return $"new __cs.List(__cs.linq.toArray({arg}))";
             }
             if (initializer != null)
@@ -1476,9 +1687,14 @@ internal sealed class CSharpEmitter
             return $"new __cs.Dictionary([{string.Join(", ", entries)}])";
         }
         if (named == null) throw Unsupported(node, "Could not determine the constructed type.");
+        if (!_ctx.IsSourceType(named) && IsExceptionType(named))
+        {
+            string exArgs = argumentList != null ? EmitArguments(argumentList) : string.Empty;
+            return $"new Error({exArgs})";
+        }
         if (!_ctx.IsSourceType(named) && named.TypeKind == TypeKind.Class && named.SpecialType != SpecialType.System_Object)
         {
-            throw new CompileException($"Unsupported object creation 'new {named.ToDisplayString()}' at line {GetLine(node)}. The C# subset supports user classes, List<T> and Dictionary<K,V>.");
+            throw new CompileException($"Unsupported object creation 'new {named.ToDisplayString()}' at line {GetLine(node)}. The C# subset supports user classes, exceptions, List<T> and Dictionary<K,V>.");
         }
         string ctorType = named.TypeKind == TypeKind.Enum ? _ctx.JsName(named) : _ctx.JsName(named);
         string args = argumentList != null ? EmitArguments(argumentList) : string.Empty;
@@ -1577,27 +1793,186 @@ internal sealed class CSharpEmitter
                 : member.Expression is MemberAccessExpressionSyntax ma ? JsNames.Identifier(ma.Name.Identifier.Text) : JsNames.Identifier(member.Expression.ToString());
             props.Add($"{name}: {EmitExpression(member.Expression)}");
         }
-        return "{ " + string.Join(", ", props) + " }";
+        return "({ " + string.Join(", ", props) + " })";
     }
 
     private string EmitIsPattern(IsPatternExpressionSyntax isPattern)
     {
         string expr = EmitExpression(isPattern.Expression);
-        PatternSyntax pattern = isPattern.Pattern;
-        if (pattern is ConstantPatternSyntax constant && constant.Expression is LiteralExpressionSyntax lit && lit.IsKind(SyntaxKind.NullLiteralExpression))
+        var bindings = new List<(string Name, string Value)>();
+        string condition = BuildPatternCondition(isPattern.Pattern, "$p", bindings);
+        if (bindings.Count > 0)
         {
-            return $"({expr} === null)";
+            throw Unsupported(isPattern, "Pattern variable declarations in 'is' expressions are not supported yet; use a switch expression or a separate declaration.");
         }
-        if (pattern is UnaryPatternSyntax unary && unary.IsKind(SyntaxKind.NotPattern) && unary.Pattern is ConstantPatternSyntax inner
-            && inner.Expression is LiteralExpressionSyntax innerLit && innerLit.IsKind(SyntaxKind.NullLiteralExpression))
+        if (isPattern.Pattern is ConstantPatternSyntax) return condition.Replace("$p", "(" + expr + ")");
+        string temp = "$p" + (++_tempCounter);
+        return $"(({temp}) => {condition.Replace("$p", temp)})({expr})";
+    }
+
+    private string EmitWithExpression(WithExpressionSyntax withExpr)
+    {
+        if (withExpr.Initializer.Kind() != SyntaxKind.WithInitializerExpression && withExpr.Initializer.Kind() != SyntaxKind.ObjectInitializerExpression)
         {
-            return $"({expr} !== null)";
+            throw Unsupported(withExpr, "Only object initializer 'with { ... }' expressions are supported.");
         }
-        if (pattern is ConstantPatternSyntax anyConstant)
+        string target = EmitExpression(withExpr.Expression);
+        var props = new List<string>();
+        foreach (ExpressionSyntax item in withExpr.Initializer.Expressions)
         {
-            return $"({expr} === {EmitExpression(anyConstant.Expression)})";
+            if (item is not AssignmentExpressionSyntax assign || assign.Left is not IdentifierNameSyntax propName)
+            {
+                throw Unsupported(item, "Only simple property assignments are supported in 'with' expressions.");
+            }
+            props.Add($"{JsNames.Identifier(propName.Identifier.Text)}: {EmitExpression(assign.Right)}");
         }
-        throw Unsupported(pattern, "Only 'is null', 'is not null' and constant patterns are supported.");
+        return $"__cs.withCopy({target}, {{ {string.Join(", ", props)} }})";
+    }
+
+    private string EmitSwitchExpression(SwitchExpressionSyntax sw)
+    {
+        string gov = EmitExpression(sw.GoverningExpression);
+        string temp = "$s" + (++_tempCounter);
+        var code = new StringBuilder();
+        code.Append("((").Append(temp).Append(") => {");
+        foreach (SwitchExpressionArmSyntax arm in sw.Arms)
+        {
+            if (arm.WhenClause != null) throw Unsupported(arm.WhenClause, "when clauses in switch expressions are not supported yet.");
+            var bindings = new List<(string Name, string Value)>();
+            string condition = BuildPatternCondition(arm.Pattern, temp, bindings);
+            code.Append(" if (").Append(condition).Append(") {");
+            foreach (var binding in bindings)
+            {
+                code.Append(" const ").Append(binding.Name).Append(" = ").Append(binding.Value).Append(";");
+            }
+            code.Append(" return ").Append(EmitExpression(arm.Expression)).Append("; }");
+        }
+        code.Append(" throw new Error('Switch expression did not match any arm'); })(").Append(gov).Append(")");
+        return code.ToString();
+    }
+
+    private string BuildPatternCondition(PatternSyntax pattern, string valueExpr, List<(string Name, string Value)> bindings)
+    {
+        switch (pattern)
+        {
+            case DiscardPatternSyntax:
+                return "true";
+            case ConstantPatternSyntax constant:
+                return $"({valueExpr} === {EmitExpression(constant.Expression)})";
+            case RelationalPatternSyntax relational:
+                return $"({valueExpr} {SyntaxFacts.GetText(relational.OperatorToken.Kind())} {EmitExpression(relational.Expression)})";
+            case VarPatternSyntax varPattern:
+                bindings.Add((PatternDesignationName(varPattern.Designation), valueExpr));
+                return "true";
+            case DeclarationPatternSyntax declaration:
+                bindings.Add((PatternDesignationName(declaration.Designation), valueExpr));
+                return TypeCheck(declaration.Type, valueExpr);
+            case TypePatternSyntax typePattern:
+                return TypeCheck(typePattern.Type, valueExpr);
+            case UnaryPatternSyntax unary when unary.IsKind(SyntaxKind.NotPattern):
+                return "(!(" + BuildPatternCondition(unary.Pattern, valueExpr, new List<(string, string)>()) + "))";
+            case BinaryPatternSyntax binary:
+                string left = BuildPatternCondition(binary.Left, valueExpr, bindings);
+                string right = BuildPatternCondition(binary.Right, valueExpr, binary.IsKind(SyntaxKind.AndPattern) ? bindings : new List<(string, string)>());
+                return "(" + left + (binary.IsKind(SyntaxKind.AndPattern) ? " && " : " || ") + right + ")";
+            case ParenthesizedPatternSyntax paren:
+                return "(" + BuildPatternCondition(paren.Pattern, valueExpr, bindings) + ")";
+            case RecursivePatternSyntax recursive:
+                return EmitRecursivePattern(recursive, valueExpr, bindings);
+            default:
+                throw Unsupported(pattern, $"Pattern '{pattern.Kind()}' is not supported yet.");
+        }
+    }
+
+    private string EmitRecursivePattern(RecursivePatternSyntax recursive, string valueExpr, List<(string Name, string Value)> bindings)
+    {
+        var parts = new List<string>();
+        if (recursive.Type != null)
+        {
+            parts.Add(TypeCheck(recursive.Type, valueExpr));
+        }
+        else
+        {
+            parts.Add($"({valueExpr} !== null && {valueExpr} !== undefined)");
+        }
+        if (recursive.PositionalPatternClause != null)
+        {
+            // Positional patterns carry subpatterns; approximate via array/List elements or sequential properties.
+            for (int i = 0; i < recursive.PositionalPatternClause.Subpatterns.Count; i++)
+            {
+                PatternSyntax sub = recursive.PositionalPatternClause.Subpatterns[i].Pattern;
+                string element = valueExpr + "[" + i + "]";
+                parts.Add(BuildPatternCondition(sub, element, bindings));
+            }
+        }
+        if (recursive.PropertyPatternClause != null)
+        {
+            foreach (SubpatternSyntax subpattern in recursive.PropertyPatternClause.Subpatterns)
+            {
+                string? memberName = subpattern.NameColon?.Name.Identifier.Text;
+                if (memberName == null && subpattern.ExpressionColon?.Expression is IdentifierNameSyntax exprId) memberName = exprId.Identifier.Text;
+                if (memberName == null) throw Unsupported(subpattern, "Only simple property patterns are supported.");
+                string memberAccess = memberName switch
+                {
+                    "Length" => valueExpr + ".length",
+                    "Count" => "__cs.size(" + valueExpr + ")",
+                    _ => valueExpr + "." + JsNames.Identifier(memberName),
+                };
+                parts.Add(BuildPatternCondition(subpattern.Pattern, memberAccess, bindings));
+            }
+        }
+        if (recursive.Designation is not null and not DiscardDesignationSyntax)
+        {
+            bindings.Add((PatternDesignationName(recursive.Designation), valueExpr));
+        }
+        return "(" + string.Join(" && ", parts) + ")";
+    }
+
+    private static string PatternDesignationName(VariableDesignationSyntax designation)
+    {
+        if (designation is SingleVariableDesignationSyntax single) return JsNames.Identifier(single.Identifier.Text);
+        throw new CompileException($"Unsupported pattern designation '{designation.Kind()}'.");
+    }
+
+    private string TypeCheck(TypeSyntax typeSyntax, string valueExpr)
+    {
+        ITypeSymbol? type = _ctx.Model(typeSyntax).GetTypeInfo(typeSyntax).Type;
+        return TypeCheck(type, valueExpr);
+    }
+
+    private string TypeCheck(ITypeSymbol? type, string valueExpr)
+    {
+        if (type == null) return $"({valueExpr} !== null && {valueExpr} !== undefined)";
+        switch (type.SpecialType)
+        {
+            case SpecialType.System_String:
+                return $"(typeof {valueExpr} === 'string')";
+            case SpecialType.System_Boolean:
+                return $"(typeof {valueExpr} === 'boolean')";
+            case SpecialType.System_Char:
+                return $"(typeof {valueExpr} === 'string' && {valueExpr}.length === 1)";
+            case SpecialType.System_SByte:
+            case SpecialType.System_Byte:
+            case SpecialType.System_Int16:
+            case SpecialType.System_UInt16:
+            case SpecialType.System_Int32:
+            case SpecialType.System_UInt32:
+            case SpecialType.System_Int64:
+            case SpecialType.System_UInt64:
+                return $"(typeof {valueExpr} === 'number' && Number.isInteger({valueExpr}))";
+            case SpecialType.System_Single:
+            case SpecialType.System_Double:
+            case SpecialType.System_Decimal:
+                return $"(typeof {valueExpr} === 'number')";
+            case SpecialType.System_Object:
+                return $"({valueExpr} !== null && {valueExpr} !== undefined)";
+        }
+        if (type.TypeKind == TypeKind.Enum) return $"(typeof {valueExpr} === 'number')";
+        if (type is INamedTypeSymbol named && _ctx.IsSourceType(named) && named.TypeKind == TypeKind.Class)
+        {
+            return $"({valueExpr} instanceof {_ctx.JsName(named)})";
+        }
+        return $"({valueExpr} !== null && {valueExpr} !== undefined)";
     }
 
     private string DefaultForType(ITypeSymbol? type)

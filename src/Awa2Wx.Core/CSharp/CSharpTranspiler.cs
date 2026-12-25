@@ -34,6 +34,8 @@ public static class CSharpTranspiler
                 public static System.Threading.Tasks.Task<string> GetClipboard() { return null; }
                 public static System.Threading.Tasks.Task VibrateShort() { return null; }
                 public static System.Threading.Tasks.Task<bool> ShowModal(string title, string content) { return null; }
+                public static System.Threading.Tasks.Task<string> Request(string url) { return null; }
+                public static System.Threading.Tasks.Task<string> Request(string url, string method, string body) { return null; }
             }
         }
         """;
@@ -240,6 +242,7 @@ public static class CSharpTranspiler
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var overloads = new Dictionary<string, int>(StringComparer.Ordinal);
+        var overriddenByDerived = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
         for (INamedTypeSymbol? t = type; t != null; t = t.BaseType)
         {
             if (!ctx.SourceTypes.Contains(t, SymbolEqualityComparer.Default)) break;
@@ -251,7 +254,19 @@ public static class CSharpTranspiler
                 }
                 if (method.Name is "ToString" or "Equals" or "GetHashCode" or "GetType" or "Finalize") continue;
                 if (method.Parameters.Any(p => p.RefKind != RefKind.None)) continue;
-                overloads[method.Name] = overloads.TryGetValue(method.Name, out int c) ? c + 1 : 1;
+                if (overriddenByDerived.Contains(method)) continue;
+                if (method.IsOverride)
+                {
+                    // An override replaces the base virtual method; it is not an overload.
+                    for (IMethodSymbol? o = method.OverriddenMethod; o != null; o = o.OverriddenMethod)
+                    {
+                        overriddenByDerived.Add(o);
+                    }
+                }
+                else
+                {
+                    overloads[method.Name] = overloads.TryGetValue(method.Name, out int c) ? c + 1 : 1;
+                }
                 if (seen.Add(method.Name))
                 {
                     into.Add(new CSharpMethodMetadata(
@@ -274,9 +289,14 @@ public static class CSharpTranspiler
         if (type.IsStatic || type.TypeKind == TypeKind.Enum) return false;
         var explicitCtors = type.InstanceConstructors.Where(c => !c.IsImplicitlyDeclared).ToList();
         if (explicitCtors.Count > 0) return explicitCtors.Any(c => c.Parameters.Length == 0);
-        // Record with positional parameters has an implicit constructor with those parameters only.
-        var recordDecl = type.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<RecordDeclarationSyntax>().FirstOrDefault();
-        if (recordDecl?.ParameterList != null) return recordDecl.ParameterList.Parameters.Count == 0;
+        // Record / class with primary-constructor parameters has an implicit constructor with those parameters only.
+        foreach (SyntaxNode syntax in type.DeclaringSyntaxReferences.Select(r => r.GetSyntax()))
+        {
+            if (syntax is TypeDeclarationSyntax typeDecl && typeDecl.ParameterList != null)
+            {
+                return typeDecl.ParameterList.Parameters.Count == 0;
+            }
+        }
         // Struct always has an implicit parameterless constructor in C#.
         return true;
     }

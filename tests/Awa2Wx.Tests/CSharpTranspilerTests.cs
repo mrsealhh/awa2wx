@@ -281,6 +281,10 @@ public sealed class CSharpTranspilerTests : IDisposable
                     await Task.Delay(1);
                     return text.ToUpper();
                 }
+                public async Task<string> FetchAsync(string url)
+                {
+                    return await Wx.Request(url);
+                }
             }
             """;
         const string test = """
@@ -295,10 +299,278 @@ public sealed class CSharpTranspilerTests : IDisposable
               assert.strictEqual(c.Status, 'done');
               const echoed = await c.EchoAsync('abc');
               assert.strictEqual(echoed, 'ABC');
+              global.wx = { request: function (opts) { assert.strictEqual(opts.url, 'https://example.test/data'); opts.success({ data: { ok: true } }); } };
+              const fetched = await c.FetchAsync('https://example.test/data');
+              assert.strictEqual(fetched, '{"ok":true}');
               console.log('ok');
             })().catch(err => { console.error(err); process.exit(1); });
             """;
         Assert.Equal("ok", RunNode(source, test, "async-wx"));
+    }
+
+    [Fact]
+    public void Compiles_switch_expressions_patterns_and_null_conditional_operators()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            namespace Demo;
+            public class Classifier
+            {
+                public string Grade(int score) => score switch
+                {
+                    >= 90 => "A",
+                    >= 80 => "B",
+                    > 0 and < 60 => "F",
+                    _ => "?"
+                };
+                public string Describe(string text) => text?.Trim().ToUpper() ?? "EMPTY";
+                public int CountWords(List<string> items) => items?.Count ?? 0;
+                public string Kind(object value) => value switch
+                {
+                    int n => $"int:{n}",
+                    string s => $"str:{s.Length}",
+                    null => "null",
+                    _ => "other"
+                };
+                public bool HasContent(string s) => s is { Length: > 0 };
+                public string OptionalName(string s) => s?.ToUpper();
+                public int? MaybeLength(List<string> list) => list?.Count;
+                public bool Positive(int? x) => x.HasValue && x.Value > 0;
+            }
+            """;
+        const string test = """
+            const assert = require('assert');
+            const C = require('./csharp.js')['Demo.Classifier'];
+            const rt = require('./runtime/awa2wx-runtime.js');
+            const c = new C();
+            assert.strictEqual(c.Grade(95), 'A');
+            assert.strictEqual(c.Grade(85), 'B');
+            assert.strictEqual(c.Grade(30), 'F');
+            assert.strictEqual(c.Grade(70), '?');
+            assert.strictEqual(c.Describe('  hi '), 'HI');
+            assert.strictEqual(c.Describe(null), 'EMPTY');
+            assert.strictEqual(c.CountWords(new rt.List(['a', 'b'])), 2);
+            assert.strictEqual(c.CountWords(null), 0);
+            assert.strictEqual(c.Kind(7), 'int:7');
+            assert.strictEqual(c.Kind('abc'), 'str:3');
+            assert.strictEqual(c.Kind(null), 'null');
+            assert.strictEqual(c.Kind(true), 'other');
+            assert.strictEqual(c.HasContent('abc'), true);
+            assert.strictEqual(c.HasContent(''), false);
+            assert.strictEqual(c.OptionalName('abc'), 'ABC');
+            assert.strictEqual(c.OptionalName(null), null);
+            assert.strictEqual(c.MaybeLength(new rt.List(['x'])), 1);
+            assert.strictEqual(c.MaybeLength(null), null);
+            assert.strictEqual(c.Positive(5), true);
+            assert.strictEqual(c.Positive(null), false);
+            console.log('ok');
+            """;
+        Assert.Equal("ok", RunNode(source, test, "switch-null-conditional"));
+    }
+
+    [Fact]
+    public void Fixes_inheritance_lambdas_foreach_elements_exceptions_and_tasks()
+    {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using System.Threading.Tasks;
+            namespace Demo;
+            public abstract class Shape
+            {
+                public abstract string Name { get; }
+                public virtual int Weight() => 1;
+            }
+            public class Circle : Shape
+            {
+                public override string Name => "circle";
+                public override int Weight() => 2;
+            }
+            public class Item
+            {
+                public int Id { get; set; }
+                public Item(int id) { Id = id; }
+            }
+            public static class Ops
+            {
+                public static int[] DoubleAll(List<int> xs) => xs.Select(x => { var y = x * 2; return y; }).ToArray();
+                public static int[] Ids(List<Item> items) => items.Select(x => new { x.Id }).Select(a => a.Id).ToArray();
+                public static string JoinReassigned(List<string> names)
+                {
+                    var outList = new List<string>();
+                    foreach (var raw in names) { var s = raw.Trim(); outList.Add(s.ToUpper()); }
+                    return string.Join("|", outList);
+                }
+                public static int[] Mutate()
+                {
+                    int[] a = { 9, 4, 2 };
+                    a[0] /= 2;
+                    a[1] += 6;
+                    a[2] *= 3;
+                    return a;
+                }
+                public static string CatchMessage()
+                {
+                    try { throw new InvalidOperationException("boom"); }
+                    catch (Exception ex) { return ex.Message; }
+                }
+                public static string RethrowMessage()
+                {
+                    try { try { throw new InvalidOperationException("inner"); } catch { throw; } }
+                    catch (Exception ex) { return ex.Message; }
+                }
+                public static int Rounding() => (int)Math.Round(2.5) + (int)Math.Round(3.5) + (int)Math.Round(2.5, 0, MidpointRounding.AwayFromZero);
+                public static int[] Capacity()
+                {
+                    var l = new List<int>(10);
+                    l.Add(1);
+                    l.Add(2);
+                    return l.ToArray();
+                }
+                public static async Task<int> SumAllAsync()
+                {
+                    var a = Task.FromResult(1);
+                    var b = Task.FromResult(2);
+                    var r = await Task.WhenAll(a, b);
+                    return r[0] + r[1];
+                }
+            }
+            """;
+        const string test = """
+            const assert = require('assert');
+            (async () => {
+              const types = require('./csharp.js');
+              const rt = require('./runtime/awa2wx-runtime.js');
+              const Ops = types['Demo.Ops'];
+              const Circle = types['Demo.Circle'];
+              const Shape = types['Demo.Shape'];
+              const c = new Circle();
+              assert.ok(c instanceof Shape);
+              assert.strictEqual(c.Name, 'circle');
+              assert.strictEqual(c.Weight(), 2);
+              assert.strictEqual(Circle.__view.includes('Name'), true);
+              assert.deepStrictEqual(Ops.DoubleAll(new rt.List([1, 2, 3])), [2, 4, 6]);
+              const Item = types['Demo.Item'];
+              assert.deepStrictEqual(Ops.Ids(new rt.List([new Item(4), new Item(9)])), [4, 9]);
+              assert.strictEqual(Ops.JoinReassigned(new rt.List([' a ', 'b '])), 'A|B');
+              assert.deepStrictEqual(Ops.Mutate(), [4, 10, 6]);
+              assert.strictEqual(Ops.CatchMessage(), 'boom');
+              assert.strictEqual(Ops.RethrowMessage(), 'inner');
+              assert.strictEqual(Ops.Rounding(), 2 + 4 + 3);
+              assert.deepStrictEqual(Ops.Capacity(), [1, 2]);
+              assert.strictEqual(await Ops.SumAllAsync(), 3);
+              console.log('ok');
+            })().catch(err => { console.error(err); process.exit(1); });
+            """;
+        Assert.Equal("ok", RunNode(source, test, "semantic-fixes"));
+    }
+
+    [Fact]
+    public void Supports_local_functions_method_groups_and_record_with_expressions()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            using System.Linq;
+            namespace Demo;
+            public record Point(int X, int Y);
+            public class Calculator
+            {
+                private int _factor = 3;
+                public static int[] Mapped(List<int> xs)
+                {
+                    int Triple(int value) => value * 3;
+                    return xs.Select(Triple).ToArray();
+                }
+                public int[] Scaled(List<int> xs)
+                {
+                    int Scale(int value) => value * _factor;
+                    return xs.Select(Scale).ToArray();
+                }
+                public static int[] InstanceStyle(List<int> xs, Calculator calc) => xs.Select(calc.ScalePublic).ToArray();
+                public int ScalePublic(int value) => value * _factor;
+                public static int SumWithLocal(List<int> xs)
+                {
+                    int total = 0;
+                    void Add(int v) { total += v; }
+                    foreach (var x in xs) Add(x);
+                    return total;
+                }
+            }
+            public static class Points
+            {
+                public static string Move(int x, int y)
+                {
+                    var p = new Point(1, 2);
+                    var moved = p with { X = x, Y = y };
+                    return $"{moved.X},{moved.Y}";
+                }
+            }
+            """;
+        const string test = """
+            const assert = require('assert');
+            const types = require('./csharp.js');
+            const rt = require('./runtime/awa2wx-runtime.js');
+            const Calculator = types['Demo.Calculator'];
+            const Points = types['Demo.Points'];
+            const Point = types['Demo.Point'];
+            assert.deepStrictEqual(Calculator.Mapped(new rt.List([1, 2, 3])), [3, 6, 9]);
+            const calc = new Calculator();
+            assert.deepStrictEqual(calc.Scaled(new rt.List([1, 2])), [3, 6]);
+            assert.deepStrictEqual(Calculator.InstanceStyle(new rt.List([2, 3]), calc), [6, 9]);
+            assert.strictEqual(Calculator.SumWithLocal(new rt.List([1, 2, 3, 4])), 10);
+            assert.strictEqual(Points.Move(7, 8), '7,8');
+            const p = new Point(1, 2);
+            const moved = rt.withCopy(p, { X: 5 });
+            assert.strictEqual(p.X, 1);
+            assert.strictEqual(moved.X, 5);
+            assert.strictEqual(moved.Y, 2);
+            assert.ok(moved instanceof Point);
+            console.log('ok');
+            """;
+        Assert.Equal("ok", RunNode(source, test, "local-functions-with"));
+    }
+
+    [Fact]
+    public void Runtime_serializes_shared_references_flushes_async_state_and_wires_lifecycle()
+    {
+        const string source = """
+            namespace Demo;
+            public class Dummy { }
+            """;
+        const string test = """
+            const assert = require('assert');
+            (async () => {
+              const rt = require('./runtime/awa2wx-runtime.js');
+              const shared = { a: 1 };
+              assert.deepStrictEqual(rt.toPlain([shared, shared]), [{ a: 1 }, { a: 1 }]);
+              const cyc = {};
+              cyc.self = cyc;
+              assert.strictEqual(rt.toPlain(cyc).self, null);
+              class Comp {
+                constructor() { this.Loading = false; this.Done = false; this.Ready = false; this.Id = 0; }
+                async OnLoad(options) { this.Loading = true; this.Id = options.id || 0; await new Promise(r => setTimeout(r, 5)); this.Loading = false; this.Done = true; }
+                OnReady() { this.Ready = true; }
+                Toggle() { this.Done = !this.Done; }
+              }
+              Comp.__view = ['Loading', 'Done', 'Ready', 'Id'];
+              Comp.__methods = { Toggle: [] };
+              const page = rt.createPage(new Comp());
+              page.setData = function (patch) { Object.assign(this.data, patch); };
+              const p = page.onLoad({ id: 42 });
+              assert.strictEqual(page.data.Loading, true, 'state before first await must flush immediately');
+              assert.strictEqual(page.data.Id, 42);
+              await p;
+              assert.strictEqual(page.data.Loading, false);
+              assert.strictEqual(page.data.Done, true);
+              page.onReady();
+              assert.strictEqual(page.data.Ready, true);
+              page.Toggle();
+              assert.strictEqual(page.data.Done, false);
+              console.log('ok');
+            })().catch(err => { console.error(err); process.exit(1); });
+            """;
+        Assert.Equal("ok", RunNode(source, test, "runtime-lifecycle"));
     }
 
     [Fact]

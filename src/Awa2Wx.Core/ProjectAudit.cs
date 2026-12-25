@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace Awa2Wx.Core;
@@ -20,11 +23,84 @@ public sealed class MarkupAudit
     public int CSharpLambdaCount { get; init; }
     public int StoreReferences { get; init; }
     public int LensTextReferences { get; init; }
+    public List<string> CustomTags { get; init; } = new();
+    public List<string> ClassNames { get; init; } = new();
+    public int CSharpExpressions { get; init; }
+    public int HelperCalls { get; init; }
+    public string MigrationEstimate { get; set; } = "low";
+    public List<string> MigrationNotes { get; set; } = new();
+}
+
+/// <summary>Machine-readable per-file audit entry emitted by <c>awa2wx analyze --json</c>.</summary>
+public sealed class AuditFileEntry
+{
+    [JsonPropertyName("path")] public string Path { get; init; } = string.Empty;
+    [JsonPropertyName("lines")] public int Lines { get; init; }
+    [JsonPropertyName("elements")] public int Elements { get; init; }
+    [JsonPropertyName("ifs")] public int Ifs { get; init; }
+    [JsonPropertyName("foreaches")] public int Foreaches { get; init; }
+    [JsonPropertyName("fors")] public int Fors { get; init; }
+    [JsonPropertyName("events")] public int Events { get; init; }
+    [JsonPropertyName("eventsByType")] public SortedDictionary<string, int> EventsByType { get; init; } = new(StringComparer.Ordinal);
+    [JsonPropertyName("codeBlocks")] public int CodeBlocks { get; init; }
+    [JsonPropertyName("keys")] public int Keys { get; init; }
+    [JsonPropertyName("interpolations")] public int Interpolations { get; init; }
+    [JsonPropertyName("csharpExpressions")] public int CSharpExpressions { get; init; }
+    [JsonPropertyName("helperCalls")] public int HelperCalls { get; init; }
+    [JsonPropertyName("lambdas")] public int Lambdas { get; init; }
+    [JsonPropertyName("storeReferences")] public int StoreReferences { get; init; }
+    [JsonPropertyName("lensTextReferences")] public int LensTextReferences { get; init; }
+    [JsonPropertyName("tags")] public SortedDictionary<string, int> Tags { get; init; } = new(StringComparer.Ordinal);
+    [JsonPropertyName("customTags")] public List<string> CustomTags { get; init; } = new();
+    [JsonPropertyName("classNames")] public List<string> ClassNames { get; init; } = new();
+    [JsonPropertyName("migrationEstimate")] public string MigrationEstimate { get; init; } = "low";
+    [JsonPropertyName("migrationNotes")] public List<string> MigrationNotes { get; init; } = new();
+}
+
+public sealed class AuditSummary
+{
+    [JsonPropertyName("files")] public int Files { get; init; }
+    [JsonPropertyName("lines")] public int Lines { get; init; }
+    [JsonPropertyName("elements")] public int Elements { get; init; }
+    [JsonPropertyName("ifs")] public int Ifs { get; init; }
+    [JsonPropertyName("foreaches")] public int Foreaches { get; init; }
+    [JsonPropertyName("fors")] public int Fors { get; init; }
+    [JsonPropertyName("events")] public int Events { get; init; }
+    [JsonPropertyName("codeBlocks")] public int CodeBlocks { get; init; }
+    [JsonPropertyName("keys")] public int Keys { get; init; }
+    [JsonPropertyName("interpolations")] public int Interpolations { get; init; }
+    [JsonPropertyName("csharpExpressions")] public int CSharpExpressions { get; init; }
+    [JsonPropertyName("helperCalls")] public int HelperCalls { get; init; }
+    [JsonPropertyName("lambdas")] public int Lambdas { get; init; }
+    [JsonPropertyName("storeReferences")] public int StoreReferences { get; init; }
+    [JsonPropertyName("lensTextReferences")] public int LensTextReferences { get; init; }
+    [JsonPropertyName("eventsByType")] public SortedDictionary<string, int> EventsByType { get; init; } = new(StringComparer.Ordinal);
+    [JsonPropertyName("tags")] public SortedDictionary<string, int> Tags { get; init; } = new(StringComparer.Ordinal);
+    [JsonPropertyName("customTags")] public List<string> CustomTags { get; init; } = new();
+    [JsonPropertyName("classNames")] public List<string> ClassNames { get; init; } = new();
+}
+
+public sealed class AuditReport
+{
+    [JsonPropertyName("version")] public string Version { get; init; } = Awa2WxCompiler.Version;
+    [JsonPropertyName("summary")] public AuditSummary Summary { get; init; } = new();
+    [JsonPropertyName("files")] public List<AuditFileEntry> Files { get; init; } = new();
 }
 
 public static class ProjectAudit
 {
     private static readonly Regex TagRegex = new(@"<([A-Za-z][A-Za-z0-9-]*)\b", RegexOptions.Compiled);
+    private static readonly Regex ClassAttrRegex = new(@"class\s*=\s*(?:""([^""]*)""|'([^']*)')", RegexOptions.Compiled);
+    private static readonly Regex HelperCallRegex = new(@"@([A-Za-z_][A-Za-z0-9_.]*)\s*\(", RegexOptions.Compiled);
+    private static readonly HashSet<string> ControlDirectives = new(StringComparer.Ordinal)
+    {
+        "if", "else", "for", "foreach", "while", "switch", "code",
+    };
+    private static readonly JsonSerializerOptions ReportJsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     public static MarkupAudit AnalyzeMarkup(string source)
     {
@@ -44,7 +120,26 @@ public static class ProjectAudit
             events[key] = events.TryGetValue(key, out int n) ? n + 1 : 1;
         }
 
-        return new MarkupAudit
+        var classNames = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (Match match in ClassAttrRegex.Matches(markupOnly))
+        {
+            string raw = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+            // Skip dynamic class expressions (e.g. class="@(dark ? 'root dark' : 'root')").
+            if (raw.IndexOfAny(new[] { '@', '{', '}', '(', ')', '?', '\'', ':' }) >= 0) continue;
+            foreach (string token in raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            {
+                classNames.Add(token);
+            }
+        }
+
+        int helperCalls = 0;
+        foreach (Match match in HelperCallRegex.Matches(markupOnly))
+        {
+            if (ControlDirectives.Contains(match.Groups[1].Value)) continue;
+            helperCalls++;
+        }
+
+        var audit = new MarkupAudit
         {
             Lines = source.Split('\n').Length,
             Elements = tags.Values.Sum(),
@@ -59,7 +154,63 @@ public static class ProjectAudit
             CSharpLambdaCount = Regex.Matches(source, @"=>").Count,
             StoreReferences = Regex.Matches(source, @"\bStore\.").Count,
             LensTextReferences = Regex.Matches(source, @"\bLensText\.").Count,
+            CustomTags = tags.Keys.Where(t => t.Length > 0 && char.IsUpper(t[0])).ToList(),
+            ClassNames = classNames.ToList(),
+            CSharpExpressions = Regex.Matches(markupOnly, @"@\(").Count,
+            HelperCalls = helperCalls,
         };
+        ApplyMigrationAssessment(audit);
+        return audit;
+    }
+
+    private static void ApplyMigrationAssessment(MarkupAudit audit)
+    {
+        var notes = new List<string>();
+        int score = 0;
+        if (audit.Elements > 100) score += 2;
+        else if (audit.Elements > 30) score += 1;
+        int controls = audit.IfCount + audit.ForEachCount + audit.ForCount;
+        if (controls > 15) score += 2;
+        else if (controls > 0) score += 1;
+        if (audit.CodeBlocks > 0)
+        {
+            score += 2;
+            notes.Add("contains @code blocks; compile as a C# component (@namespace or explicit 'component').");
+        }
+        if (audit.Interpolations > 0)
+        {
+            notes.Add($"uses {audit.Interpolations} template expression site(s); C# pages require template lowering.");
+        }
+        if (audit.CSharpLambdaCount > 0)
+        {
+            score += 1;
+            notes.Add($"contains {audit.CSharpLambdaCount} lambda(s); event lambdas lower to wrapper methods (some forms unsupported).");
+        }
+        if (audit.ForCount > 0)
+        {
+            score += 1;
+            notes.Add($"uses @for {audit.ForCount} time(s); @for is unsupported in template lowering.");
+        }
+        if (audit.StoreReferences > 0)
+        {
+            score += 2;
+            notes.Add($"references Store.* {audit.StoreReferences} time(s); needs data/state adaptation.");
+        }
+        if (audit.LensTextReferences > 0)
+        {
+            score += 2;
+            notes.Add($"references LensText.* {audit.LensTextReferences} time(s); needs localization/text adaptation.");
+        }
+        if (audit.CustomTags.Count > 0)
+        {
+            notes.Add("uses custom component tag(s): " + string.Join(", ", audit.CustomTags) + ".");
+        }
+        if (notes.Count == 0)
+        {
+            notes.Add("no migration blockers detected by static signals.");
+        }
+        audit.MigrationNotes = notes;
+        audit.MigrationEstimate = score >= 5 ? "high" : score >= 2 ? "medium" : "low";
     }
 
     private static string StripCodeBlock(string source)
@@ -100,6 +251,105 @@ public static class ProjectAudit
         sb.AppendLine("  - 事件：" + (a.Events.Count == 0 ? "无" : string.Join("、", a.Events.Select(p => $"{p.Key}×{p.Value}"))));
         sb.AppendLine($"  - C# 依赖信号：`Store.*` {a.StoreReferences} 处、`LensText.*` {a.LensTextReferences} 处、lambda `=>` {a.CSharpLambdaCount} 处");
         return sb.ToString();
+    }
+
+    public static AuditFileEntry ToAuditEntry(string path, MarkupAudit audit)
+    {
+        return new AuditFileEntry
+        {
+            Path = path,
+            Lines = audit.Lines,
+            Elements = audit.Elements,
+            Ifs = audit.IfCount,
+            Foreaches = audit.ForEachCount,
+            Fors = audit.ForCount,
+            Events = audit.Events.Values.Sum(),
+            EventsByType = new SortedDictionary<string, int>(audit.Events, StringComparer.Ordinal),
+            CodeBlocks = audit.CodeBlocks,
+            Keys = audit.KeyCount,
+            Interpolations = audit.Interpolations,
+            CSharpExpressions = audit.CSharpExpressions,
+            HelperCalls = audit.HelperCalls,
+            Lambdas = audit.CSharpLambdaCount,
+            StoreReferences = audit.StoreReferences,
+            LensTextReferences = audit.LensTextReferences,
+            Tags = new SortedDictionary<string, int>(audit.Tags, StringComparer.Ordinal),
+            CustomTags = new List<string>(audit.CustomTags),
+            ClassNames = new List<string>(audit.ClassNames),
+            MigrationEstimate = audit.MigrationEstimate,
+            MigrationNotes = new List<string>(audit.MigrationNotes),
+        };
+    }
+
+    public static AuditReport CreateReport(IEnumerable<(string Path, MarkupAudit Audit)> files)
+    {
+        var entries = new List<AuditFileEntry>();
+        var tags = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var eventsByType = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var customTags = new SortedSet<string>(StringComparer.Ordinal);
+        var classNames = new SortedSet<string>(StringComparer.Ordinal);
+        int lines = 0, elements = 0, ifs = 0, foreaches = 0, fors = 0, events = 0, codeBlocks = 0, keys = 0, interpolations = 0;
+        int csharpExpressions = 0, helperCalls = 0, lambdas = 0, storeReferences = 0, lensTextReferences = 0;
+        foreach ((string path, MarkupAudit audit) in files)
+        {
+            AuditFileEntry entry = ToAuditEntry(path, audit);
+            entries.Add(entry);
+            lines += entry.Lines;
+            elements += entry.Elements;
+            ifs += entry.Ifs;
+            foreaches += entry.Foreaches;
+            fors += entry.Fors;
+            events += entry.Events;
+            codeBlocks += entry.CodeBlocks;
+            keys += entry.Keys;
+            interpolations += entry.Interpolations;
+            csharpExpressions += entry.CSharpExpressions;
+            helperCalls += entry.HelperCalls;
+            lambdas += entry.Lambdas;
+            storeReferences += entry.StoreReferences;
+            lensTextReferences += entry.LensTextReferences;
+            foreach (var pair in entry.Tags)
+            {
+                tags[pair.Key] = tags.TryGetValue(pair.Key, out int n) ? n + pair.Value : pair.Value;
+            }
+            foreach (var pair in entry.EventsByType)
+            {
+                eventsByType[pair.Key] = eventsByType.TryGetValue(pair.Key, out int n) ? n + pair.Value : pair.Value;
+            }
+            foreach (string tag in entry.CustomTags) customTags.Add(tag);
+            foreach (string name in entry.ClassNames) classNames.Add(name);
+        }
+        return new AuditReport
+        {
+            Summary = new AuditSummary
+            {
+                Files = entries.Count,
+                Lines = lines,
+                Elements = elements,
+                Ifs = ifs,
+                Foreaches = foreaches,
+                Fors = fors,
+                Events = events,
+                CodeBlocks = codeBlocks,
+                Keys = keys,
+                Interpolations = interpolations,
+                CSharpExpressions = csharpExpressions,
+                HelperCalls = helperCalls,
+                Lambdas = lambdas,
+                StoreReferences = storeReferences,
+                LensTextReferences = lensTextReferences,
+                EventsByType = eventsByType,
+                Tags = tags,
+                CustomTags = customTags.ToList(),
+                ClassNames = classNames.ToList(),
+            },
+            Files = entries,
+        };
+    }
+
+    public static string ToJson(AuditReport report)
+    {
+        return JsonSerializer.Serialize(report, ReportJsonOptions);
     }
 
     public static Dictionary<string, int> CssFeatureCounts(string css)

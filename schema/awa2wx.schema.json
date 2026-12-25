@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mrsealhh/awa2wx/main/schema/awa2wx.schema.json",
+  "title": "awa2wx project configuration",
+  "description": "Configuration file (awa2wx.json) for awa2wx: AwAUI .awaui markup + C# subset -> WeChat Mini Program (WXML/WXSS/JS/JSON).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "pages"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema reference for editor validation/IntelliSense (e.g. ./schema/awa2wx.schema.json). Ignored by awa2wx."
+    },
+    "name": {
+      "type": "string",
+      "description": "Project name; used for the default output directory dist/<name> and project.config.json projectname. Letters, digits, '.', '_' and '-' only.",
+      "default": "awa2wx-app",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "appId": {
+      "type": "string",
+      "description": "WeChat Mini Program AppID written to project.config.json. Use touristappid for local preview or override with --appid.",
+      "default": "touristappid",
+      "minLength": 1
+    },
+    "preview": {
+      "type": "boolean",
+      "description": "Generate the browser preview/ directory. CLI --no-preview / --preview overrides this.",
+      "default": true
+    },
+    "window": {
+      "$ref": "#/$defs/window"
+    },
+    "csharp": {
+      "$ref": "#/$defs/csharp"
+    },
+    "markup": {
+      "$ref": "#/$defs/markup"
+    },
+    "pages": {
+      "type": "array",
+      "description": "Pages to compile; at least one page is required.",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/page"
+      }
+    },
+    "components": {
+      "type": "array",
+      "description": "Optional explicit custom component entries. Unlisted PascalCase tags are auto-discovered from components/<Tag>.awaui.",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/component"
+      }
+    },
+    "assets": {
+      "type": "array",
+      "description": "Static asset files/directories (relative to the project) copied verbatim into miniprogram/ and preview/.",
+      "default": [],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "$defs": {
+    "window": {
+      "type": "object",
+      "description": "WeChat app.json window configuration.",
+      "additionalProperties": false,
+      "properties": {
+        "navigationBarTitleText": {
+          "type": "string",
+          "description": "Navigation bar title.",
+          "default": "awa2wx app"
+        },
+        "navigationBarBackgroundColor": {
+          "type": "string",
+          "description": "Navigation bar background color (hex).",
+          "default": "#f7f4ee"
+        },
+        "navigationBarTextStyle": {
+          "type": "string",
+          "description": "Navigation bar text style.",
+          "enum": ["black", "white"],
+          "default": "black"
+        },
+        "backgroundColor": {
+          "type": "string",
+          "description": "Window background color (hex).",
+          "default": "#f7f4ee"
+        },
+        "backgroundTextStyle": {
+          "type": "string",
+          "description": "Pull-down loading text style.",
+          "enum": ["dark", "light"],
+          "default": "light"
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "description": "Page entry. Generated as pages/<name>/<name>.*; configure behavior (JS) or component (C#), or embed @code with @namespace in the markup.",
+      "additionalProperties": false,
+      "required": ["name", "markup"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Page route segment; must be unique and URL-safe.",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Navigation bar title for this page. Defaults to name.",
+          "default": ""
+        },
+        "markup": {
+          "type": "string",
+          "description": "Path to the .awaui markup file, relative to the project directory.",
+          "minLength": 1
+        },
+        "styleSheet": {
+          "type": "string",
+          "description": "Optional AwAUI-style CSS stylesheet (e.g. app.css) used for design tokens and shared rules."
+        },
+        "extraClasses": {
+          "type": "array",
+          "description": "Additional runtime-generated class names to keep matching CSS rules.",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "pageWxss": {
+          "type": "string",
+          "description": "Optional WXSS file appended after extracted shared rules (mobile layout overrides)."
+        },
+        "behavior": {
+          "type": "string",
+          "description": "Page behavior JS file (Page({...})); copied to pages/<name>/<name>.js. Mutually exclusive with component."
+        },
+        "component": {
+          "type": "string",
+          "description": "Fully-qualified C# component class name (e.g. TodoMini.TodoPage); generates page JS automatically. Mutually exclusive with behavior."
+        },
+        "csharpTemplates": {
+          "type": "boolean",
+          "description": "Enable C# template lowering without a @code block (component class must be partial).",
+          "default": false
+        },
+        "runtime": {
+          "type": "string",
+          "description": "Optional runtime JS file copied to runtime/<fileName>."
+        },
+        "data": {
+          "type": "string",
+          "description": "Optional data module copied to pages/<name>/data.js."
+        }
+      }
+    },
+    "component": {
+      "type": "object",
+      "description": "Explicit custom component configuration.",
+      "additionalProperties": false,
+      "required": ["markup"],
+      "properties": {
+        "tag": {
+          "type": "string",
+          "description": "PascalCase tag used in .awaui markup. Defaults to the markup file name.",
+          "pattern": "^[A-Z][A-Za-z0-9]*$"
+        },
+        "markup": {
+          "type": "string",
+          "description": "Path to the component's .awaui markup, relative to the project directory.",
+          "minLength": 1
+        },
+        "component": {
+          "type": "string",
+          "description": "Fully-qualified C# component class name. Defaults to <markup @namespace>.<fileName>."
+        },
+        "styleSheet": {
+          "type": "string",
+          "description": "Component stylesheet source. Defaults to the first page's styleSheet."
+        },
+        "pageWxss": {
+          "type": "string",
+          "description": "Optional WXSS appended after extracted shared rules."
+        },
+        "csharpTemplates": {
+          "type": "boolean",
+          "description": "Enable C# template lowering without a @code block (component class must be partial).",
+          "default": false
+        }
+      }
+    },
+    "csharp": {
+      "type": "object",
+      "description": "C# -> JS compilation settings.",
+      "additionalProperties": false,
+      "properties": {
+        "sources": {
+          "type": "array",
+          "description": "C# source files relative to the project directory.",
+          "default": [],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "output": {
+          "type": "string",
+          "description": "Generated module path relative to the miniprogram root.",
+          "default": "generated/csharp.js",
+          "pattern": "^[^/].*\\.js$"
+        },
+        "usings": {
+          "type": "array",
+          "description": "Extra namespace imports added to every synthesized @code source.",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "markup": {
+      "type": "object",
+      "description": "AwAUI markup settings.",
+      "additionalProperties": false,
+      "properties": {
+        "imports": {
+          "type": "array",
+          "description": "_Imports.awaui-style files whose @using directives apply to captured @code blocks.",
+          "default": [],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

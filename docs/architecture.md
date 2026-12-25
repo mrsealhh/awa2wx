@@ -3,8 +3,8 @@
 ## 1. 管线总览
 
 ```
-awa2wx.json（项目配置）
-        │  Awa2WxProject.Load / ValidateProject
+awa2wx.json（项目配置；可选 "$schema"）
+        │  Awa2WxProject.Load(strict?) -> 未知字段/语义 ConfigWarnings / ValidateProject
         ▼
 页面输入（每个 page）
   ├─ markup      .awaui ──► AwauiParser ──► Markup AST
@@ -30,15 +30,15 @@ Phase 4  写 REPORT.md + 返回 BuildResult
 
 ```
 src/Awa2Wx.Core/
-  Configuration.cs    Awa2WxProject / WindowConfig / PageConfig（awa2wx.json 模型）
-  BuildModels.cs      BuildResult / PageBuildResult
+  Configuration.cs    Awa2WxProject / WindowConfig / PageConfig（awa2wx.json 模型）；未知字段检测/拼写建议/ConfigWarning/严格模式
+  BuildModels.cs      BuildResult（含 ConfigWarnings）/ PageBuildResult
   Models.cs           MarkupNode AST、CompileStats、Diagnostic、CompileException
   AwauiParser.cs      手写递归下降解析器（元素/属性/@if/@foreach/插值/注释）
   Expr.cs             表达式校验（黑名单 + 赋值检测）、事件参数切分
   WxmlEmitter.cs      AST → WXML；标签映射、span 降级、AppIcon、事件 dataset、wx:key 推导
   CssTools.cs         顶层 CSS 规则解析、Token/共享规则/keyframes 抽取、page→body 预览转换
   IconLibrary.cs      CSS mask 图标集合（base64 SVG，40+ 图标）
-  ProjectAudit.cs     .awaui 静态审计（元素/指令/事件/C# 依赖信号），供 CLI analyze 使用
+  ProjectAudit.cs     .awaui 静态审计（元素/指令/事件/标签/class/C# 依赖信号/迁移提示）+ JSON 报告 DTO（analyze --json）
   Import/             `awa2wx import`：ProjectImporter 扫描/筛选/骨架生成/构建尝试，ImportReport 写出 IMPORT_REPORT.md + import-manifest.json
   Scaffolding.cs      `awa2wx init` 最小 starter 模板
   CSharp/             受限 C# → JS 编译器（Roslyn 前端 + 发射器 + @code 合成 + AwAUI prelude stub）
@@ -48,10 +48,12 @@ src/Awa2Wx.Core/
   Awa2WxCompiler.cs   配置校验、组件发现、模板 lowering、C# 编译、两阶段构建、多页面/组件/预览打包、报告生成
 
 src/Awa2Wx.Cli/
-  Program.cs          awa2wx build / dev / serve / init / import / analyze；PackAsTool = awa2wx
+  Program.cs          awa2wx build / dev / serve / init / import / analyze / inspect；--strict / --json；PackAsTool = awa2wx
   PreviewServer.cs    零依赖 TcpListener 静态预览服务器（127.0.0.1 only）
 
-tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS、@code/模板 lowering（M2）、BCL/out/JSON/Guid/HashSet/Enum、Chart、组件（M2）、import 与端到端构建测试（105 个）
+schema/awa2wx.schema.json   awa2wx.json JSON Schema（draft 2020-12），编辑器校验/补全
+
+tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS、@code/模板 lowering（M2）、BCL/out/JSON/Guid/HashSet/Enum、Chart、组件（M2）、import、配置 DX（schema/警告/strict/analyze JSON）与端到端构建测试（111 个）
 
 samples/awalens-mini/
   awa2wx.json

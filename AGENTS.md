@@ -25,6 +25,11 @@ dotnet test Awa2Wx.slnx -c Release
 # 构建单个示例
 dotnet run --project src/Awa2Wx.Cli -- build samples/awalens-mini --out artifacts/sample
 node samples/awalens-mini/verify.js artifacts/sample/miniprogram
+
+# 配置/审计辅助（v0.8 DX）
+dotnet run --project src/Awa2Wx.Cli -- inspect samples/awalens-mini --json
+dotnet run --project src/Awa2Wx.Cli -- analyze --json samples/awalens-mini/pages/Overview.awaui
+dotnet run --project src/Awa2Wx.Cli -- build samples/awalens-mini --strict --out artifacts/sample-strict
 ```
 
 可选真实验证（需微信开发者工具 + 测试 AppID + CLI token，见 `tools/devtools-verify/README.md`）：
@@ -42,7 +47,8 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 
 | 路径 | 职责 | 改动时优先看 |
 | --- | --- | --- |
-| `src/Awa2Wx.Core/Awa2WxCompiler.cs` | 构建编排：配置校验、自定义组件发现/编译、C# 编译、WXML/WXSS/JS 写出、多页预览、报告 | `Build`、`DiscoverComponents`、`GenerateComponentBehavior`、`EmitPreviewPage` |
+| `src/Awa2Wx.Core/Configuration.cs` | `awa2wx.json` 模型、`$schema` 忽略、未知字段检测（JSON path + 拼写建议）、语义警告、`Load(dir, strict)` | `Awa2WxProject.Load`、`CollectUnknownPropertyWarnings` |
+| `src/Awa2Wx.Core/Awa2WxCompiler.cs` | 构建编排：配置校验/警告透传、自定义组件发现/编译、C# 编译、WXML/WXSS/JS 写出、多页预览、报告（含 Config warnings） | `Build(..., strict)`、`DiscoverComponents`、`GenerateComponentBehavior`、`EmitPreviewPage` |
 | `src/Awa2Wx.Core/Components.cs` | 自定义组件命名（kebab/lowerCamel）、`ComponentBinding`/props 绑定与 `ComponentSlotInfo` slot 分析 | `ComponentNaming`、`ComponentBinding`、`ComponentSlotInfo.Analyze` |
 | `src/Awa2Wx.Core/AwauiParser.cs` | `.awaui` 子集 AST 解析 | 元素/属性/`@if`/`@foreach`/插值 |
 | `src/Awa2Wx.Core/WxmlEmitter.cs` | AST → WXML；`span` 降级、事件、`wx:key`、AppIcon | `EmitElement`、`EmitEvent`、`DeriveKey` |
@@ -62,10 +68,11 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 | `src/Awa2Wx.Core/Templates/preview-boot.js` | 预览启动（加载页面模块 + shim） | 占位符 `__PAGE_MODULE__` |
 | `src/Awa2Wx.Core/Scaffolding.cs` | `awa2wx init` starter 模板（JS 模式与 `--csharp` 组件模式） | 修改 starter 后同步 `samples/hello-mini` 可重生成 |
 | `src/Awa2Wx.Core/IconLibrary.cs` | CSS mask 图标集（base64 SVG） | `Templates` 通过 `app.wxss` 输出 |
-| `src/Awa2Wx.Core/ProjectAudit.cs` | `awa2wx analyze` 审计 | — |
+| `src/Awa2Wx.Core/ProjectAudit.cs` | `awa2wx analyze` 审计 + `--json` 结构化 DTO（`CreateReport`/`ToJson`） | 新字段需同步 `schema/awa2wx.schema.json` 与 `ConfigDxTests` |
 | `src/Awa2Wx.Core/Import/ProjectImporter.cs` | `awa2wx import`：有界扫描、页面/样式/C# 筛选、组件绑定/JS 占位、骨架生成、构建尝试 | 筛选规则、页面预检、配置写出 |
 | `src/Awa2Wx.Core/Import/ImportReport.cs` | `IMPORT_REPORT.md` + `import-manifest.json` 模型与报告生成 | Gap → Issue 映射、blocker 明细 |
-| `src/Awa2Wx.Cli/Program.cs` | `init/build/dev/serve/import/analyze` 命令 | 命令参数 |
+| `src/Awa2Wx.Cli/Program.cs` | `init/build/dev/serve/import/analyze/inspect` 命令（build/dev 支持 `--strict`，analyze/inspect 支持 `--json`） | 命令参数 |
+| `schema/awa2wx.schema.json` | `awa2wx.json` JSON Schema（draft 2020-12）：全部配置字段、默认值、类型/pattern/enum，`$schema` 可用 | 新增配置字段时同步更新 |
 | `src/Awa2Wx.Cli/PreviewServer.cs` | `TcpListener` 静态预览服务器（无管理员依赖） | 开发用途 |
 | `samples/awalens-mini/` | **旗舰示例**：C# 控制器 `logic/OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs`；无 JS behavior/runtime/data | 页面绑定范式 |
 | `samples/notes-mini/` | `@code` C# 组件示例（`Notes.awaui` 内嵌 C# + 模板表达式） | 模板 lowering 回归 |
@@ -150,7 +157,7 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 
 ## 7. 验证清单（提交前）
 
-- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（105 tests + 7 samples + Node 回归）
+- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（111 tests + 7 samples + Node 回归）
 - [ ] 新增语言/语法特性有失败用例（验证不支持的报错）与成功用例
 - [ ] 涉及 UI 输出时检查 `artifacts/sample/REPORT.md` 包体变化，保持主包 < 2MB
 - [ ] 涉及模板/CSS/事件时更新对应 docs（`supported-subset.md` / `configuration.md` / `csharp-subset.md`）
@@ -171,7 +178,8 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 ## 9. 文档索引
 
 - [README.md](README.md) 快速开始与示例
-- [docs/configuration.md](docs/configuration.md) `awa2wx.json` / 样式与组件契约
+- [docs/configuration.md](docs/configuration.md) `awa2wx.json` / 样式与组件契约 / JSON Schema / 配置诊断与 `--strict`
+- [schema/awa2wx.schema.json](schema/awa2wx.schema.json) `awa2wx.json` JSON Schema（draft 2020-12）
 - [docs/import.md](docs/import.md) `awa2wx import` 导入已有 AwAUI 项目与差距报告
 - [docs/supported-subset.md](docs/supported-subset.md) `.awaui` 子集与 CSS 规则
 - [docs/csharp-subset.md](docs/csharp-subset.md) C# → JS 子集、差异、异步与 `Wx` 桥

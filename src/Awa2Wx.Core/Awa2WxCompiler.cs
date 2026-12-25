@@ -38,9 +38,10 @@ public static class Awa2WxCompiler
         string projectDirectory,
         string? outputDirectory = null,
         string? appIdOverride = null,
-        bool? previewOverride = null)
+        bool? previewOverride = null,
+        bool strict = false)
     {
-        Awa2WxProject project = Awa2WxProject.Load(projectDirectory);
+        Awa2WxProject project = Awa2WxProject.Load(projectDirectory, strict);
         ValidateProject(project);
 
         string projectDir = project.Directory;
@@ -554,6 +555,7 @@ public static class Awa2WxCompiler
             Pages = results,
             CSharp = csharpResult,
             CSharpModulePath = csharpModuleRel,
+            ConfigWarnings = project.Warnings.ToArray(),
         };
         WriteText(reportPath, BuildReport(project, plans, componentPlans, result));
         return result;
@@ -1353,6 +1355,16 @@ public static class Awa2WxCompiler
             sb.AppendLine($"| `{rel}` | {new FileInfo(file).Length} B |");
         }
         sb.AppendLine();
+        if (result.ConfigWarnings.Count > 0)
+        {
+            sb.AppendLine("## Config warnings");
+            sb.AppendLine();
+            foreach (ConfigWarning warning in result.ConfigWarnings)
+            {
+                sb.AppendLine($"- `{warning.Path}`: {warning.Message}");
+            }
+            sb.AppendLine();
+        }
         sb.AppendLine("## Notes");
         sb.AppendLine();
         sb.AppendLine("- The behavior/data/runtime files are project-owned JavaScript copied into the generated project; awa2wx does not translate C# or execute C# at runtime.");

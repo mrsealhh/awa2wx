@@ -1,5 +1,15 @@
 # 路线图
 
+## v0.8.0 — 配置 Schema + CLI/DX 工具（DX 切片）
+
+主题：补齐配置 schema、配置诊断与机器可读 CLI 输出，让编辑器和 AI/工具可以直接消费 awa2wx 配置与审计结果。
+
+- [x] **JSON Schema**：`schema/awa2wx.schema.json`（draft 2020-12）覆盖 `awa2wx.json` 全部字段与嵌套对象（类型、默认值、pattern/enum）；`$schema` 属性静默接受；`docs/configuration.md` 记录编辑器校验用法
+- [x] **配置诊断**：未知顶层/嵌套字段默认产生带 JSON path 与 Did-you-mean 建议的 `ConfigWarning`；`csharp.sources` 空数组警告；`BuildResult.ConfigWarnings`；`REPORT.md` 增加 `## Config warnings` 章节；`build/dev --strict`（`Load(dir, strict)` / `Build(..., strict)`）把所有配置警告汇总为 `CompileException`
+- [x] **`awa2wx analyze --json`**：`AuditReport`（`version` / `summary` / `files[]`），每文件含元素、指令、事件与 `eventsByType`、`codeBlocks`、`tags/customTags/classNames`、C# 表达式/helper/lambda 信号与迁移提示；不加 `--json` 时人类可读输出不变
+- [x] **`awa2wx inspect <projectDir> [--json]`**：不编译，打印解析后的项目摘要（页面/组件/C#/markup/assets/配置警告）
+- [x] **测试与文档**：`tests/Awa2Wx.Tests/ConfigDxTests.cs`（schema 覆盖样例配置、未知字段路径/建议、严格模式、空 sources 警告、analyze JSON 计数与汇总）；README/AGENTS/configuration/architecture/roadmap/llms.txt 刷新
+
 ## v0.7.0 — BCL M2 / LINQ 扩展 + 模板 lowering M2 + 自定义组件 M2（当前版本）
 
 主题：补齐 JSON/Guid/集合/LINQ 常用 C# 写法，并让真实 AwaLens `MainView.awaui` 这类复杂标记更接近直接编译。
@@ -113,8 +123,8 @@
 - [x] DevTools 自动化脚本（`tools/devtools-verify/`）
 - [x] GitHub Action 产出 `.nupkg` + 示例构建 artifact
 - [x] 社区基础设施：`CONTRIBUTING.md`、Issue / PR 模板、初始 Good First Issues
-- [ ] `awa2wx.json` JSON Schema + 更细配置诊断
-- [ ] 行列级诊断、`--strict` 模式
+- [x] `awa2wx.json` JSON Schema + 更细配置诊断（v0.8：`schema/awa2wx.schema.json`、未知字段警告、`ConfigWarnings`）
+- [ ] 模板/源码行列级诊断；配置 `--strict` 模式已在 v0.8 完成
 
 ## v0.1.0 — 路线验证与独立工具
 

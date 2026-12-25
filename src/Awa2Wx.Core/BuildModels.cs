@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Awa2Wx.Core.CSharp;
 
@@ -15,6 +16,8 @@ public sealed class BuildResult
     public List<PageBuildResult> Pages { get; init; } = new();
     public CSharpCompileResult? CSharp { get; init; }
     public string? CSharpModulePath { get; init; }
+    /// <summary>Non-fatal config diagnostics from <c>awa2wx.json</c> (unknown properties, empty csharp.sources, ...).</summary>
+    public IReadOnlyList<ConfigWarning> ConfigWarnings { get; init; } = Array.Empty<ConfigWarning>();
 }
 
 public sealed class PageBuildResult

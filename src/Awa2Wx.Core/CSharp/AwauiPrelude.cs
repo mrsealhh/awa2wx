@@ -57,6 +57,11 @@ internal static class AwauiPrelude
                 public void TriggerEvent(string name)
                 {
                 }
+
+                /// <summary>Ask the host to re-read public view members and flush changes after asynchronous/background state updates.</summary>
+                public void Invalidate()
+                {
+                }
             }
         }
         """;

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="64" cy="64" r="63" fill="#152943"/>
+  <circle cx="64" cy="64" r="61.5" fill="#e6ae5f"/>
+  <circle cx="64" cy="62.6" r="60.2" fill="#ffe5ab"/>
+  <circle cx="64" cy="64" r="56.8" fill="#223d67"/>
+  <path d="M14 65C14 31 38 12 64 12S114 33 114 65Q105 38 64 39Q26 39 14 65" fill="#345785"/>
+  <path d="M28 106Q37 89 51 89H77Q92 89 100 106Q85 120 64 120Q43 120 28 106" fill="#375e98" stroke="#182c4a" stroke-width="2.6"/>
+  <path d="M44 95L64 119L84 95" fill="#fff6dc"/>
+  <path d="M57 100H71L67 106L71 117Q64 120 57 117L61 106Z" fill="#df493e"/>
+  <path d="M33 105L43 96L59 118L41 110L45 106Z M95 105L85 96L69 118L87 110L83 106Z" fill="#547eb7"/>
+  <g stroke="#322b43" stroke-width="3.4">
+    <path d="M49 40C44 31 27 21 19 27C12 32 17 52 29 61L45 55Z M79 40C84 31 101 21 109 27C116 32 111 52 99 61L83 55Z" fill="#ffb9b1"/>
+    <path d="M34 53Q21 45 23 33Q30 30 43 44 M94 53Q107 45 105 33Q98 30 85 44" fill="#f37e81" stroke="none"/>
+    <path d="M64 29C87 29 99 42 102 60C105 68 110 77 103 87C96 98 80 102 64 102C48 102 32 98 25 87C18 77 23 68 26 60C29 42 41 29 64 29Z" fill="#ffc3b7"/>
+  </g>
+  <path d="M24 76Q28 93 64 94Q100 93 104 76Q104 99 64 100Q24 99 24 76" fill="#f59a95"/>
+  <path d="M46 39Q54 34 68 35" fill="none" stroke="#ffeade" stroke-width="3.5"/>
+  <g fill="#f78786">
+    <ellipse cx="36" cy="78" rx="8" ry="4"/>
+    <ellipse cx="92" cy="78" rx="8" ry="4"/>
+  </g>
+  <path d="M38 45L45 42 M83 42L90 45 M60 92Q64 96 68 92" fill="none" stroke="#522c38" stroke-width="2.8"/>
+  <g stroke="#1b2b45" stroke-width="3.6">
+    <path d="M26 60L32 61M58 61Q64 57 70 61M96 61L102 60" fill="none"/>
+    <circle cx="45" cy="61" r="13.8" fill="#ffe5d6"/>
+    <circle cx="83" cy="61" r="13.8" fill="#ffe5d6"/>
+  </g>
+  <g fill="#1b2b45">
+    <ellipse cx="47" cy="61" rx="3.1" ry="4.9"/>
+    <ellipse cx="81" cy="61" rx="3.1" ry="4.9"/>
+  </g>
+  <path d="M35 60Q36 54 42 52M73 60Q74 54 80 52" stroke="white" stroke-width="2.6" fill="none"/>
+  <ellipse cx="64" cy="76.5" rx="17.3" ry="12" fill="#ff9696" stroke="#372b44" stroke-width="3"/>
+  <path d="M52 74Q54 69 63 69" stroke="#ffd6c9" stroke-width="2.5" fill="none"/>
+  <path d="M58.5 75L58.5 79 M69.5 75L69.5 79" stroke="#55303f" stroke-width="4.7"/>
+</svg>

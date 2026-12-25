@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2 9L11.2 3Q12 2.5 12.8 3L22 9V10H2Z" stroke="currentColor" stroke-width="1.3"/>
+  <ellipse cx="12" cy="7.4" rx="4.1" ry="2.8" fill="#ffb5ab" stroke="#203559" stroke-width="1"/>
+  <path d="M10.6 6.9V7.9M13.4 6.9V7.9" stroke="#203559" stroke-width="1.3"/>
+  <path d="M4 12H7V18H4ZM10.5 12H13.5V18H10.5ZM17 12H20V18H17Z"/>
+  <path d="M2.5 20.4H21.5" stroke="currentColor" stroke-width="2.4"/>
+</svg>

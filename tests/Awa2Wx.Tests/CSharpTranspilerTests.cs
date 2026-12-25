@@ -999,6 +999,86 @@ public sealed class CSharpTranspilerTests : IDisposable
     }
 
     [Fact]
+    public void Supports_guid_local_datetime_and_optional_decimal_format_digits()
+    {
+        const string source = """
+            using System;
+            namespace Demo;
+            public static class NewBits
+            {
+                public static string Formats(decimal a, decimal b, decimal c, int n)
+                {
+                    return $"{a:0.##}|{b:0.##}|{c:0.##}|{1234.5m:#,##0.00}|{a:0.00}|{n:00}";
+                }
+                public static string GuidBits()
+                {
+                    Guid id = Guid.NewGuid();
+                    Guid same = Guid.Parse(id.ToString());
+                    Guid none = Guid.Empty;
+                    bool parsedZero = Guid.TryParse("00000000-0000-0000-0000-000000000000", out var zero);
+                    bool bad = Guid.TryParse("nope", out var badId);
+                    Guid copied = new Guid(id.ToString());
+                    return $"{id != none}|{id == same}|{id.ToString("N").Length}|{id.ToString("B").StartsWith("{")}|{parsedZero}:{zero == Guid.Empty}|{bad}:{badId == Guid.Empty}|{copied == id}";
+                }
+                public static string Times()
+                {
+                    var d = DateTime.Now;
+                    var t = DateTime.Today;
+                    var u = DateTime.UtcNow;
+                    return $"{d:yyyy-MM-dd HH:mm}|{t:yyyy-MM-dd HH:mm}|{u:yyyy-MM-dd HH:mm}";
+                }
+            }
+            """;
+        const string test = """
+            const assert = require('assert');
+            const N = require('./csharp.js')['Demo.NewBits'];
+            assert.strictEqual(N.Formats(12.5, 3.0, 1.234, 5), '12.5|3|1.23|1,234.50|12.50|05');
+            const g = N.GuidBits();
+            assert.ok(/^True\|True\|32\|True\|True:True\|False:True\|True$/.test(g), g);
+            const fixed = Date.UTC(2024, 0, 2, 3, 4, 5);
+            Date.now = () => fixed;
+            const offsetMin = new Date(fixed).getTimezoneOffset();
+            const local = new Date(fixed - offsetMin * 60000);
+            const pad = n => String(n).padStart(2, '0');
+            const localText = local.getUTCFullYear() + '-' + pad(local.getUTCMonth() + 1) + '-' + pad(local.getUTCDate()) + ' ' + pad(local.getUTCHours()) + ':' + pad(local.getUTCMinutes());
+            const todayText = localText.slice(0, 10) + ' 00:00';
+            assert.strictEqual(N.Times(), localText + '|' + todayText + '|2024-01-02 03:04');
+            console.log('ok');
+            """;
+        Assert.Equal("ok", RunNode(source, test, "guid-local-format"));
+    }
+
+    [Fact]
+    public void Supports_bare_catch_and_component_invalidate()
+    {
+        const string source = """
+            using System;
+            namespace Demo;
+            public class A : AwAUI.UI.Component
+            {
+                public string Run()
+                {
+                    try { int.Parse("not-a-number"); }
+                    catch (Exception) { Invalidate(); return "caught"; }
+                    return "no";
+                }
+            }
+            """;
+        const string test = """
+            const assert = require('assert');
+            const A = require('./csharp.js')['Demo.A'];
+            const a = new A();
+            let synced = 0;
+            a.__sync = () => { synced++; };
+            assert.strictEqual(a.Run(), 'caught');
+            assert.strictEqual(synced, 1);
+            assert.ok(require('fs').readFileSync('./csharp.js', 'utf8').includes('__cs.invalidate(this)'));
+            console.log('ok');
+            """;
+        Assert.Equal("ok", RunNode(source, test, "bare-catch-invalidate"));
+    }
+
+    [Fact]
     public void Reports_clear_errors_for_unsupported_csharp()
     {
         var nullableEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""

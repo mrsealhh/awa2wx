@@ -16,6 +16,16 @@
 - [ ] Canvas 图表 M2：更多图表类型/交互（缩放、拖拽、局部重绘、WebSocket 实时更新）、真机与 Skyline 验证（Issue #5/#6）
 - [ ] 更多 BCL / 类型化 `Wx.*` 桥（Issue #9）
 
+## v0.6.x — PigDesk 小程序移植补齐（2026-12）
+
+主题：把真实 AwAUI 项目 PigDesk（猪事办）迁移为微信小程序，并在移植过程中补齐编译器/预览缺口。
+
+- [x] **静态资源管线**：`awa2wx.json` 新增 `assets`（文件/目录，原样复制到 `miniprogram/` 与 `preview/`），PigDesk 的 46 个 SVG 插图/部门图标/菜品图直接复用
+- [x] **C# 运行时/编译器**：`Guid`（`NewGuid/Parse/TryParse/Empty/ToString`）；`DateTime.Now/Today` 改为本地时区墙钟（`UtcNow` 仍为 UTC）；数值格式补齐 `0.##` 可选小数与 `00` 整数补零；`AwAUI.UI.Component.Invalidate()` 支持后台定时器/异步回调主动刷新视图；修复无变量 `catch (Exception)` 生成的非法 JS
+- [x] **预览器**：`wxml-shim` 正确承载 `<image>`（HTML 解析为 `<img>`）与 `scroll-view` 的 `scroll-y/scroll-x`；`ToPreviewCss` 将 `view/text/image/scroll-view` 类型选择器映射到预览 DOM
+- [x] **示例 `samples/pigdesk-mini`**：PigDesk 手机版完整移植（五页签 + 底部弹层）：选餐批文/菜单、记账键盘与更正、周/月/年账本/分类占比、专注与摸鱼计时/暂停/跨重启书签、睡务登记/午休倒计时/补记与重叠校验、猪猪养成与成就、会员证/改名、年度报告、设置与本地存储；`verify.js` 约 500 行全流程断言；无头 Chrome 预览实测 13 张截图 0 异常
+- [ ] PigDesk 平台专属能力（透明悬浮桌宠、托盘/系统通知、导出 PNG、桌面/Android 原生宿主）在小程序内未移植；C# fluent AwAUI 页面（`Hall.cs` 等）不在 `awa2wx` 自动迁移范围
+
 ## v0.5.0 — 现代 C# 语法子集 + 运行时语义修复
 
 主题：让真实 AwAUI / C# 业务代码更少改写就能编译，并修复评审发现的语义缺陷。
@@ -86,7 +96,7 @@
 - [ ] `[State]` 之外的 AwAUI 源生成器语义：`State<T>` / `[Computed]` / `[Inject]` 映射到 `state` + `syncPage`
 - [ ] 复用 AwAUI 的响应式状态依赖追踪（细粒度 `setData` / 局部重建）
 - [ ] 模板 lowering 增强：嵌套 `@foreach`、块/多参数 lambda、`@if` 模式绑定变量、内联 `@{ ... }` 语句块
-- [ ] BCL：`JsonSerializer`/`JsonDocument`、`DateTime` 时区与 `ParseExact`、`HashSet`、`Enum` 辅助、`Guid`
+- [ ] BCL：`JsonSerializer`/`JsonDocument`、`HashSet`、`Enum` 辅助、`DateTimeOffset`/`DateOnly`/`TimeOnly`（`Guid`、本地 `DateTime.Now/Today`、`0.##`/`00` 数值格式已补）
 - [ ] 元组、`throw` 表达式、`using var`/`await using`、record 值相等与 `ToString` 合成、`yield`
 - [ ] 强类型 `Wx.Request`（headers/JSON/错误模型）、WebSocket / File / 设备能力桥；小程序 PlatformServices 适配层
 - [ ] 泛型方法/泛型类、方法重载、接口多态、继承 BCL 类型

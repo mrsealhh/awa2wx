@@ -6,6 +6,7 @@
 | --- | --- | --- | --- |
 | **AwaLens** 示例数据、样式表与页面结构 | <https://github.com/mrsealhh/awa-lens> | MIT | `samples/awalens-mini/` 中的 `styles/app.css`、改编的 `pages/Overview.awaui`、`logic/SnapshotData.cs`（由 AwaLens.Core 示例集生成）与界面设计语言 |
 | **AwAUI** | <https://github.com/AwAUI/AwAUI> | 遵循 AwAUI 官方仓库许可 | `.awaui` 语法、设计 Token 命名与组件写法来源；本项目不包含 AwAUI 运行时 |
+| **PigDesk（猪事办）** | <https://github.com/1don-ljy/PigDesk>（移植基于提交 `ed477a2`） | 上游仓库未附独立 LICENSE 文件；仅作本地学习/演示移植，版权归原作者 | `samples/pigdesk-mini/` 的 SVG 资源（`assets/`，取自上游 `Assets/`）与业务规则/界面布局移植（`logic/`、`pages/Desk.awaui`、`styles/desk.wxss`） |
 | **Lucide** 图标造型参考 | <https://lucide.dev> | ISC License | `src/Awa2Wx.Core/IconLibrary.cs` 中 CSS mask 图标路径的造型参考（手写 SVG 路径，未打包图标字体或图标资源包） |
 | **xUnit** / `xunit.runner.visualstudio` / `Microsoft.NET.Test.Sdk` | NuGet | Apache-2.0 / MIT | 仅开发/测试期使用 |
 | **miniprogram-automator**（未随仓库分发） | 微信官方 npm 包 | 遵循官方许可 | 路线验证阶段在本地连接开发者工具自动化端口进行模拟器点击/输入测试 |

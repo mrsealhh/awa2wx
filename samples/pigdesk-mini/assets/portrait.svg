@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="146" viewBox="0 0 128 146" stroke-linecap="round" stroke-linejoin="round">
+<rect x="0" y="0" width="128" height="146" rx="0" fill="#bddbff" />
+<path d="M0 125Q50 68 128 48V146H0Z" fill="#adccfa" />
+<g transform="translate(64 62) scale(.775)">
+<g stroke="#263456" stroke-width="2.7">
+<path d="M-67 108Q-74 62 -48 50L-25 40H25L48 50Q72 61 67 108Z" fill="#40549a" />
+<path d="M-30 43L0 93L27 43Z" fill="#fffefd" />
+<path d="M-9 53L0 45L9 53L5 60L9 80L0 93L-9 80L-5 60Z" fill="#ec6055" />
+<path d="M-7 61H6 M-24 50L-14 61L0 48L14 61L24 49" fill="none" />
+<path d="M-36 46L-29 39L0 94L-42 68L-35 62L-46 58Z M35 46L28 39L0 94L43 68L35 62L46 58Z" fill="#506bc5" />
+<path d="M42.00 74.00 43.62 77.77 47.71 78.15 44.62 80.85 45.53 84.85 42.00 82.76 38.47 84.85 39.38 80.85 36.29 78.15 40.38 77.77 Z" fill="#ffce61" stroke="none"/>
+</g>
+<g stroke="#433044" stroke-width="2.9" transform="rotate(0)">
+<path d="M-57 -11C-69 -11 -80 -30 -79 -49 Q-78 -69 -57 -63 Q-37 -59 -30 -41L34 -40Q40 -57 58 -61Q80 -67 78 -43 Q75 -20 59 -10 Z" fill="#ffc1b8" />
+<path d="M-58 -19Q-72 -34 -69 -52 Q-64 -59 -42 -41L45 -37Q60 -56 68 -51 Q72 -46 60 -25Z" fill="#f9908b" stroke="none"/>
+<path d="M-61 1C-61 -32 -36 -52 -2 -51 C32 -50 59 -30 59 -1 C71 33 36 51 -3 50 C-43 49 -77 34 -61 1Z" fill="#ffc1b8" />
+<path d="M-61 4Q-64 38 -4 42 Q46 45 60 8 Q61 52 -14 48Q-67 42 -61 4" fill="#f9a29f" stroke="none"/>
+<path d="M-48 -24Q-37 -39 -14 -42" fill="none" stroke="#ffe6da" stroke-width="4"/>
+<ellipse cx="-43" cy="17" rx="12" ry="6" fill="#f9908b" stroke="none"/>
+<ellipse cx="41" cy="17" rx="12" ry="6" fill="#f9908b" stroke="none"/>
+
+<ellipse cx="-27" cy="-2" rx="3.8" ry="6" fill="#433044" stroke="none"/>
+<ellipse cx="21" cy="-2" rx="3.8" ry="6" fill="#433044" stroke="none"/>
+<path d="M-36 -27l9 -2 M21 -29l9 3" fill="none" stroke-width="3.8"/>
+<ellipse cx="-3" cy="14" rx="21" ry="14" fill="#fa9899" stroke-width="2.5"/>
+<path d="M-18 11q4 -6 12 -6" fill="none" stroke="#ffcbbe" stroke-width="2.8"/>
+<ellipse cx="-10" cy="14" rx="2.7" ry="4.9" fill="#433044" stroke="none"/>
+<ellipse cx="4" cy="14" rx="2.7" ry="4.9" fill="#433044" stroke="none"/>
+<path d="M-9 33q6 5 13 0" fill="none" stroke-width="2.5"/>
+</g>
+</g>
+</svg>

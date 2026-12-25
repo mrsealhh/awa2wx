@@ -1,0 +1,1080 @@
+@namespace PigDeskMini
+
+<div class="@PhoneClass">
+    <div class="safe-top"></div>
+
+    <div class="header row">
+        @if (IsHomeTab)
+        {
+            <image class="brand" src="/assets/emblem.svg" mode="aspectFit" />
+        }
+        <div class="header-copy stretch">
+            <text class="bar-title">@HeaderTitle</text>
+            <text class="date">@HeaderDate</text>
+        </div>
+        @if (IsMineTab)
+        {
+            <div class="tap tool header-tool" @onclick="OpenArchiveFromMine">
+                <image class="tool-symbol" src="/assets/Departments/book.svg" mode="aspectFit" />
+            </div>
+        }
+        else
+        {
+            <div class="mini-pass" @onclick="OpenPass">
+                <image class="mini-photo" src="/assets/portrait.svg" mode="aspectFit" />
+                <text>会员证</text>
+                <image class="mini-seal" src="/assets/seal.svg" mode="aspectFit" />
+            </div>
+        }
+    </div>
+
+    <div class="stretch viewport">
+        <scroll-view class="scroll" scroll-y="true">
+
+            @if (IsHomeTab)
+            {
+                <div class="page stack">
+                    <div class="counter col">
+                        <image class="clerk" src="/assets/desk.svg" mode="aspectFit" />
+                        <text class="headline">今天吃什么？</text>
+                        <text class="tagline">@HomeTagline</text>
+                        <div class="tap action primary request" @onclick="HomeApply">
+                            <image class="btn-icon" src="/assets/approved.svg" mode="aspectFit" />
+                            <text>@HomeApplyLabel</text>
+                        </div>
+                    </div>
+
+                    <div class="inset stack">
+                        <div class="row quick">
+                            <div class="col stretch quick-tool">
+                                <div class="row quick-head">
+                                    <div class="tap quick-title" @onclick="OpenFocusTab">
+                                        <image class="icon-img" src="/assets/Departments/timer.svg" mode="aspectFit" />
+                                        <text>@QuickFocusTitle</text>
+                                    </div>
+                                    <div class="stretch"></div>
+                                    <text class="small muted">@QuickFocusHint</text>
+                                </div>
+                                <div class="row quick-amount">
+                                    <text class="figure">@ClockText</text>
+                                    <div class="stretch"></div>
+                                    <div class="tap action tonal fit" @onclick="QuickFocus">
+                                        <text>@QuickFocusLabel</text>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="v-divider"></div>
+                            <div class="col stretch quick-tool">
+                                <div class="row quick-head">
+                                    <div class="tap quick-title" @onclick="OpenLedgerTab">
+                                        <image class="icon-img" src="/assets/Departments/ledger.svg" mode="aspectFit" />
+                                        <text>今日支出</text>
+                                    </div>
+                                    <div class="stretch"></div>
+                                    <div class="tap link small" @onclick="ToggleHideAmounts">
+                                        <text>@HomeMaskButtonText</text>
+                                    </div>
+                                </div>
+                                <div class="row quick-amount">
+                                    <text class="@TodayCostCss">@TodayCostText</text>
+                                    <div class="stretch"></div>
+                                    <div class="tap action tonal fit" @onclick="OpenBill">
+                                        <text>记一笔</text>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="row shortcuts">
+                            <div class="tap stretch shortcut" @onclick="OpenMenu">
+                                <image class="dish-icon" src="/assets/Dishes/cover.svg" mode="aspectFit" />
+                                <text>我的菜单</text>
+                                <div class="stretch"></div>
+                                <image class="chevron" src="/assets/Departments/meal.svg" mode="aspectFit" />
+                            </div>
+                            <div class="v-divider"></div>
+                            <div class="tap stretch shortcut" @onclick="OpenSleepSheet">
+                                <image class="sleep-icon" src="/assets/sleeper.svg" mode="aspectFit" />
+                                <text>@HomeSleepLabel</text>
+                                <div class="stretch"></div>
+                                <image class="chevron" src="/assets/Departments/moon.svg" mode="aspectFit" />
+                            </div>
+                        </div>
+
+                        <div class="row section">
+                            <text class="title">最近回执</text>
+                            <div class="stretch"></div>
+                            <div class="tap link" @onclick="OpenArchiveFromHome">
+                                <text>全部回执</text>
+                            </div>
+                        </div>
+
+                        @if (HasEntries)
+                        {
+                            @foreach (var row in RecentRows)
+                            {
+                                <div @key="row.Key" class="row entry" @onclick="() => OpenReceiptById(row.Id)">
+                                    <image class="entry-image" src="@row.ImagePath" mode="aspectFit" />
+                                    <div class="stretch entry-copy">
+                                        <text class="entry-title">@row.Title</text>
+                                        <text class="detail">@row.Subtitle</text>
+                                    </div>
+                                    <text class="@row.ResultCss">@row.Result</text>
+                                </div>
+                            }
+                        }
+                        else
+                        {
+                            <div class="row welcome">
+                                <image class="files-img" src="/assets/files.svg" mode="aspectFit" />
+                                <text>第一份回执，等猪主任盖章。</text>
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+            else if (IsFocusTab)
+            {
+                <div class="page stack">
+                    <div class="row segment">
+                        @foreach (var m in FocusModes)
+                        {
+                            <div @key="m.Key" class="@m.Css" @onclick="() => SetMode(m.Value)">
+                                <text>@m.Label</text>
+                            </div>
+                        }
+                    </div>
+
+                    <div class="center watch col">
+                        <image class="watch-pig" src="/assets/portrait.svg" mode="aspectFit" />
+                        <text class="muted">@TimerCaption</text>
+                        <text class="digits">@ClockText</text>
+                        @if (HasPayNote)
+                        {
+                            <text class="muted">@PayEstimateText</text>
+                        }
+                    </div>
+
+                    @if (TimerActive)
+                    {
+                        <div class="row actions">
+                            <div class="tap action tonal" @onclick="PauseTimer">
+                                <text>@TimerPauseLabel</text>
+                            </div>
+                            <div class="tap action outlined" @onclick="PromptAbort">
+                                <text>@TimerSettleLabel</text>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        @if (ShowFocusTaskInput)
+                        {
+                            <div class="row segment">
+                                @foreach (var p in FocusPresets)
+                                {
+                                    <div @key="p.Key" class="@p.Css" @onclick="() => SetPreset(p.Value)">
+                                        <text>@p.Label</text>
+                                    </div>
+                                }
+                            </div>
+                        }
+                        <div class="row field-line">
+                            @if (ShowFocusTaskInput)
+                            {
+                                <input class="field" placeholder="选填，例如整理周报" value="@FocusTaskValue" @oninput="OnTaskInput" />
+                            }
+                            else
+                            {
+                                <input class="field" placeholder="时薪（元），留空只计时" value="@RateValue" @oninput="OnRateInput" />
+                            }
+                        </div>
+                        <div class="tap action primary" @onclick="StartTimer">
+                            <text>@StartButtonLabel</text>
+                        </div>
+                    }
+
+                    @if (ShowRateInput)
+                    {
+                        <text class="detail">摸鱼工资仅供娱乐，不计入账本。</text>
+                    }
+
+                    <div class="row section">
+                        <text class="title">@TodayTimerTitle</text>
+                        <div class="stretch"></div>
+                        <div class="tap link" @onclick="OpenFocusArchive">
+                            <text>全部回执</text>
+                        </div>
+                    </div>
+                    <text class="muted">@TimerSummaryText</text>
+                    @if (HasTodayTimerRows)
+                    {
+                        @foreach (var row in TodayTimerRows)
+                        {
+                            <div @key="row.Key" class="row entry" @onclick="() => OpenReceiptById(row.Id)">
+                                <image class="entry-image" src="@row.ImagePath" mode="aspectFit" />
+                                <div class="stretch entry-copy">
+                                    <text class="entry-title">@row.Title</text>
+                                    <text class="detail">@row.Subtitle</text>
+                                </div>
+                                <text class="@row.ResultCss">@row.Result</text>
+                            </div>
+                        }
+                    }
+                    else
+                    {
+                        <div class="center empty">
+                            <text class="muted">这里还没有记录。</text>
+                        </div>
+                    }
+                </div>
+            }
+            else if (IsLedgerTab)
+            {
+                <div class="page stack">
+                    <div class="row segment">
+                        @foreach (var opt in PeriodOptions)
+                        {
+                            <div @key="opt.Key" class="@opt.Css" @onclick="() => SelectPeriod(opt.Index)">
+                                <text>@opt.Label</text>
+                            </div>
+                        }
+                    </div>
+
+                    <div class="row period">
+                        <div class="tap tool" @onclick="PrevPeriod">
+                            <text>‹</text>
+                        </div>
+                        <text class="date-label stretch">@LedgerLabel</text>
+                        @if (LedgerCanNext)
+                        {
+                            <div class="tap tool" @onclick="NextPeriod">
+                                <text>›</text>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="tool-space"></div>
+                        }
+                    </div>
+
+                    <div class="row summary">
+                        <div class="stretch">
+                            <text class="muted">支出 · @LedgerBillCount 笔</text>
+                            <text class="total">@LedgerTotalText</text>
+                        </div>
+                        <div class="tap action primary fit" @onclick="BillNewFromLedger">
+                            <text>记一笔</text>
+                        </div>
+                    </div>
+
+                    <div class="chart-scroll">
+                        <div class="row bars">
+                            @foreach (var bar in LedgerBars)
+                            {
+                                <div @key="bar.Key" class="@bar.Css" @onclick="() => SelectBucket(bar.Index)">
+                                    <text class="bar-value">@bar.AmountText</text>
+                                    <div class="column" style="@bar.HeightStyle"></div>
+                                    <text class="bar-label">@bar.Label</text>
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="row section">
+                        <text class="title">分类占比</text>
+                    </div>
+                    <div class="col slices">
+                        @foreach (var slice in SliceViews)
+                        {
+                            <div @key="slice.Key" class="row slice-row">
+                                <text class="slice-name">@slice.Name</text>
+                                <div class="slice-track stretch">
+                                    <div class="slice-ink" style="@slice.WidthStyle"></div>
+                                </div>
+                                <text class="slice-amount">@slice.AmountText</text>
+                                <text class="slice-share">@slice.ShareText</text>
+                            </div>
+                        }
+                    </div>
+
+                    <div class="row section">
+                        <text class="title">支出明细</text>
+                        <div class="stretch"></div>
+                        @if (HasBucketFilter)
+                        {
+                            <div class="tap link" @onclick="ClearBucket">
+                                <text>查看全部</text>
+                            </div>
+                        }
+                    </div>
+
+                    @if (LedgerEmpty)
+                    {
+                        <div class="center empty">
+                            <image class="empty-image" src="/assets/files.svg" mode="aspectFit" />
+                            <text class="muted">这个周期还没有支出。</text>
+                        </div>
+                    }
+                    else
+                    {
+                        @foreach (var row in LedgerRows)
+                        {
+                            <div @key="row.Key" class="row entry" @onclick="() => OpenReceiptById(row.Id)">
+                                <image class="entry-image" src="@row.ImagePath" mode="aspectFit" />
+                                <div class="stretch entry-copy">
+                                    <text class="entry-title">@row.Title</text>
+                                    <text class="detail">@row.Subtitle</text>
+                                </div>
+                                <text class="@row.ResultCss">@row.Result</text>
+                            </div>
+                        }
+                        @if (LedgerHasMore)
+                        {
+                            <div class="tap action plain" @onclick="LoadMore">
+                                <text>加载更多</text>
+                            </div>
+                        }
+                    }
+                </div>
+            }
+            else if (IsPetTab)
+            {
+                <div class="page stack">
+                    <div class="row pet-head">
+                        <text class="title">@PetName</text>
+                        <div class="tap tool" @onclick="OpenPetRenameFromPage">
+                            <image class="tool-symbol" src="/assets/pet-ledger.svg" mode="aspectFit" />
+                        </div>
+                        <div class="stretch"></div>
+                        <text class="bold blue">@PetCoinsText</text>
+                    </div>
+
+                    <div class="col yard center">
+                        <div class="pet-stage">
+                            <image class="@PetGestureClass" src="/assets/portrait.svg" mode="aspectFit" @onclick="PatPet" />
+                            @if (HasPetProp)
+                            {
+                                <image class="pet-prop" src="@PetPropImage" mode="aspectFit" />
+                            }
+                        </div>
+                        <text class="line">@PetMoodText</text>
+                    </div>
+
+                    <div class="row actions">
+                        <div class="tap action tonal" @onclick="PatPet">
+                            <text>摸摸头</text>
+                        </div>
+                        <div class="tap action primary" @onclick="FeedPet">
+                            <text>喂食 · 3 猪币</text>
+                        </div>
+                    </div>
+
+                    <text class="detail">小程序内不支持跨应用悬浮桌宠，可在本页与猪猪互动。</text>
+
+                    <div class="row pair">
+                        <text>等级</text>
+                        <div class="stretch"></div>
+                        <text class="bold">@PetLevelLine</text>
+                    </div>
+                    <div class="meter">
+                        <div class="meter-fill" style="@PetXpStyle"></div>
+                    </div>
+                    <text class="detail">@PetXpText</text>
+
+                    <div class="row pair">
+                        <text>饱食度</text>
+                        <div class="stretch"></div>
+                        <text class="bold">@PetFullnessText</text>
+                    </div>
+                    <div class="meter">
+                        <div class="meter-fill" style="@PetFullnessStyle"></div>
+                    </div>
+
+                    <div class="row section">
+                        <text class="title">我的成就</text>
+                    </div>
+                    @foreach (var badge in PetBadges)
+                    {
+                        <div @key="badge.Key" class="@badge.Css">
+                            <image class="badge-icon" src="@badge.ImagePath" mode="aspectFit" />
+                            <text class="stretch">@badge.Title</text>
+                            <text class="detail">@badge.Status</text>
+                        </div>
+                    }
+
+                    <div class="row setting" @onclick="ToggleReactionTips">
+                        <text class="stretch">办事气泡提示</text>
+                        <text class="detail">@OnOff(ReactionTipsOn)</text>
+                        <div class="@SwitchCss(ReactionTipsOn)">
+                            <div class="knob"></div>
+                        </div>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="page stack">
+                    <div class="col cert">
+                        <image class="waves" src="/assets/waves.svg" mode="aspectFill" />
+                        <div class="row cert-top">
+                            <image class="id-logo" src="/assets/emblem.svg" mode="aspectFit" />
+                            <text class="issuer">猪事管理局</text>
+                            <div class="stretch"></div>
+                            <text class="cert-type">会 员 证</text>
+                        </div>
+                        <div class="cert-line"></div>
+                        <div class="row identity">
+                            <image class="portrait" src="/assets/portrait.svg" mode="aspectFit" />
+                            <div class="col identity-info">
+                                <text class="owner">@MemberName</text>
+                                <text class="member-kind">正式会员</text>
+                                <text class="serial">@MemberNumber</text>
+                            </div>
+                        </div>
+                        <div class="row cert-foot">
+                            <div class="col issued">
+                                <text>发证机关：猪事管理局</text>
+                                <text>签发日期 @MemberJoined</text>
+                            </div>
+                            <div class="stretch"></div>
+                            <image class="barcode" src="/assets/barcode.svg" mode="aspectFit" />
+                        </div>
+                        <image class="seal-art" src="/assets/seal.svg" mode="aspectFit" />
+                    </div>
+
+                    <div class="tap action plain" @onclick="OpenRenameMine">
+                        <text>修改会员昵称</text>
+                    </div>
+
+                    <div class="col mine-links">
+                        <div class="row setting" @onclick="OpenArchiveFromMine">
+                            <image class="row-icon" src="/assets/Departments/book.svg" mode="aspectFit" />
+                            <text class="stretch">综合档案室</text>
+                            <text class="chevron-text">›</text>
+                        </div>
+                        <div class="row setting" @onclick="OpenSleepSheet">
+                            <image class="row-icon" src="/assets/Departments/moon.svg" mode="aspectFit" />
+                            <text class="stretch">睡务管理处</text>
+                            <text class="chevron-text">›</text>
+                        </div>
+                        <div class="row setting" @onclick="OpenMenu">
+                            <image class="row-icon" src="/assets/Departments/meal.svg" mode="aspectFit" />
+                            <text class="stretch">我的菜单</text>
+                            <text class="chevron-text">›</text>
+                        </div>
+                        <div class="row setting" @onclick="OpenAnnual">
+                            <image class="row-icon" src="/assets/Departments/hall.svg" mode="aspectFit" />
+                            <text class="stretch">年度趣味报告</text>
+                            <text class="chevron-text">›</text>
+                        </div>
+                    </div>
+
+                    <div class="row section">
+                        <text class="title">使用偏好</text>
+                    </div>
+                    <div class="row setting" @onclick="ToggleHideAmounts">
+                        <text class="stretch">隐藏大厅和回执金额</text>
+                        <text class="detail">@OnOff(HideAmountsOn)</text>
+                        <div class="@SwitchCss(HideAmountsOn)">
+                            <div class="knob"></div>
+                        </div>
+                    </div>
+                    <div class="row setting" @onclick="ToggleAvoidRepeats">
+                        <text class="stretch">选餐避开上一道菜</text>
+                        <text class="detail">@OnOff(AvoidRepeatsOn)</text>
+                        <div class="@SwitchCss(AvoidRepeatsOn)">
+                            <div class="knob"></div>
+                        </div>
+                    </div>
+                    <div class="row setting" @onclick="ToggleDarkMode">
+                        <text class="stretch">深色外观</text>
+                        <text class="detail">@OnOff(DarkModeOn)</text>
+                        <div class="@SwitchCss(DarkModeOn)">
+                            <div class="knob"></div>
+                        </div>
+                    </div>
+                    <div class="row setting" @onclick="ToggleReduceMotion">
+                        <text class="stretch">减少动效</text>
+                        <text class="detail">@OnOff(ReduceMotionOn)</text>
+                        <div class="@SwitchCss(ReduceMotionOn)">
+                            <div class="knob"></div>
+                        </div>
+                    </div>
+
+                    <div class="row section">
+                        <text class="title">提醒设置</text>
+                    </div>
+                    <div class="row setting" @onclick="ToggleNotifyFocus">
+                        <text class="stretch">专注结束提醒</text>
+                        <text class="detail">@OnOff(NotifyFocusOn)</text>
+                        <div class="@SwitchCss(NotifyFocusOn)">
+                            <div class="knob"></div>
+                        </div>
+                    </div>
+                    <div class="row setting" @onclick="ToggleNotifyNap">
+                        <text class="stretch">午休结束提醒</text>
+                        <text class="detail">@OnOff(NotifyNapOn)</text>
+                        <div class="@SwitchCss(NotifyNapOn)">
+                            <div class="knob"></div>
+                        </div>
+                    </div>
+                    <div class="row setting" @onclick="ToggleRemind">
+                        <text class="stretch">每日就寝提醒</text>
+                        <text class="detail">@OnOff(RemindOn)</text>
+                        <div class="@SwitchCss(RemindOn)">
+                            <div class="knob"></div>
+                        </div>
+                    </div>
+                    @if (RemindOn)
+                    {
+                        <div class="tap action plain" @onclick="OpenBedtime">
+                            <text>@BedtimeLabel</text>
+                        </div>
+                    }
+                    <text class="detail footnote">专注结束、午休与就寝提醒仅在小程序运行时以页面提示呈现，退出小程序后不会唤醒；数据保存在本机微信缓存中。</text>
+                </div>
+            }
+
+        </scroll-view>
+    </div>
+
+    <div class="row nav">
+        @foreach (var tab in Tabs)
+        {
+            <div @key="tab.Key" class="@tab.Css" @onclick="() => SwitchTab(tab.Value)">
+                <div class="nav-mark">
+                    <image class="nav-icon" src="@tab.ImagePath" mode="aspectFit" />
+                </div>
+                <text>@tab.Label</text>
+            </div>
+        }
+    </div>
+    <div class="safe-bottom"></div>
+
+    @if (HasSheet)
+    {
+        <div class="modal">
+            <div class="tap scrim" @onclick="DismissSheetBackdrop"></div>
+            <div class="sheet col">
+                <div class="handle"></div>
+                <div class="row sheet-bar">
+                    @if (SheetHasBack)
+                    {
+                        <div class="tap tool" @onclick="BackSheet">
+                            <text>‹</text>
+                        </div>
+                    }
+                    <text class="title stretch">@SheetTitle</text>
+                    <div class="tap tool" @onclick="CloseSheet">
+                        <text>×</text>
+                    </div>
+                </div>
+                @if (HasSheetError)
+                {
+                    <text class="error">@SheetError</text>
+                }
+                <scroll-view class="sheet-body" scroll-y="true">
+
+                    @if (SheetKind == "menu")
+                    {
+                        <div class="stack">
+                            <div class="row field-line">
+                                <input class="field" placeholder="输入菜名" value="@NewDishValue" @oninput="OnNewDishInput" />
+                                <div class="tap action primary fit" @onclick="AddDish">
+                                    <text>添加</text>
+                                </div>
+                            </div>
+                            <div class="row section">
+                                <text class="title">@MenuCountText</text>
+                                <div class="stretch"></div>
+                                <div class="tap link" @onclick="ToggleArrange">
+                                    <text>@ArrangeLabel</text>
+                                </div>
+                            </div>
+                            <div class="menu-grid">
+                                @foreach (var dish in DishItems)
+                                {
+                                    <div @key="dish.Key" class="row menu-item">
+                                        <image class="dish-image" src="@dish.ImagePath" mode="aspectFit" />
+                                        <text class="stretch">@dish.Name</text>
+                                        @if (dish.Removable)
+                                        {
+                                            <div class="tap link danger" @onclick="() => RemoveDish(dish.Name)">
+                                                <text>移除</text>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                            <div class="tap action primary" @onclick="MenuDraw">
+                                <text>@MenuDrawLabel</text>
+                            </div>
+                        </div>
+                    }
+                    else if (SheetKind == "decision")
+                    {
+                        <div class="stack">
+                            <div class="paper col">
+                                <text class="paper-title">干饭批文</text>
+                                <text class="fine">@DecisionFine</text>
+                                <div class="dotted"></div>
+                                <text class="salute">@DecisionSalute</text>
+                                <image class="big-dish" src="@DecisionDishImage" mode="aspectFit" />
+                                <text class="approved-dish">@DecisionDish</text>
+                                <text class="salute">@DecisionFoot</text>
+                                <div class="row signature">
+                                    <text class="bold">签发人　猪主任</text>
+                                    <div class="stretch"></div>
+                                    <image class="official" src="/assets/approved.svg" mode="aspectFit" />
+                                </div>
+                            </div>
+                            <div class="row actions">
+                                @if (DecisionCanReview)
+                                {
+                                    <div class="tap action plain" @onclick="ReviewMeal">
+                                        <text>申请复议</text>
+                                    </div>
+                                }
+                                <div class="tap action tonal" @onclick="AcceptMealOnly">
+                                    <text>@DecisionApproveLabel</text>
+                                </div>
+                                <div class="tap action primary" @onclick="AcceptMealAndBill">
+                                    <text>去记账</text>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                    else if (SheetKind == "bill")
+                    {
+                        <div class="stack bill-form">
+                            <input class="field" placeholder="@BillTitlePlaceholder" value="@BillTitleValue" @oninput="OnBillTitleInput" />
+                            <input class="field" placeholder="日期 YYYY-MM-DD" value="@BillDateValue" @oninput="OnBillDateInput" />
+                            <div class="row segment">
+                                @foreach (var cat in BillCategoryOptions)
+                                {
+                                    <div @key="cat.Key" class="@cat.Css" @onclick="() => SetBillCategory(cat.Value)">
+                                        <text>@cat.Label</text>
+                                    </div>
+                                }
+                            </div>
+                            <div class="row money-input">
+                                <text class="money-sign">¥</text>
+                                <text class="@BillAmountCss">@BillAmountDisplay</text>
+                                <div class="stretch"></div>
+                                @if (HasBillAmount)
+                                {
+                                    <div class="tap link" @onclick="ClearBillAmount">
+                                        <text>清空</text>
+                                    </div>
+                                }
+                            </div>
+                            <div class="keypad">
+                                @foreach (var key in KeypadKeys)
+                                {
+                                    <div @key="key.Key" class="@key.Css" @onclick="() => PressKey(key.Key)">
+                                        <text>@key.Label</text>
+                                    </div>
+                                }
+                            </div>
+                            <div class="tap action primary" @onclick="SubmitBill">
+                                <text>@BillSubmitLabel</text>
+                            </div>
+                        </div>
+                    }
+                    else if (SheetKind == "filed")
+                    {
+                        <div class="stack">
+                            <div class="center success col">
+                                <div class="check-mark">
+                                    <text>✓</text>
+                                </div>
+                                <text class="title">@FiledTitle</text>
+                                <text class="amount-text">@FiledAmount</text>
+                                <text>@FiledDetail</text>
+                                <text class="muted">@FiledNote</text>
+                            </div>
+                            <div class="row actions">
+                                <div class="tap action tonal" @onclick="FiledViewLedger">
+                                    <text>查看账本</text>
+                                </div>
+                                <div class="tap action primary" @onclick="FiledGoHome">
+                                    <text>回大厅</text>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                    else if (SheetKind == "receipt")
+                    {
+                        <div class="stack">
+                            @if (ReceiptIsMeal)
+                            {
+                                <div class="paper col">
+                                    <text class="paper-title">用餐批文</text>
+                                    <text class="fine">@ReceiptMealFine</text>
+                                    <div class="dotted"></div>
+                                    <text class="salute">@ReceiptSalute</text>
+                                    <image class="big-dish" src="@ReceiptDishImage" mode="aspectFit" />
+                                    <text class="approved-dish">@ReceiptDish</text>
+                                    <text class="salute">@ReceiptMealFoot</text>
+                                    <div class="row signature">
+                                        <text class="bold">签发人　猪主任</text>
+                                        <div class="stretch"></div>
+                                        <image class="official" src="/assets/approved.svg" mode="aspectFit" />
+                                    </div>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="paper col slip">
+                                    <text class="paper-title">@ReceiptPaperTitle</text>
+                                    <text class="fine">@ReceiptFine</text>
+                                    <div class="dotted"></div>
+                                    <text class="approved-dish">@ReceiptResult</text>
+                                    <text class="salute">@ReceiptNote</text>
+                                    <div class="row signature">
+                                        <text class="bold">经办人　猪主任</text>
+                                        <div class="stretch"></div>
+                                        <image class="signed" src="@ReceiptSealImage" mode="aspectFit" />
+                                    </div>
+                                </div>
+                            }
+                            <div class="row actions">
+                                <div class="tap action plain danger" @onclick="PromptDelete">
+                                    <text>删除回执</text>
+                                </div>
+                                @if (ReceiptCanEditBill)
+                                {
+                                    <div class="tap action tonal" @onclick="ReceiptOpenEditBill">
+                                        <text>更正支出</text>
+                                    </div>
+                                }
+                                @if (ReceiptCanMealBill)
+                                {
+                                    <div class="tap action primary" @onclick="ReceiptOpenMealBill">
+                                        <text>@ReceiptMealBillLabel</text>
+                                    </div>
+                                }
+                                @if (ReceiptCanEditSleep)
+                                {
+                                    <div class="tap action tonal" @onclick="ReceiptOpenEditSleep">
+                                        <text>更正睡务</text>
+                                    </div>
+                                }
+                                @if (ReceiptPrimaryKeep)
+                                {
+                                    <div class="tap action primary" @onclick="ReceiptKeepAction">
+                                        <text>收好回执</text>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                    else if (SheetKind == "pass")
+                    {
+                        <div class="stack">
+                            <text class="muted">证件编号由本机生成，印章与条码均为虚构俱乐部装饰。</text>
+                            <div class="col cert">
+                                <image class="waves" src="/assets/waves.svg" mode="aspectFill" />
+                                <div class="row cert-top">
+                                    <image class="id-logo" src="/assets/emblem.svg" mode="aspectFit" />
+                                    <text class="issuer">猪事管理局</text>
+                                    <div class="stretch"></div>
+                                    <text class="cert-type">会 员 证</text>
+                                </div>
+                                <div class="cert-line"></div>
+                                <div class="row identity">
+                                    <image class="portrait" src="/assets/portrait.svg" mode="aspectFit" />
+                                    <div class="col identity-info">
+                                        <text class="owner">@MemberName</text>
+                                        <text class="member-kind">正式会员</text>
+                                        <text class="serial">@MemberNumber</text>
+                                    </div>
+                                </div>
+                                <div class="row cert-foot">
+                                    <div class="col issued">
+                                        <text>发证机关：猪事管理局</text>
+                                        <text>签发日期 @MemberJoined</text>
+                                    </div>
+                                    <div class="stretch"></div>
+                                    <image class="barcode" src="/assets/barcode.svg" mode="aspectFit" />
+                                </div>
+                                <image class="seal-art" src="/assets/seal.svg" mode="aspectFit" />
+                            </div>
+                            <div class="tap action tonal" @onclick="OpenRenameMine">
+                                <text>修改会员昵称</text>
+                            </div>
+                        </div>
+                    }
+                    else if (SheetKind == "rename" || SheetKind == "petname")
+                    {
+                        <div class="stack">
+                            <input class="field" placeholder="输入昵称" value="@NameInputValue" @oninput="OnNameInput" />
+                            <div class="tap action primary" @onclick="CommitName">
+                                <text>@RenameLabel</text>
+                            </div>
+                        </div>
+                    }
+                    else if (SheetKind == "sleep")
+                    {
+                        <div class="stack">
+                            @if (!SleepingNow)
+                            {
+                                <div class="row segment">
+                                    @foreach (var m in SleepModes)
+                                    {
+                                        <div @key="m.Key" class="@m.Css" @onclick="() => SetSleepMode(m.Value)">
+                                            <text>@m.Label</text>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                            <div class="@SleepBedCss">
+                                <text class="paper-title">@SleepTitle</text>
+                                <text class="line">@SleepNote</text>
+                                @if (HasSleepCountdown)
+                                {
+                                    <text class="countdown-note">@SleepCountdown</text>
+                                }
+                                <div class="room">
+                                    <image class="room-art" src="/assets/sleep-room.svg" mode="aspectFit" />
+                                    <image class="sleeper-img" src="/assets/sleeper.svg" mode="aspectFit" />
+                                </div>
+                                <div class="@SleepBedButtonCss" @onclick="SleepBedAction">
+                                    <text>@SleepBedLabel</text>
+                                </div>
+                            </div>
+                            @if (ShowSleepWithdraw)
+                            {
+                                <div class="tap action plain" @onclick="PromptWithdraw">
+                                    <text>撤销本次登记</text>
+                                </div>
+                            }
+                            @if (ShowNapChoices)
+                            {
+                                <div class="row segment">
+                                    @foreach (var n in NapOptions)
+                                    {
+                                        <div @key="n.Key" class="@n.Css" @onclick="() => SetNapMinutes(n.Value)">
+                                            <text>@n.Label</text>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                            <div class="row section">
+                                <text class="title">过往睡眠</text>
+                                <div class="stretch"></div>
+                                @if (ShowSleepMakeup)
+                                {
+                                    <div class="tap link" @onclick="OpenMakeupSleep">
+                                        <text>补记</text>
+                                    </div>
+                                }
+                            </div>
+                            @if (HasSleepRows)
+                            {
+                                @foreach (var row in SleepRows)
+                                {
+                                    <div @key="row.Key" class="row entry" @onclick="() => OpenReceiptById(row.Id)">
+                                        <image class="entry-image" src="@row.ImagePath" mode="aspectFit" />
+                                        <div class="stretch entry-copy">
+                                            <text class="entry-title">@row.Title</text>
+                                            <text class="detail">@row.Subtitle</text>
+                                        </div>
+                                        <text class="@row.ResultCss">@row.Result</text>
+                                    </div>
+                                }
+                            }
+                            else
+                            {
+                                <div class="center empty">
+                                    <text class="muted">这里还没有睡眠记录。</text>
+                                </div>
+                            }
+                        </div>
+                    }
+                    else if (SheetKind == "wake")
+                    {
+                        <div class="stack">
+                            <text class="muted">@SleepWakeHint</text>
+                            <text class="muted">记录类型：@SleepWakeNapText</text>
+                            <text class="field-label">入睡时间</text>
+                            <input class="field" placeholder="YYYY-MM-DD HH:mm" value="@SleepStartValue" @oninput="OnSleepStartInput" />
+                            <text class="field-label">起床时间</text>
+                            <input class="field" placeholder="YYYY-MM-DD HH:mm" value="@SleepEndValue" @oninput="OnSleepEndInput" />
+                            <div class="tap link" @onclick="FillSleepEndNow">
+                                <text>把起床时间填为当前时间</text>
+                            </div>
+                            <div class="tap action primary" @onclick="ConfirmWake">
+                                <text>@SleepWakeButton</text>
+                            </div>
+                        </div>
+                    }
+                    else if (SheetKind == "annual")
+                    {
+                        <div class="stack">
+                            <div class="row period">
+                                <div class="tap tool" @onclick="PrevYear">
+                                    <text>‹</text>
+                                </div>
+                                <text class="date-label stretch">@AnnualYear</text>
+                                @if (AnnualCanNext)
+                                {
+                                    <div class="tap tool" @onclick="NextYear">
+                                        <text>›</text>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <div class="tool-space"></div>
+                                }
+                            </div>
+                            <div class="paper col">
+                                <text class="paper-title">@AnnualTitle</text>
+                                <text class="salute">@AnnualCountText</text>
+                                <div class="dotted"></div>
+                                <div class="row pair">
+                                    <text>获批用餐</text>
+                                    <div class="stretch"></div>
+                                    <text class="bold">@AnnualMealsText</text>
+                                </div>
+                                <div class="row pair">
+                                    <text>最常吃的菜</text>
+                                    <div class="stretch"></div>
+                                    <text class="bold">@AnnualFavoriteText</text>
+                                </div>
+                                <div class="row pair">
+                                    <text>专注时长</text>
+                                    <div class="stretch"></div>
+                                    <text class="bold">@AnnualFocusText</text>
+                                </div>
+                                <div class="row pair">
+                                    <text>累计支出</text>
+                                    <div class="stretch"></div>
+                                    <text class="bold">@AnnualSpendingText</text>
+                                </div>
+                                <div class="row pair">
+                                    <text>摸鱼时长</text>
+                                    <div class="stretch"></div>
+                                    <text class="bold">@AnnualRestText</text>
+                                </div>
+                                <div class="row pair">
+                                    <text>累计睡眠</text>
+                                    <div class="stretch"></div>
+                                    <text class="bold">@AnnualSleepText</text>
+                                </div>
+                                <div class="row signature">
+                                    <text class="bold">猪主任签发</text>
+                                    <div class="stretch"></div>
+                                    <image class="signed" src="/assets/annual-seal.svg" mode="aspectFit" />
+                                </div>
+                            </div>
+                        </div>
+                    }
+                    else if (SheetKind == "archive")
+                    {
+                        <div class="stack">
+                            <div class="row segment archive-filter">
+                                @foreach (var f in ArchiveFilterOptions)
+                                {
+                                    <div @key="f.Key" class="@f.Css" @onclick="() => SetArchiveFilter(f.Value)">
+                                        <text>@f.Label</text>
+                                    </div>
+                                }
+                            </div>
+                            <text class="detail">@ArchiveCountText</text>
+                            @if (ArchiveEmpty)
+                            {
+                                <div class="center empty">
+                                    <image class="empty-image" src="/assets/files.svg" mode="aspectFit" />
+                                    <text class="muted">这里还没有回执。</text>
+                                </div>
+                            }
+                            else
+                            {
+                                @foreach (var row in ArchiveRows)
+                                {
+                                    <div @key="row.Key" class="row entry" @onclick="() => OpenReceiptById(row.Id)">
+                                        <image class="entry-image" src="@row.ImagePath" mode="aspectFit" />
+                                        <div class="stretch entry-copy">
+                                            <text class="entry-title">@row.Title</text>
+                                            <text class="detail">@row.Subtitle</text>
+                                        </div>
+                                        <text class="@row.ResultCss">@row.Result</text>
+                                    </div>
+                                }
+                                @if (ArchiveHasMore)
+                                {
+                                    <div class="tap action plain" @onclick="LoadMore">
+                                        <text>加载更多</text>
+                                    </div>
+                                }
+                            }
+                        </div>
+                    }
+                    else if (SheetKind == "delete")
+                    {
+                        <div class="stack">
+                            <text class="info">要删除这一份回执吗？删除后无法恢复。</text>
+                            <div class="row actions">
+                                <div class="tap action tonal" @onclick="BackSheet">
+                                    <text>取消</text>
+                                </div>
+                                <div class="tap action warning" @onclick="ConfirmDelete">
+                                    <text>确认删除</text>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                    else if (SheetKind == "abort")
+                    {
+                        <div class="stack">
+                            <text class="info">要放弃本轮专注吗？本轮不会生成回执。</text>
+                            <div class="row actions">
+                                <div class="tap action tonal" @onclick="BackSheet">
+                                    <text>继续专注</text>
+                                </div>
+                                <div class="tap action warning" @onclick="ConfirmAbort">
+                                    <text>确认放弃</text>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                    else if (SheetKind == "withdraw")
+                    {
+                        <div class="stack">
+                            <text class="info">要撤销本次睡眠登记吗？撤销后不会生成睡眠回执。</text>
+                            <div class="row actions">
+                                <div class="tap action tonal" @onclick="BackSheet">
+                                    <text>再想想</text>
+                                </div>
+                                <div class="tap action warning" @onclick="ConfirmWithdraw">
+                                    <text>确认撤销</text>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                    else if (SheetKind == "bedtime")
+                    {
+                        <div class="stack">
+                            <text class="muted">每日就寝提醒时间（24 小时制 HH:mm），仅在小程序运行时生效。</text>
+                            <input class="field" placeholder="例如 23:00" value="@BedTimeValue" @oninput="OnBedTimeInput" />
+                            <div class="tap action primary" @onclick="SaveBedtime">
+                                <text>保存时间</text>
+                            </div>
+                        </div>
+                    }
+
+                </scroll-view>
+                <div class="safe-bottom"></div>
+            </div>
+        </div>
+    }
+
+    @if (HasNotice)
+    {
+        <div class="notification" @onclick="DismissNotice">
+            <text>@NoticeText</text>
+        </div>
+    }
+</div>

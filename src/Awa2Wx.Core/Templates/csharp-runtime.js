@@ -48,16 +48,29 @@
     }
     if (/^[0#,]+(\.[0#]+)?$/.test(spec)) {
       var parts = spec.split('.');
-      var decimals = parts[1] ? parts[1].length : 0;
-      var out = n.toFixed(decimals);
-      if (parts[0].indexOf(',') >= 0) {
-        var neg = out.charAt(0) === '-';
-        if (neg) out = out.slice(1);
-        var pieces = out.split('.');
-        pieces[0] = pieces[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-        out = (neg ? '-' : '') + pieces.join('.');
+      var intPattern = parts[0];
+      var frac = parts[1] || '';
+      var maxDecimals = frac.length;
+      var minDecimals = 0;
+      while (minDecimals < frac.length && frac[minDecimals] === '0') minDecimals++;
+      var zeroWidth = 0;
+      for (var zi = 0; zi < intPattern.length; zi++) if (intPattern.charAt(zi) === '0') zeroWidth++;
+      var out = Math.abs(n).toFixed(maxDecimals);
+      if (maxDecimals > minDecimals) {
+        var dot = out.indexOf('.');
+        if (dot >= 0) {
+          var keep = dot + (minDecimals > 0 ? 1 + minDecimals : 0);
+          var end = out.length;
+          while (end > keep && out.charAt(end - 1) === '0') end--;
+          if (minDecimals === 0 && out.charAt(end - 1) === '.') end--;
+          out = out.slice(0, end);
+        }
       }
-      return out;
+      var pieces = out.split('.');
+      if (pieces[0].length < zeroWidth) pieces[0] = pieces[0].padStart(zeroWidth, '0');
+      if (intPattern.indexOf(',') >= 0) pieces[0] = pieces[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+      out = pieces.join('.');
+      return (n < 0 ? '-' : '') + out;
     }
     return str(v);
   }
@@ -766,9 +779,13 @@
       return dispatchDatasetEvent(this, component, methods, bindings, e);
     };
 
+    function bindSync(host) {
+      return function () { syncPage(host, component); };
+    }
     var awaMounted = false;
     config.onLoad = function (options) {
       var page = this;
+      component.__sync = bindSync(page);
       var args = [options === undefined ? {} : options];
       var fn = findLifecycle(component, 'OnLoad', 'onLoad');
       if (fn) return invokeComponent(page, component, fn, args);
@@ -781,6 +798,7 @@
     };
     config.onShow = function (options) {
       var page = this;
+      component.__sync = bindSync(page);
       var fn = findLifecycle(component, 'OnShow', 'onShow');
       if (fn) return invokeComponent(page, component, fn, [options === undefined ? {} : options]);
       syncPage(page, component);
@@ -788,6 +806,7 @@
     };
     config.onReady = function () {
       var page = this;
+      component.__sync = bindSync(page);
       var results = [];
       if (!awaMounted && typeof component.OnMount === 'function') {
         awaMounted = true;
@@ -920,6 +939,7 @@
     config.lifetimes = {};
     config.lifetimes.attached = function () {
       setHost(this);
+      component.__sync = function () { syncPage(hostInstance, component); };
       applyInitialProps(this);
       var results = [];
       var load = findLifecycle(component, 'OnLoad', 'onLoad');
@@ -965,6 +985,16 @@
   function emit(inst, name, detail) {
     if (inst && typeof inst.triggerEvent === 'function') {
       return inst.triggerEvent(str(name), detail);
+    }
+    return undefined;
+  }
+
+  // Manual flush for state mutated outside an event invocation (timers, async callbacks, State<T> subscriptions).
+  function invalidate(component) {
+    if (component && typeof component.__sync === 'function') {
+      try { component.__sync(); } catch (err) {
+        if (typeof console !== 'undefined' && console.error) console.error('[awa2wx] Invalidate sync failed:', err);
+      }
     }
     return undefined;
   }
@@ -1371,20 +1401,75 @@
   CsDateTime.AddSpan = function (a, span) { return dtAddTicks(a, span._ticks); };
   CsDateTime.SubtractSpan = function (a, span) { return dtAddTicks(a, -span._ticks); };
 
-  Object.defineProperty(CsDateTime, 'Now', { get: function () { return csDateTimeFromNow(Date.now()); }, enumerable: false });
-  Object.defineProperty(CsDateTime, 'UtcNow', { get: function () { return csDateTimeFromNow(Date.now()); }, enumerable: false });
+  // Now / Today use the device's local wall clock (as .NET DateTime.Now/Today do);
+  // UtcNow keeps UTC. Values stay timezone-less wall-clock values internally.
+  Object.defineProperty(CsDateTime, 'Now', { get: function () { return csDateTimeFromNow(Date.now(), true); }, enumerable: false });
+  Object.defineProperty(CsDateTime, 'UtcNow', { get: function () { return csDateTimeFromNow(Date.now(), false); }, enumerable: false });
   Object.defineProperty(CsDateTime, 'Today', { get: function () {
-    var now = csDateTimeFromNow(Date.now());
+    var now = csDateTimeFromNow(Date.now(), true);
     var p = dtParts(now);
     var st = utcSTFromParts(p.y, p.mo, p.day, 0, 0, 0, 0);
     return csDateTimeST(st.s, 0, 0);
   }, enumerable: false });
 
-  function csDateTimeFromNow(ms) {
-    var sec = Math.floor(ms / 1000);
-    var t = Math.round((ms - sec * 1000) * TICKS_PER_MS);
+  function csDateTimeFromNow(ms, local) {
+    var offsetMs = local ? -new Date(ms).getTimezoneOffset() * 60000 : 0;
+    var total = ms + offsetMs;
+    var sec = Math.floor(total / 1000);
+    var t = Math.round((total - sec * 1000) * TICKS_PER_MS);
+    if (t >= TICKS_PER_SECOND) { t -= TICKS_PER_SECOND; sec += 1; }
+    if (t < 0) { t += TICKS_PER_SECOND; sec -= 1; }
     return csDateTimeST(sec, t, 0);
   }
+
+  // ---- Guid (canonical lowercase "D" strings in JS; equality is string ===)
+
+  var GUID_EMPTY = '00000000-0000-0000-0000-000000000000';
+  function guidCanonical(text) {
+    if (typeof text !== 'string') return null;
+    var m = /^\{?\(?([0-9a-fA-F]{8})-?([0-9a-fA-F]{4})-?([0-9a-fA-F]{4})-?([0-9a-fA-F]{4})-?([0-9a-fA-F]{12})\)?\}?$/.exec(text.trim());
+    if (!m) return null;
+    return (m[1] + '-' + m[2] + '-' + m[3] + '-' + m[4] + '-' + m[5]).toLowerCase();
+  }
+  var CsGuid = {
+    Empty: GUID_EMPTY,
+    NewGuid: function () {
+      try {
+        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID().toLowerCase();
+        if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+          var b = new Uint8Array(16);
+          crypto.getRandomValues(b);
+          b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+          var h = ''; for (var i = 0; i < 16; i++) h += (b[i] + 0x100).toString(16).slice(1);
+          return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+        }
+      } catch (_) { /* fall through */ }
+      var s = '';
+      for (var k = 0; k < 32; k++) s += Math.floor(Math.random() * 16).toString(16);
+      return s.slice(0, 8) + '-' + s.slice(8, 12) + '-4' + s.slice(13, 16) + '-' + ((parseInt(s.charAt(16), 16) & 3) | 8).toString(16) + s.slice(17, 20) + '-' + s.slice(20);
+    },
+    Parse: function (text) {
+      var g = guidCanonical(text);
+      if (g === null) throw new Error('FormatException: Guid should contain 32 digits with 4 dashes.');
+      return g;
+    },
+    TryParse: function (text, setter, def) {
+      var g = guidCanonical(text);
+      if (g === null) { if (setter) setter(def === undefined ? GUID_EMPTY : def); return false; }
+      if (setter) setter(g);
+      return true;
+    },
+    ToString: function (g, fmt) {
+      if (typeof g !== 'string') g = String(g);
+      var f = fmt === undefined || fmt === null ? 'D' : String(fmt);
+      if (f === 'N' || f === 'n') return g.replace(/-/g, '');
+      if (f === 'B' || f === 'b') return '{' + g + '}';
+      if (f === 'P' || f === 'p') return '(' + g + ')';
+      return g;
+    },
+    Equals: function (a, b) { return typeof a === 'string' && typeof b === 'string' && a === b; },
+    Compare: function (a, b) { return a === b ? 0 : (a < b ? -1 : 1); }
+  };
 
   // ---- TimeSpan (stored as 100ns ticks, exact within Number integer range ~28 years)
 
@@ -1903,6 +1988,7 @@
     tryParseBool: tryParseBool,
     tryGetValue: tryGetValue,
     DateTime: CsDateTime,
+    Guid: CsGuid,
     TimeSpan: CsTimeSpan,
     StringBuilder: CsStringBuilder,
     Regex: CsRegex,
@@ -1916,6 +2002,7 @@
     createPage: createPage,
     createComponent: createComponent,
     emit: emit,
+    invalidate: invalidate,
     syncPage: syncPage
   };
 

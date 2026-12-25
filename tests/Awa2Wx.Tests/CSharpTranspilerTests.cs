@@ -574,6 +574,431 @@ public sealed class CSharpTranspilerTests : IDisposable
     }
 
     [Fact]
+    public void Supports_out_var_try_parse_and_dictionary_try_get_value()
+    {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using System.Globalization;
+            namespace Demo;
+            public static class Parsing
+            {
+                public static string TryParseBasics(string a, string b, string c, string d, string e)
+                {
+                    int existing;
+                    bool okExistingSuccess = int.TryParse(a, out existing);
+                    bool okInt = int.TryParse(b, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedInt);
+                    bool okLong = long.TryParse(c, out long parsedLong);
+                    bool okDouble = double.TryParse(d, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedDouble);
+                    bool okDecimal = decimal.TryParse("12.5", out decimal parsedDecimal);
+                    bool okBool = bool.TryParse(e, out var parsedBool);
+                    bool combined = int.TryParse("7", out var x) && int.TryParse("9", out var y) && x + y == 16;
+                    int inside = 0;
+                    if (int.TryParse("42", out int conditionVar))
+                    {
+                        inside = conditionVar;
+                    }
+                    if (!int.TryParse("oops", out int failed))
+                    {
+                        inside += failed;
+                    }
+                    int z = 5;
+                    bool okBad = int.TryParse("bad", out z);
+                    int total = 0;
+                    {
+                        if (int.TryParse("3", out int t)) total += t;
+                    }
+                    {
+                        if (int.TryParse("4", out int t)) total += t;
+                    }
+                    return $"{okExistingSuccess}:{existing}|{okInt}:{parsedInt}|{okLong}:{parsedLong}|{okDouble}:{parsedDouble}|{okDecimal}:{parsedDecimal}|{okBool}:{parsedBool}|{combined}|{inside}|{okBad}:{z}|{total}";
+                }
+                public static string Lookup()
+                {
+                    var map = new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 };
+                    string found;
+                    if (map.TryGetValue("b", out var v1)) found = $"b={v1}";
+                    else found = "no-b";
+                    bool ok = map.TryGetValue("zz", out int missing);
+                    bool okInt = map.TryGetValue("a", out int a);
+                    return $"{found}|{ok}:{missing}|{okInt}:{a}";
+                }
+                public static string TryBool(string text)
+                {
+                    bool ok = bool.TryParse(text, out var flag);
+                    return $"{ok}:{flag}";
+                }
+            }
+            """;
+        const string test = """
+            const assert = require('assert');
+            const P = require('./csharp.js')['Demo.Parsing'];
+            assert.strictEqual(
+              P.TryParseBasics('12', '345', '9000000000', '3.25', 'true'),
+              'True:12|True:345|True:9000000000|True:3.25|True:12.5|True:True|True|42|False:0|7'
+            );
+            assert.strictEqual(P.TryParseBasics('x', 'y', 'z', 'w', 'nope'), 'False:0|False:0|False:0|False:0|True:12.5|False:False|True|42|False:0|7');
+            assert.strictEqual(P.Lookup(), 'b=2|False:0|True:1');
+            assert.strictEqual(P.TryBool('False'), 'True:False');
+            assert.strictEqual(P.TryBool('TRUE'), 'True:True');
+            assert.strictEqual(P.TryBool('maybe'), 'False:False');
+            console.log('ok');
+            """;
+        Assert.Equal("ok", RunNode(source, test, "out-tryparse"));
+    }
+
+    [Fact]
+    public void Supports_datetime_timespan_arithmetic_formatting_and_parsing()
+    {
+        const string source = """
+            using System;
+            using System.Globalization;
+            using System.Threading.Tasks;
+            namespace Demo;
+            public static class Dates
+            {
+                public static string Basic()
+                {
+                    var d = new DateTime(2024, 3, 10, 8, 30, 45);
+                    var d2 = new DateTime(2024, 1, 31);
+                    var monthEnd = d2.AddMonths(1);
+                    var nonLeap = new DateTime(2023, 1, 31).AddMonths(1);
+                    var years = new DateTime(2024, 2, 29).AddYears(1);
+                    var shifted = d.AddDays(5).AddHours(1).AddMinutes(29).AddSeconds(15).AddMilliseconds(500);
+                    var span = d - new DateTime(2024, 3, 9, 6, 30, 45);
+                    var added = d.Add(TimeSpan.FromMinutes(90));
+                    var subtracted = d - TimeSpan.FromHours(8);
+                    var api = $"{d.Year}-{d.Month}-{d.Day} {d.Hour}:{d.Minute}:{d.Second}|{d.Millisecond}|{d.DayOfWeek}|{d.DayOfYear}";
+                    var date = d.Date;
+                    var time = d.TimeOfDay;
+                    var tostring = d.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+                        + "|" + d.ToString("yyyyMMdd", CultureInfo.InvariantCulture)
+                        + "|" + d.ToString("HH:mm", CultureInfo.InvariantCulture)
+                        + "|" + d.ToString("MMM", CultureInfo.InvariantCulture)
+                        + "|" + d.ToString("ddd", CultureInfo.InvariantCulture)
+                        + "|" + d.ToString("dddd", CultureInfo.InvariantCulture);
+                    var parsed = DateTime.Parse("2024-05-06 07:08:09", CultureInfo.InvariantCulture);
+                    var parsedIso = DateTime.Parse("2024-05-06T07:08:09", CultureInfo.InvariantCulture);
+                    var iso = d.ToString("o", CultureInfo.InvariantCulture);
+                    return $"{api}|{monthEnd:yyyy-MM-dd}|{nonLeap:yyyy-MM-dd}|{years:yyyy-MM-dd}|{shifted:yyyy-MM-dd HH:mm:ss.fff}"
+                        + $"|{span.TotalHours}|{added:HH:mm}|{subtracted:yyyy-MM-dd HH:mm:ss}|{date:yyyy-MM-dd HH:mm:ss}|{time.TotalMinutes}"
+                        + $"|{tostring}|{parsed:yyyy-MM-dd HH:mm:ss}|{parsedIso == parsed}|{iso.IndexOf("2024-03-10T08:30:45") == 0}"
+                        + $"|{d < shifted}|{d > shifted}|{parsed == parsedIso}|{parsed != d}";
+                }
+                public static string TryParseDates(string a, string b)
+                {
+                    if (DateTime.TryParse(a, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var okDate))
+                    {
+                        int okInt;
+                        bool parsedInt = int.TryParse(b, out okInt);
+                        var badDefault = DateTime.MinValue;
+                        bool bad = DateTime.TryParse("not-a-date", out var badDate);
+                        return $"{okDate:yyyy-MM-dd HH:mm}|{parsedInt}:{okInt}|{bad}:{badDate.Year}|{badDefault.Year}";
+                    }
+                    return "no";
+                }
+                public static string Spans()
+                {
+                    var s1 = new TimeSpan(1, 2, 3);
+                    var s2 = new TimeSpan(1, 2, 3, 4, 500);
+                    var f1 = TimeSpan.FromDays(1.5);
+                    var f2 = TimeSpan.FromHours(2);
+                    var f3 = TimeSpan.FromMinutes(1.5);
+                    var f4 = TimeSpan.FromSeconds(90);
+                    var f5 = TimeSpan.FromMilliseconds(1500);
+                    var f6 = TimeSpan.FromTicks(10000000);
+                    var neg = -s1;
+                    var cmp = s1 < s2;
+                    var eq = new TimeSpan(1, 2, 3) == s1;
+                    return $"{s1}|{s2}|{s1.TotalHours}|{s2.Days}:{s2.Hours}:{s2.Minutes}:{s2.Seconds}:{s2.Milliseconds}"
+                        + $"|{f1.TotalHours}|{f2.TotalMinutes}|{f3.TotalSeconds}|{f4.TotalMinutes}|{f5.TotalSeconds}|{f6.TotalSeconds}"
+                        + $"|{(s1 + TimeSpan.FromMinutes(1))}|{(s2 - TimeSpan.FromHours(1)).TotalMinutes}|{neg}|{s1.Duration().TotalSeconds}"
+                        + $"|{cmp}|{eq}|{TimeSpan.Zero.TotalSeconds}|{TimeSpan.TicksPerMinute}";
+                }
+                public static string NowInfo()
+                {
+                    var now = DateTime.Now;
+                    var utc = DateTime.UtcNow;
+                    var today = DateTime.Today;
+                    var ticksRoundTrip = new DateTime(now.Ticks);
+                    return $"{now.Year > 2000}|{utc.Year > 2000}|{today.Hour}|{ticksRoundTrip:yyyy-MM-dd}|{DateTime.IsLeapYear(2024)}|{DateTime.IsLeapYear(2023)}|{DateTime.DaysInMonth(2024, 2)}";
+                }
+            }
+            """;
+        const string test = """
+            const assert = require('assert');
+            const rt = require('./runtime/awa2wx-runtime.js');
+            const D = require('./csharp.js')['Demo.Dates'];
+            const basic = D.Basic();
+            assert.strictEqual(
+              basic,
+              '2024-3-10 8:30:45|0|0|70|2024-02-29|2023-02-28|2025-02-28|2024-03-15 10:00:00.500|26|10:00|2024-03-10 00:30:45|2024-03-10 00:00:00|510.75|2024-03-10 08:30:45|20240310|08:30|Mar|Sun|Sunday|2024-05-06 07:08:09|True|True|True|False|True|True'
+            );
+            assert.strictEqual(D.TryParseDates('2024-05-06 07:08', '12'), '2024-05-06 07:08|True:12|False:1|1');
+            assert.strictEqual(D.TryParseDates('bad', '12'), 'no');
+            assert.strictEqual(
+              D.Spans(),
+              '01:02:03|1.02:03:04.5000000|1.0341666666666667|1:2:3:4:500|36|120|90|1.5|1.5|1|01:03:03|1503.075|-01:02:03|3723|True|True|0|600000000'
+            );
+            assert.strictEqual(rt.toPlain(new rt.DateTime(2024, 1, 15)), '2024-01-15T00:00:00.0000000');
+            assert.strictEqual(rt.toPlain(rt.TimeSpan.FromMinutes(2)), '00:02:00');
+            console.log('ok');
+            """;
+        Assert.Equal("ok", RunNode(source, test, "datetime"));
+        const string nowTest = """
+            const assert = require('assert');
+            const D = require('./csharp.js')['Demo.Dates'];
+            const info = D.NowInfo().split('|');
+            assert.strictEqual(info.length, 7);
+            assert.strictEqual(info[0], 'True');
+            assert.strictEqual(info[1], 'True');
+            assert.strictEqual(info[2], '0');
+            assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(info[3]), info[3]);
+            assert.strictEqual(info[4], 'True');
+            assert.strictEqual(info[5], 'False');
+            assert.strictEqual(info[6], '29');
+            console.log('ok');
+            """;
+        Assert.Equal("ok", RunNode(source, nowTest, "datetime-now"));
+    }
+
+    [Fact]
+    public void Supports_stringbuilder_regex_convert_and_stopwatch()
+    {
+        const string source = """
+            using System;
+            using System.Diagnostics;
+            using System.Globalization;
+            using System.Text;
+            using System.Text.RegularExpressions;
+            using System.Threading.Tasks;
+            namespace Demo;
+            public static class Bcl
+            {
+                public static string Builder()
+                {
+                    var sb = new StringBuilder();
+                    sb.Append("Hello").Append(' ').Append(42).Append(true);
+                    sb.AppendLine("!");
+                    sb.Insert(5, ",");
+                    sb.Remove(0, 1);
+                    sb.Replace("42", "forty-two");
+                    string snap = sb.ToString();
+                    int len = sb.Length;
+                    sb.Length = 5;
+                    string shortSnap = sb.ToString();
+                    sb.Clear();
+                    var sb2 = new StringBuilder("abc");
+                    sb2[1] = 'X';
+                    sb2.AppendFormat(" {0}-{1:F2}", 7, 2.5);
+                    sb2.Append("xy");
+                    sb2.Remove(sb2.Length - 2, 2);
+                    return $"{snap}|{len}|{shortSnap}|{sb.Length}|{sb2.Length}|{sb2.ToString()}|{sb2[0]}";
+                }
+                public static string Patterns()
+                {
+                    var m = Regex.Match("id=42, name=alice", @"id=(?<num>\d+), name=(?<name>\w+)");
+                    int sum = 0;
+                    foreach (Match item in Regex.Matches("a1 b22 c333", @"\d+"))
+                    {
+                        sum += int.Parse(item.Value);
+                    }
+                    var nums = Regex.Matches("a1 b22 c333", @"\d+");
+                    var ignore = new Regex("hello", RegexOptions.IgnoreCase);
+                    var multi = new Regex("^b", RegexOptions.Multiline);
+                    var parts = Regex.Split("a1b22c", @"\d+");
+                    return $"{m.Success}|{m.Value}|{m.Index}|{m.Groups[1].Value}|{m.Groups["num"].Value}|{m.Groups["name"].Value}"
+                        + $"|{sum}|{nums.Count}|{nums[1].Value}|{ignore.IsMatch("HELLO")}|{multi.Matches("a\nb\nb").Count}"
+                        + $"|{Regex.IsMatch("abc123", @"\d+")}|{Regex.Replace("a1b2c3", @"\d", "#")}|{ignore.Replace("Hello hello", "bye")}"
+                        + $"|{string.Join(",", parts)}|{Regex.Split("x=1;y=2", @";")[1]}|{Regex.Escape("a.b+c")}";
+                }
+                public static string Conversions()
+                {
+                    string caught = "none";
+                    try { Convert.ToInt32("abc"); }
+                    catch (Exception ex) { caught = ex.Message.IndexOf("Format") >= 0 ? "format" : "other"; }
+                    return $"{Convert.ToInt32("42")}|{Convert.ToInt32("1A", 16)}|{Convert.ToInt32(2.5)}|{Convert.ToInt32(3.5)}|{Convert.ToInt32(true)}|{(string)null == null}"
+                        + $"|{Convert.ToInt64("9000000000")}|{Convert.ToDouble("3.25")}|{Convert.ToDecimal("10.50")}|{Convert.ToBoolean("true")}|{Convert.ToBoolean("False")}"
+                        + $"|{Convert.ToString(true)}|{Convert.ToString(255, 16)}|{Convert.ToString(10, 2)}|{Convert.ToDouble(5)}|{caught}";
+                }
+                public static async Task<string> Measure()
+                {
+                    var sw = Stopwatch.StartNew();
+                    await Task.Delay(25);
+                    sw.Stop();
+                    long first = sw.ElapsedMilliseconds;
+                    bool running = sw.IsRunning;
+                    sw.Restart();
+                    await Task.Delay(10);
+                    sw.Stop();
+                    double secs = sw.Elapsed.TotalSeconds;
+                    sw.Reset();
+                    long afterReset = sw.ElapsedMilliseconds;
+                    var manual = new Stopwatch();
+                    manual.Start();
+                    manual.Stop();
+                    return $"{first >= 10}|{!running}|{secs > 0}|{afterReset == 0}|{manual.ElapsedMilliseconds >= 0}";
+                }
+            }
+            """;
+        const string test = """
+            const assert = require('assert');
+            (async () => {
+              const rt = require('./runtime/awa2wx-runtime.js');
+              const B = require('./csharp.js')['Demo.Bcl'];
+              assert.strictEqual(B.Builder(), 'ello, forty-twoTrue!\n|21|ello,|0|10|aXc 7-2.50|a');
+              assert.strictEqual(
+                B.Patterns(),
+                'True|id=42, name=alice|0|42|42|alice|356|3|22|True|2|True|a#b#c#|bye bye|a,b,c|y=2|a\\.b\\+c'
+              );
+              assert.strictEqual(
+                B.Conversions(),
+                '42|26|2|4|1|True|9000000000|3.25|10.5|True|False|True|ff|1010|5|format'
+              );
+              assert.strictEqual(await B.Measure(), 'True|True|True|True|True');
+              assert.strictEqual(rt.toPlain(new rt.StringBuilder('hi')), 'hi');
+              assert.strictEqual(rt.toPlain(new rt.Regex('a+')), 'a+');
+              console.log('ok');
+            })().catch(err => { console.error(err); process.exit(1); });
+            """;
+        Assert.Equal("ok", RunNode(source, test, "bcl-runtime"));
+    }
+
+    [Fact]
+    public void Same_bcl_logic_runs_in_dotnet_and_compiled_js_with_identical_results()
+    {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using System.Globalization;
+            using System.Text;
+            using System.Text.RegularExpressions;
+            namespace Shared;
+            public static class BclLogic
+            {
+                public static string Run()
+                {
+                    var sb = new StringBuilder();
+                    var d1 = new DateTime(2024, 1, 31, 8, 5, 9);
+                    var d2 = d1.AddMonths(1).AddDays(2).AddHours(3);
+                    sb.Append(d2.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+                    sb.Append('|').Append((int)d1.DayOfWeek).Append('|').Append(d2.DayOfYear);
+                    TimeSpan span = d2 - d1;
+                    sb.Append('|').Append(span.Days).Append(':').Append(span.Hours).Append(':').Append(span.TotalHours.ToString("F2", CultureInfo.InvariantCulture));
+                    sb.Append('|').Append(TimeSpan.FromMinutes(90).ToString());
+                    sb.Append('|').Append(new DateTime(2024, 2, 29).AddYears(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                    if (int.TryParse("123", NumberStyles.Integer, CultureInfo.InvariantCulture, out var whole)
+                        && double.TryParse("2.50", NumberStyles.Float, CultureInfo.InvariantCulture, out var num))
+                    {
+                        sb.Append('|').Append(whole).Append('|').Append(Convert.ToString(whole * 2, 16)).Append('|').Append(num.ToString("F2", CultureInfo.InvariantCulture));
+                    }
+                    bool parsed = DateTime.TryParse("2024-05-06 07:08:09", CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var dt);
+                    sb.Append('|').Append(parsed).Append('|').Append(dt.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture));
+                    sb.Append('|').Append(Regex.IsMatch("Hello42", @"^[A-Za-z]+\d+$"));
+                    sb.Append('|').Append(Regex.Replace("a1b2c3", @"\d", "#"));
+                    var dict = new Dictionary<string, int> { ["x"] = 7 };
+                    if (dict.TryGetValue("x", out var val) && !dict.TryGetValue("y", out var missing))
+                    {
+                        sb.Append('|').Append(val).Append(':').Append(missing);
+                    }
+                    var m = Regex.Match("q=12", @"q=(\d+)");
+                    sb.Append('|').Append(m.Success).Append(':').Append(m.Groups[1].Value);
+                    sb.Append('|').Append(Convert.ToBoolean("true")).Append(':').Append(Convert.ToInt32("10", 2));
+                    return sb.ToString();
+                }
+            }
+            """;
+
+        var parseOptions = new Microsoft.CodeAnalysis.CSharp.CSharpParseOptions(Microsoft.CodeAnalysis.CSharp.LanguageVersion.Preview);
+        Microsoft.CodeAnalysis.SyntaxTree tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source, parseOptions);
+        var refs = new List<Microsoft.CodeAnalysis.MetadataReference>();
+        foreach (string path in ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (File.Exists(path)) refs.Add(Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path));
+        }
+        var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create(
+            "BclParityTest",
+            new[] { tree },
+            refs,
+            new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+        using var peStream = new MemoryStream();
+        var emit = compilation.Emit(peStream);
+        Assert.True(emit.Success, string.Join("; ", emit.Diagnostics.Select(d => d.ToString()).Take(5)));
+        peStream.Position = 0;
+        System.Reflection.Assembly assembly = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromStream(peStream);
+        Type logicType = assembly.GetType("Shared.BclLogic")!;
+        string dotnetResult = (string)logicType.GetMethod("Run")!.Invoke(null, null)!;
+
+        const string test = """
+            const logic = require('./csharp.js')['Shared.BclLogic'];
+            console.log(logic.Run());
+            """;
+        string jsResult = RunNode(source, test, "bcl-parity");
+        Assert.Equal(dotnetResult, jsResult);
+    }
+
+    [Fact]
+    public void Reports_clear_errors_for_unsupported_bcl_and_out_forms()
+    {
+        var staticEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
+            using System;
+            public class A { public static long M() => DateTime.FromOADate(1).Ticks; }
+            """));
+        Assert.Contains("System.DateTime.FromOADate", staticEx.Message);
+        Assert.Contains("line 2", staticEx.Message);
+
+        var instanceEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
+            using System;
+            public class A { public static long M(DateTime d) { var x = d.ToFileTime(); return x; } }
+            """));
+        Assert.Contains("System.DateTime.ToFileTime", instanceEx.Message);
+        Assert.Contains("line 2", instanceEx.Message);
+
+        var propertyEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
+            using System;
+            public class A { public static long M(DateTime d) => d.ToBinary(); }
+            """));
+        Assert.Contains("System.DateTime.ToBinary", propertyEx.Message);
+
+        var builderEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
+            using System.Text;
+            public class A { public static int M(StringBuilder sb) => sb.EnsureCapacity(10); }
+            """));
+        Assert.Contains("System.Text.StringBuilder.EnsureCapacity", builderEx.Message);
+
+        var outEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
+            using System;
+            using System.Globalization;
+            public class A
+            {
+                public static void M()
+                {
+                    DateTime.TryParseExact("2024-01-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d);
+                }
+            }
+            """));
+        Assert.Contains("System.DateTime.TryParseExact", outEx.Message);
+        Assert.Contains("line 7", outEx.Message);
+
+        var userOutEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
+            public class A
+            {
+                public static bool TryX(string s, out int n) { n = 0; return true; }
+            }
+            """));
+        Assert.Contains("out", userOutEx.Message);
+
+        var lambdaOutEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
+            using System;
+            public class A
+            {
+                public static Func<string, bool> M() => s => int.TryParse(s, out var n);
+            }
+            """));
+        Assert.Contains("out variable", lambdaOutEx.Message);
+    }
+
+    [Fact]
     public void Reports_clear_errors_for_unsupported_csharp()
     {
         var nullableEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""

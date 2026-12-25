@@ -26,6 +26,7 @@
 
   function fmt(v, spec) {
     if (!spec) return str(v);
+    if (v instanceof CsDateTime || v instanceof CsTimeSpan || v instanceof CsStringBuilder) return v.ToString(spec);
     if (typeof v === 'boolean' || typeof v === 'string' || v === null || v === undefined) return str(v);
     var n = Number(v);
     if (!isFinite(n)) return String(v);
@@ -85,6 +86,7 @@
     if (obj instanceof List) return obj.GetItem(key);
     if (obj instanceof Dictionary) return obj.GetItem(key);
     if (typeof obj === 'string') return obj.charAt(key);
+    if (typeof obj.GetItem === 'function') return obj.GetItem(key);
     return obj[key];
   }
 
@@ -92,6 +94,7 @@
     if (obj === null || obj === undefined) throw new TypeError('Cannot index null/undefined');
     if (obj instanceof List) { obj.SetItem(key, value); return value; }
     if (obj instanceof Dictionary) { obj.SetItem(key, value); return value; }
+    if (typeof obj.SetItem === 'function') { obj.SetItem(key, value); return value; }
     obj[key] = value;
     return value;
   }
@@ -576,6 +579,14 @@
         v._m.forEach(function (val, key) { out[String(key)] = toPlain(val, stack); });
       } else if (Array.isArray(v)) {
         out = v.map(function (x) { return toPlain(x, stack); });
+      } else if (v instanceof CsDateTime) {
+        out = v.ToString('o');
+      } else if (v instanceof CsTimeSpan || v instanceof CsStringBuilder || v instanceof CsRegex) {
+        out = v.ToString();
+      } else if (v instanceof CsMatch) {
+        out = v.Value;
+      } else if (v instanceof Stopwatch) {
+        out = { ElapsedMilliseconds: v.ElapsedMilliseconds, IsRunning: v.IsRunning };
       } else {
         var view = v.constructor && v.constructor.__view ? v.constructor.__view : null;
         out = {};
@@ -720,6 +731,874 @@
     if (changed && typeof page.setData === 'function') page.setData(patch);
   }
 
+  // ---------------------------------------------------------------- BCL: DateTime / TimeSpan / StringBuilder / Regex / Convert / Stopwatch
+
+  var TICKS_PER_MS = 10000;
+  var TICKS_PER_SECOND = 10000000;
+  var TICKS_PER_DAY = 864000000000;
+  var MS_PER_DAY = 86400000;
+  var EPOCH_OFFSET_SECONDS = 62135596800; // seconds between 0001-01-01 and 1970-01-01
+  var EPOCH_OFFSET_MS = 62135596800000;
+  var MIN_TICKS = 0;
+  var MAX_TICKS = 3155378975999999999;
+  var MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var DAY_ABBR = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  function padInt(n, width) {
+    var s = String(Math.abs(Math.trunc(Number(n))));
+    if (s.length === 1 && n < 0) s = '-' + s;
+    while (s.length < width) s = '0' + s;
+    return s;
+  }
+
+  function daysInMonth(y, m) {
+    var d = new Date(0);
+    d.setUTCFullYear(y, m, 0);
+    return d.getUTCDate();
+  }
+
+  // Builds { s: unix seconds (integer), t: ticks within second (0..9999999) } from calendar parts.
+  function utcSTFromParts(y, mo, d, h, mi, s, ms) {
+    y = Number(y); mo = Number(mo); d = Number(d);
+    h = h === undefined ? 0 : Number(h); mi = mi === undefined ? 0 : Number(mi);
+    s = s === undefined ? 0 : Number(s); ms = ms === undefined ? 0 : Number(ms);
+    if (!isFinite(y) || !isFinite(mo) || !isFinite(d) || !isFinite(h) || !isFinite(mi) || !isFinite(s) || !isFinite(ms)) {
+      throw new Error('ArgumentOutOfRangeException: invalid DateTime components.');
+    }
+    if (Math.floor(y) !== y || y < 1 || y > 9999) throw new Error('ArgumentOutOfRangeException: Year must be between 1 and 9999.');
+    if (Math.floor(mo) !== mo || mo < 1 || mo > 12) throw new Error('ArgumentOutOfRangeException: Month must be between 1 and 12.');
+    if (Math.floor(d) !== d || d < 1 || d > 31) throw new Error('ArgumentOutOfRangeException: Day must be between 1 and 31.');
+    if (h < 0 || h >= 24 || mi < 0 || mi >= 60 || s < 0 || s >= 60 || ms < 0 || ms >= 1000) {
+      throw new Error('ArgumentOutOfRangeException: time component out of range.');
+    }
+    var msInt = Math.floor(ms);
+    var fracMs = ms - msInt;
+    var dt = new Date(0);
+    dt.setUTCFullYear(y, mo - 1, d);
+    dt.setUTCHours(h, mi, s, msInt);
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) {
+      throw new Error('ArgumentOutOfRangeException: Day is out of range for the month.');
+    }
+    var totalMs = dt.getTime() + fracMs;
+    var sec = Math.floor(totalMs / 1000);
+    var t = Math.round((totalMs - sec * 1000) * TICKS_PER_MS);
+    if (t >= TICKS_PER_SECOND) { t -= TICKS_PER_SECOND; sec += 1; }
+    if (t < 0) { t += TICKS_PER_SECOND; sec -= 1; }
+    return { s: sec, t: t };
+  }
+
+  function utcSecFromParts(y, mo, d, h, mi, s) {
+    return utcSTFromParts(y, mo, d, h || 0, mi || 0, s || 0, 0).s;
+  }
+
+  function csDateTimeST(s, t, kind) {
+    var dt = Object.create(CsDateTime.prototype);
+    while (t < 0) { t += TICKS_PER_SECOND; s -= 1; }
+    while (t >= TICKS_PER_SECOND) { t -= TICKS_PER_SECOND; s += 1; }
+    dt._s = s;
+    dt._t = t;
+    dt._kind = kind || 0;
+    return dt;
+  }
+
+  function csDateTimeFromTicks(ticks, kind) {
+    ticks = Number(ticks);
+    if (!isFinite(ticks) || ticks < MIN_TICKS || ticks > MAX_TICKS) throw new Error('ArgumentOutOfRangeException: Ticks out of range.');
+    var totalSec = Math.floor(ticks / TICKS_PER_SECOND);
+    var rem = Math.round(ticks - totalSec * TICKS_PER_SECOND);
+    return csDateTimeST(totalSec - EPOCH_OFFSET_SECONDS, rem, kind);
+  }
+
+  function CsDateTime(a, b, c, d, e, f, g) {
+    var n = arguments.length;
+    if (n === 0) { this._s = -EPOCH_OFFSET_SECONDS; this._t = 0; this._kind = 0; return; }
+    if (n === 1) {
+      var built = csDateTimeFromTicks(a, 0);
+      this._s = built._s; this._t = built._t; this._kind = 0;
+      return;
+    }
+    if (n === 2) throw new Error('ArgumentException: unsupported DateTime constructor overload.');
+    var h = n > 3 ? d : 0, mi = n > 4 ? e : 0, s = n > 5 ? f : 0, ms = n > 6 ? g : 0;
+    var st = utcSTFromParts(a, b, c, h, mi, s, ms);
+    this._s = st.s; this._t = st.t; this._kind = 0;
+  }
+
+  function dtAddTicks(dt, deltaTicks) {
+    deltaTicks = Math.round(Number(deltaTicks));
+    if (!isFinite(deltaTicks)) throw new Error('ArgumentException: invalid tick delta.');
+    var secPart = Math.floor(deltaTicks / TICKS_PER_SECOND);
+    var rem = deltaTicks - secPart * TICKS_PER_SECOND;
+    return csDateTimeST(dt._s + secPart, dt._t + rem, dt._kind);
+  }
+
+  function dtDateOf(dt) {
+    return new Date(dt._s * 1000 + Math.floor(dt._t / TICKS_PER_MS));
+  }
+
+  function dtParts(dt) {
+    var d = dtDateOf(dt);
+    return {
+      y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, day: d.getUTCDate(),
+      h: d.getUTCHours(), mi: d.getUTCMinutes(), sec: d.getUTCSeconds(), dow: d.getUTCDay()
+    };
+  }
+
+  function dtGetter(name, fn) {
+    Object.defineProperty(CsDateTime.prototype, name, { get: fn, enumerable: false, configurable: true });
+  }
+
+  dtGetter('Year', function () { return dtParts(this).y; });
+  dtGetter('Month', function () { return dtParts(this).mo; });
+  dtGetter('Day', function () { return dtParts(this).day; });
+  dtGetter('Hour', function () { return dtParts(this).h; });
+  dtGetter('Minute', function () { return dtParts(this).mi; });
+  dtGetter('Second', function () { return dtParts(this).sec; });
+  dtGetter('Millisecond', function () { return Math.floor(this._t / TICKS_PER_MS); });
+  dtGetter('DayOfWeek', function () { return dtParts(this).dow; });
+  dtGetter('DayOfYear', function () {
+    var p = dtParts(this);
+    var start = utcSecFromParts(p.y, 1, 1, 0, 0, 0);
+    return Math.floor((this._s - start) / 86400) + 1;
+  });
+  dtGetter('Date', function () {
+    var p = dtParts(this);
+    var st = utcSTFromParts(p.y, p.mo, p.day, 0, 0, 0, 0);
+    return csDateTimeST(st.s, 0, this._kind);
+  });
+  dtGetter('TimeOfDay', function () {
+    var secOfDay = ((this._s % 86400) + 86400) % 86400;
+    return tsFromTicks(secOfDay * TICKS_PER_SECOND + this._t);
+  });
+  dtGetter('Ticks', function () {
+    return (this._s + EPOCH_OFFSET_SECONDS) * TICKS_PER_SECOND + this._t;
+  });
+  dtGetter('Kind', function () { return this._kind; });
+
+  CsDateTime.prototype.AddDays = function (v) { return dtAddTicks(this, Number(v) * TICKS_PER_DAY); };
+  CsDateTime.prototype.AddHours = function (v) { return dtAddTicks(this, Number(v) * 3600 * TICKS_PER_SECOND); };
+  CsDateTime.prototype.AddMinutes = function (v) { return dtAddTicks(this, Number(v) * 60 * TICKS_PER_SECOND); };
+  CsDateTime.prototype.AddSeconds = function (v) { return dtAddTicks(this, Number(v) * TICKS_PER_SECOND); };
+  CsDateTime.prototype.AddMilliseconds = function (v) { return dtAddTicks(this, Number(v) * TICKS_PER_MS); };
+  CsDateTime.prototype.AddTicks = function (v) { return dtAddTicks(this, v); };
+  CsDateTime.prototype.AddMonths = function (months) {
+    months = Math.trunc(Number(months));
+    var p = dtParts(this);
+    var total = p.y * 12 + (p.mo - 1) + months;
+    var y = Math.floor(total / 12);
+    var m = total - y * 12 + 1;
+    var day = Math.min(p.day, daysInMonth(y, m));
+    var st = utcSTFromParts(y, m, day, p.h, p.mi, p.sec, 0);
+    return csDateTimeST(st.s, this._t, this._kind);
+  };
+  CsDateTime.prototype.AddYears = function (years) { return this.AddMonths(Number(years) * 12); };
+  CsDateTime.prototype.Add = function (value) {
+    if (value instanceof CsTimeSpan) return dtAddTicks(this, value._ticks);
+    if (value instanceof CsDateTime) return tsFromTicks((this._s - value._s) * TICKS_PER_SECOND + (this._t - value._t));
+    throw new TypeError('ArgumentException: DateTime.Add expects a TimeSpan or DateTime.');
+  };
+  CsDateTime.prototype.Subtract = function (value) {
+    if (value instanceof CsTimeSpan) return dtAddTicks(this, -value._ticks);
+    if (value instanceof CsDateTime) return tsFromTicks((this._s - value._s) * TICKS_PER_SECOND + (this._t - value._t));
+    throw new TypeError('ArgumentException: DateTime.Subtract expects a TimeSpan or DateTime.');
+  };
+  CsDateTime.prototype.Equals = function (other) {
+    return other instanceof CsDateTime && other._s === this._s && other._t === this._t;
+  };
+  CsDateTime.prototype.CompareTo = function (other) {
+    if (!(other instanceof CsDateTime)) return 1;
+    if (this._s !== other._s) return this._s < other._s ? -1 : 1;
+    return this._t < other._t ? -1 : (this._t > other._t ? 1 : 0);
+  };
+  CsDateTime.prototype.ToShortDateString = function () { return formatDateTime(this, 'd'); };
+  CsDateTime.prototype.ToShortTimeString = function () { return formatDateTime(this, 't'); };
+  CsDateTime.prototype.ToLongDateString = function () { return formatDateTime(this, 'D'); };
+  CsDateTime.prototype.ToLongTimeString = function () { return formatDateTime(this, 'T'); };
+
+  function fracTicksString(dt) { return padInt(dt._t, 7); }
+
+  function formatDateCustom(dt, fmt) {
+    var p = dtParts(dt);
+    var out = '';
+    var i = 0;
+    while (i < fmt.length) {
+      var ch = fmt.charAt(i);
+      if (ch === "'" || ch === '"') {
+        var quote = ch;
+        i++;
+        while (i < fmt.length && fmt.charAt(i) !== quote) { out += fmt.charAt(i); i++; }
+        i++;
+        continue;
+      }
+      if (ch === '\\') { i++; if (i < fmt.length) out += fmt.charAt(i++) ; continue; }
+      if (ch === '%') { i++; continue; }
+      var j = i;
+      while (j < fmt.length && fmt.charAt(j) === ch) j++;
+      var n = j - i;
+      switch (ch) {
+        case 'y':
+          if (n >= 4) out += padInt(p.y, n);
+          else if (n === 3) out += padInt(p.y % 1000, 3);
+          else if (n === 2) out += padInt(p.y % 100, 2);
+          else out += String(p.y);
+          break;
+        case 'M':
+          if (n >= 4) out += MONTH_NAMES[p.mo - 1];
+          else if (n === 3) out += MONTH_ABBR[p.mo - 1];
+          else if (n === 2) out += padInt(p.mo, 2);
+          else out += String(p.mo);
+          break;
+        case 'd':
+          if (n >= 4) out += DAY_NAMES[p.dow];
+          else if (n === 3) out += DAY_ABBR[p.dow];
+          else if (n === 2) out += padInt(p.day, 2);
+          else out += String(p.day);
+          break;
+        case 'H':
+          out += n >= 2 ? padInt(p.h, 2) : String(p.h);
+          break;
+        case 'h':
+          var h12 = p.h % 12; if (h12 === 0) h12 = 12;
+          out += n >= 2 ? padInt(h12, 2) : String(h12);
+          break;
+        case 'm':
+          out += n >= 2 ? padInt(p.mi, 2) : String(p.mi);
+          break;
+        case 's':
+          out += n >= 2 ? padInt(p.sec, 2) : String(p.sec);
+          break;
+        case 'f':
+          out += fracTicksString(dt).substring(0, Math.min(n, 7));
+          break;
+        case 'F':
+          out += fracTicksString(dt).substring(0, Math.min(n, 7)).replace(/0+$/, '');
+          break;
+        case 't':
+          var ampm = p.h < 12 ? 'AM' : 'PM';
+          out += n >= 2 ? ampm : ampm.charAt(0);
+          break;
+        case 'K':
+          break;
+        case 'z':
+          out += n >= 3 ? '+00:00' : (n === 2 ? '+0' : '+0');
+          break;
+        case 'g':
+          out += 'A.D.';
+          break;
+        default:
+          out += new Array(n + 1).join(ch);
+          break;
+      }
+      i = j;
+    }
+    return out;
+  }
+
+  function formatDateTime(dt, format) {
+    if (format === undefined || format === null || format === '') format = 'G';
+    if (/^[a-zA-Z]$/.test(format)) {
+      switch (format) {
+        case 'd': format = 'MM/dd/yyyy'; break;
+        case 'D': format = 'dddd, MMMM d, yyyy'; break;
+        case 'f': format = 'dddd, MMMM d, yyyy HH:mm'; break;
+        case 'F': format = 'dddd, MMMM d, yyyy HH:mm:ss'; break;
+        case 'g': format = 'MM/dd/yyyy HH:mm'; break;
+        case 'G': format = 'MM/dd/yyyy HH:mm:ss'; break;
+        case 'm': case 'M': format = 'MMMM d'; break;
+        case 'o': case 'O': format = 'yyyy-MM-ddTHH:mm:ss.fffffff'; break;
+        case 'r': case 'R': format = 'ddd, dd MMM yyyy HH:mm:ss "GMT"'; break;
+        case 's': format = 'yyyy-MM-ddTHH:mm:ss'; break;
+        case 't': format = 'HH:mm'; break;
+        case 'T': format = 'HH:mm:ss'; break;
+        case 'u': format = 'yyyy-MM-dd HH:mm:ss"Z"'; break;
+        case 'Y': case 'y': format = 'yyyy MMMM'; break;
+        default: format = 'MM/dd/yyyy HH:mm:ss'; break;
+      }
+    }
+    return formatDateCustom(dt, format);
+  }
+
+  CsDateTime.prototype.ToString = function (format) { return formatDateTime(this, format); };
+  CsDateTime.prototype.toString = CsDateTime.prototype.ToString;
+  CsDateTime.prototype.valueOf = function () { return this._s * 1000 + this._t / TICKS_PER_MS; };
+
+  function parseDatePartsToST(y, mo, d, h, mi, s, fracMs) {
+    try {
+      var st = utcSTFromParts(y, mo, d, h, mi, s, fracMs || 0);
+      return st;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function fracDigitsToMs(digits) {
+    if (!digits) return 0;
+    return parseFloat('0.' + digits) * 1000;
+  }
+
+  function parseDateTimeValue(value) {
+    if (value === null || value === undefined) return null;
+    if (value instanceof CsDateTime) return value;
+    if (typeof value !== 'string') return null;
+    var s = value.trim();
+    if (!s) return null;
+    var m;
+    // yyyy-MM-dd[ T]HH:mm[:ss[.fffffff]] [Z|±hh:mm]
+    m = /^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,12}))?)?)?\s*(?:Z|[+-]\d{2}:?\d{2})?$/.exec(s);
+    if (m) {
+      var st = parseDatePartsToST(+m[1], +m[2], +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0), fracDigitsToMs(m[7]));
+      return st ? csDateTimeST(st.s, st.t, 0) : null;
+    }
+    // MM/dd/yyyy[ HH:mm[:ss]] (InvariantCulture default rendering)
+    m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(s);
+    if (m) {
+      var st2 = parseDatePartsToST(+m[3], +m[1], +m[2], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0), 0);
+      return st2 ? csDateTimeST(st2.s, st2.t, 0) : null;
+    }
+    // yyyyMMdd[HHmmss]
+    m = /^(\d{4})(\d{2})(\d{2})(?:T?(\d{2})(\d{2})(\d{2})?)?$/.exec(s);
+    if (m) {
+      var st3 = parseDatePartsToST(+m[1], +m[2], +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0), 0);
+      return st3 ? csDateTimeST(st3.s, st3.t, 0) : null;
+    }
+    // RFC 1123: Sun, 06 Nov 1994 08:49:37 GMT
+    m = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})\s+GMT$/i.exec(s);
+    if (m) {
+      var mo = 0;
+      for (var i = 0; i < MONTH_ABBR.length; i++) if (MONTH_ABBR[i].toLowerCase() === m[2].toLowerCase()) { mo = i + 1; break; }
+      if (mo === 0) return null;
+      var st4 = parseDatePartsToST(+m[3], mo, +m[1], +m[4], +m[5], +m[6], 0);
+      return st4 ? csDateTimeST(st4.s, st4.t, 0) : null;
+    }
+    return null;
+  }
+
+  CsDateTime.MinValue = csDateTimeST(-EPOCH_OFFSET_SECONDS, 0, 0);
+  CsDateTime.MaxValue = csDateTimeST(253402300799, 9999999, 0); // 9999-12-31T23:59:59.9999999
+  CsDateTime.Parse = function (text) {
+    var dt = parseDateTimeValue(text);
+    if (dt === null) throw new Error('FormatException: String was not recognized as a valid DateTime.');
+    return dt;
+  };
+  CsDateTime.TryParse = function (text, setter, def) {
+    var dt = parseDateTimeValue(text);
+    if (dt === null) { if (setter) setter(def === undefined ? CsDateTime.MinValue : def); return false; }
+    if (setter) setter(dt);
+    return true;
+  };
+  CsDateTime.IsLeapYear = function (year) {
+    year = Math.trunc(Number(year));
+    return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  };
+  CsDateTime.DaysInMonth = function (year, month) { return daysInMonth(Math.trunc(Number(year)), Math.trunc(Number(month))); };
+  CsDateTime.Compare = function (a, b) { return a.CompareTo(b); };
+  CsDateTime.Equals = function (a, b) { return a.Equals(b); };
+  CsDateTime.Diff = function (a, b) { return tsFromTicks((a._s - b._s) * TICKS_PER_SECOND + (a._t - b._t)); };
+  CsDateTime.AddSpan = function (a, span) { return dtAddTicks(a, span._ticks); };
+  CsDateTime.SubtractSpan = function (a, span) { return dtAddTicks(a, -span._ticks); };
+
+  Object.defineProperty(CsDateTime, 'Now', { get: function () { return csDateTimeFromNow(Date.now()); }, enumerable: false });
+  Object.defineProperty(CsDateTime, 'UtcNow', { get: function () { return csDateTimeFromNow(Date.now()); }, enumerable: false });
+  Object.defineProperty(CsDateTime, 'Today', { get: function () {
+    var now = csDateTimeFromNow(Date.now());
+    var p = dtParts(now);
+    var st = utcSTFromParts(p.y, p.mo, p.day, 0, 0, 0, 0);
+    return csDateTimeST(st.s, 0, 0);
+  }, enumerable: false });
+
+  function csDateTimeFromNow(ms) {
+    var sec = Math.floor(ms / 1000);
+    var t = Math.round((ms - sec * 1000) * TICKS_PER_MS);
+    return csDateTimeST(sec, t, 0);
+  }
+
+  // ---- TimeSpan (stored as 100ns ticks, exact within Number integer range ~28 years)
+
+  function tsFromTicks(ticks) {
+    var t = Object.create(CsTimeSpan.prototype);
+    t._ticks = Number(ticks);
+    return t;
+  }
+
+  function CsTimeSpan(a, b, c, d, e) {
+    var n = arguments.length;
+    if (n === 0) { this._ticks = 0; return; }
+    if (n === 1) { this._ticks = Number(a); return; }
+    if (n === 2) { this._ticks = Number(a); return; }
+    var ms;
+    if (n === 3) ms = (Number(a) * 3600 + Number(b) * 60 + Number(c)) * 1000;
+    else if (n === 4) ms = (Number(a) * 86400 + Number(b) * 3600 + Number(c) * 60 + Number(d)) * 1000;
+    else ms = (Number(a) * 86400 + Number(b) * 3600 + Number(c) * 60 + Number(d)) * 1000 + Number(e);
+    this._ticks = ms * TICKS_PER_MS;
+  }
+
+  function tsGetter(name, fn) {
+    Object.defineProperty(CsTimeSpan.prototype, name, { get: fn, enumerable: false, configurable: true });
+  }
+  CsTimeSpan.prototype._isNeg = function () { return this._ticks < 0; };
+  function tsComponent(ts, unitTicks, modulo) {
+    var sign = ts._ticks < 0 ? -1 : 1;
+    var abs = Math.floor(Math.abs(ts._ticks + 1e-9));
+    var whole = Math.floor(abs / unitTicks) % modulo;
+    return sign * whole;
+  }
+  tsGetter('Days', function () { return tsComponent(this, TICKS_PER_DAY, Infinity); });
+  tsGetter('Hours', function () { return tsComponent(this, 3600 * TICKS_PER_SECOND, 24); });
+  tsGetter('Minutes', function () { return tsComponent(this, 60 * TICKS_PER_SECOND, 60); });
+  tsGetter('Seconds', function () { return tsComponent(this, TICKS_PER_SECOND, 60); });
+  tsGetter('Milliseconds', function () { return tsComponent(this, TICKS_PER_MS, 1000); });
+  tsGetter('Ticks', function () { return this._ticks; });
+  tsGetter('TotalDays', function () { return this._ticks / TICKS_PER_DAY; });
+  tsGetter('TotalHours', function () { return this._ticks / (3600 * TICKS_PER_SECOND); });
+  tsGetter('TotalMinutes', function () { return this._ticks / (60 * TICKS_PER_SECOND); });
+  tsGetter('TotalSeconds', function () { return this._ticks / TICKS_PER_SECOND; });
+  tsGetter('TotalMilliseconds', function () { return this._ticks / TICKS_PER_MS; });
+
+  CsTimeSpan.prototype.Add = function (other) { return tsFromTicks(this._ticks + other._ticks); };
+  CsTimeSpan.prototype.Subtract = function (other) { return tsFromTicks(this._ticks - other._ticks); };
+  CsTimeSpan.prototype.Negate = function () { return tsFromTicks(-this._ticks); };
+  CsTimeSpan.prototype.Duration = function () { return tsFromTicks(Math.abs(this._ticks)); };
+  CsTimeSpan.prototype.Equals = function (other) { return other instanceof CsTimeSpan && other._ticks === this._ticks; };
+  CsTimeSpan.prototype.CompareTo = function (other) {
+    if (!(other instanceof CsTimeSpan)) return 1;
+    return this._ticks < other._ticks ? -1 : (this._ticks > other._ticks ? 1 : 0);
+  };
+  CsTimeSpan.prototype.ToString = function () {
+    var ticks = this._ticks;
+    var neg = ticks < 0;
+    var abs = Math.abs(ticks);
+    var days = Math.floor(abs / TICKS_PER_DAY);
+    var rem = abs - days * TICKS_PER_DAY;
+    var hours = Math.floor(rem / (3600 * TICKS_PER_SECOND)); rem -= hours * 3600 * TICKS_PER_SECOND;
+    var minutes = Math.floor(rem / (60 * TICKS_PER_SECOND)); rem -= minutes * 60 * TICKS_PER_SECOND;
+    var seconds = Math.floor(rem / TICKS_PER_SECOND); rem -= seconds * TICKS_PER_SECOND;
+    var out = (neg ? '-' : '');
+    if (days > 0) out += days + '.';
+    out += padInt(hours, 2) + ':' + padInt(minutes, 2) + ':' + padInt(seconds, 2);
+    if (rem > 0) out += '.' + padInt(Math.round(rem), 7);
+    return out;
+  };
+  CsTimeSpan.prototype.toString = CsTimeSpan.prototype.ToString;
+  CsTimeSpan.prototype.valueOf = function () { return this._ticks; };
+
+  CsTimeSpan.FromDays = function (v) { return tsFromTicks(Number(v) * TICKS_PER_DAY); };
+  CsTimeSpan.FromHours = function (v) { return tsFromTicks(Number(v) * 3600 * TICKS_PER_SECOND); };
+  CsTimeSpan.FromMinutes = function (v) { return tsFromTicks(Number(v) * 60 * TICKS_PER_SECOND); };
+  CsTimeSpan.FromSeconds = function (v) { return tsFromTicks(Number(v) * TICKS_PER_SECOND); };
+  CsTimeSpan.FromMilliseconds = function (v) { return tsFromTicks(Number(v) * TICKS_PER_MS); };
+  CsTimeSpan.FromTicks = function (v) { return tsFromTicks(Number(v)); };
+  CsTimeSpan.Add = function (a, b) { return tsFromTicks(a._ticks + b._ticks); };
+  CsTimeSpan.Subtract = function (a, b) { return tsFromTicks(a._ticks - b._ticks); };
+  CsTimeSpan.Negate = function (a) { return tsFromTicks(-a._ticks); };
+  CsTimeSpan.Compare = function (a, b) { return a.CompareTo(b); };
+  CsTimeSpan.Equals = function (a, b) { return a.Equals(b); };
+  Object.defineProperty(CsTimeSpan, 'Zero', { get: function () { return tsFromTicks(0); }, enumerable: false });
+  Object.defineProperty(CsTimeSpan, 'MinValue', { get: function () { return tsFromTicks(-9223372036854775808); }, enumerable: false });
+  Object.defineProperty(CsTimeSpan, 'MaxValue', { get: function () { return tsFromTicks(9223372036854775807); }, enumerable: false });
+
+  // ---- StringBuilder
+
+  function CsStringBuilder(value) {
+    if (typeof value === 'string') this._s = value;
+    else this._s = '';
+  }
+  Object.defineProperty(CsStringBuilder.prototype, 'Length', {
+    get: function () { return this._s.length; },
+    set: function (v) {
+      v = Math.max(0, Math.trunc(Number(v)));
+      if (v < this._s.length) this._s = this._s.slice(0, v);
+      else while (this._s.length < v) this._s += '\0';
+    },
+    enumerable: false, configurable: true
+  });
+  Object.defineProperty(CsStringBuilder.prototype, 'Capacity', {
+    get: function () { return Math.max(16, this._s.length); },
+    set: function () { /* capacity is advisory */ },
+    enumerable: false, configurable: true
+  });
+  function sbStr(v) {
+    if (v === null || v === undefined) return '';
+    if (Array.isArray(v)) return v.join('');
+    return str(v);
+  }
+  CsStringBuilder.prototype.Append = function (v) {
+    if (v === null || v === undefined) return this;
+    if (typeof v === 'number') this._s += String(v);
+    else this._s += sbStr(v);
+    return this;
+  };
+  CsStringBuilder.prototype.AppendLine = function (v) {
+    if (arguments.length > 0 && v !== null && v !== undefined) this._s += sbStr(v);
+    this._s += '\n';
+    return this;
+  };
+  CsStringBuilder.prototype.AppendFormat = function (format) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    if (args.length === 1 && Array.isArray(args[0])) args = args[0];
+    var self = this;
+    this._s += String(format).replace(/\{(\d+)(?::([^}]*))?\}/g, function (m, idx, spec) {
+      var val = args[Number(idx)];
+      return spec ? fmt(val, spec) : str(val);
+    });
+    return this;
+  };
+  CsStringBuilder.prototype.Insert = function (index, v) {
+    index = Math.max(0, Math.min(this._s.length, Math.trunc(Number(index))));
+    this._s = this._s.slice(0, index) + sbStr(v) + this._s.slice(index);
+    return this;
+  };
+  CsStringBuilder.prototype.Remove = function (start, length) {
+    start = Math.max(0, Math.trunc(Number(start)));
+    length = Math.max(0, Math.trunc(Number(length)));
+    if (start + length > this._s.length) length = Math.max(0, this._s.length - start);
+    this._s = this._s.slice(0, start) + this._s.slice(start + length);
+    return this;
+  };
+  CsStringBuilder.prototype.Replace = function (oldValue, newValue, start, count) {
+    oldValue = String(oldValue); newValue = String(newValue);
+    if (start !== undefined && typeof start === 'number') {
+      var from = Math.max(0, Math.trunc(start));
+      var len = typeof count === 'number' ? Math.trunc(count) : this._s.length - from;
+      var slice = this._s.slice(from, from + len);
+      this._s = this._s.slice(0, from) + (oldValue === '' ? slice : slice.split(oldValue).join(newValue)) + this._s.slice(from + len);
+      return this;
+    }
+    if (oldValue !== '') this._s = this._s.split(oldValue).join(newValue);
+    return this;
+  };
+  CsStringBuilder.prototype.Clear = function () { this._s = ''; return this; };
+  CsStringBuilder.prototype.ToString = function (start, length) {
+    if (start !== undefined) return this._s.substr(start, length === undefined ? this._s.length - start : length);
+    return this._s;
+  };
+  CsStringBuilder.prototype.toString = CsStringBuilder.prototype.ToString;
+  CsStringBuilder.prototype.GetItem = function (i) { return this._s.charAt(i); };
+  CsStringBuilder.prototype.SetItem = function (i, v) {
+    if (i < 0 || i >= this._s.length) throw new RangeError('Index was outside the bounds of the StringBuilder.');
+    this._s = this._s.slice(0, i) + String(v) + this._s.slice(i + 1);
+  };
+
+  // ---- Regex
+
+  var REGEX_IGNORE_CASE = 1, REGEX_MULTILINE = 2, REGEX_SINGLELINE = 16, REGEX_IGNORE_WHITESPACE = 32;
+
+  function translateRegexPattern(pattern, options) {
+    var p = String(pattern);
+    p = p.replace(/\\A/g, '^').replace(/\\[Zz]/g, '$');
+    p = p.replace(/\(\?P<([A-Za-z_][A-Za-z0-9_]*)>/g, '(?<$1>');
+    p = p.replace(/\(\?'([A-Za-z_][A-Za-z0-9_]*)'/g, '(?<$1>');
+    if (options & REGEX_IGNORE_WHITESPACE) {
+      var outp = '', inClass = false, i = 0;
+      while (i < p.length) {
+        var ch = p.charAt(i);
+        if (ch === '\\') { outp += ch + (p.charAt(i + 1) || ''); i += 2; continue; }
+        if (ch === '[') inClass = true;
+        else if (ch === ']') inClass = false;
+        if (!inClass && /\s/.test(ch)) { i++; continue; }
+        if (!inClass && ch === '#') { while (i < p.length && p.charAt(i) !== '\n') i++; continue; }
+        outp += ch; i++;
+      }
+      p = outp;
+    }
+    return p;
+  }
+
+  function regexFlags(options) {
+    var f = '';
+    if (options & REGEX_IGNORE_CASE) f += 'i';
+    if (options & REGEX_MULTILINE) f += 'm';
+    if (options & REGEX_SINGLELINE) f += 's';
+    return f;
+  }
+
+  function CsRegex(pattern, options) {
+    if (pattern instanceof CsRegex) { this._source = pattern._source; this._options = pattern._options; }
+    else {
+      this._source = translateRegexPattern(pattern, Number(options || 0));
+      this._options = Number(options || 0);
+    }
+    this._flags = regexFlags(this._options);
+    try { new RegExp(this._source, this._flags); } catch (e) { throw new Error('ArgumentException: invalid regex pattern: ' + e.message); }
+  }
+
+  function toCsMatch(m, input) {
+    if (!m) {
+      var emptyGroups = { '0': { Value: '', Success: false, Index: -1, Length: 0 } };
+      emptyGroups.Count = 0;
+      return new CsMatch(false, '', 0, 0, emptyGroups);
+    }
+    var s = String(input);
+    var groups = {};
+    var count = 0;
+    for (var i = 0; i < m.length; i++) {
+      var val = m[i];
+      var idx = i === 0 ? m.index : (val === undefined ? -1 : s.indexOf(val, m.index));
+      groups[String(i)] = { Value: val === undefined ? '' : val, Success: val !== undefined, Index: idx, Length: val === undefined ? 0 : val.length };
+      count++;
+    }
+    if (m.groups) {
+      Object.keys(m.groups).forEach(function (name) {
+        var val = m.groups[name];
+        var idx = val === undefined ? -1 : s.indexOf(val, m.index);
+        groups[name] = { Value: val === undefined ? '' : val, Success: val !== undefined, Index: idx, Length: val === undefined ? 0 : val.length, Name: name };
+      });
+    }
+    groups.Count = count;
+    return new CsMatch(true, m[0], m.index, m[0].length, groups);
+  }
+
+  function CsMatch(success, value, index, length, groups) {
+    this.Success = success;
+    this.Value = value;
+    this.Index = index;
+    this.Length = length;
+    this.Groups = groups;
+  }
+  CsMatch.prototype.ToString = function () { return this.Value; };
+  CsMatch.prototype.toString = CsMatch.prototype.ToString;
+
+  CsRegex.prototype._fresh = function (global) {
+    return new RegExp(this._source, this._flags + (global ? 'g' : ''));
+  };
+  CsRegex.prototype.IsMatch = function (input) {
+    return this._fresh(false).test(String(input));
+  };
+  CsRegex.prototype.Match = function (input) {
+    var s = String(input);
+    var m = this._fresh(false).exec(s);
+    return toCsMatch(m, s);
+  };
+  CsRegex.prototype.Matches = function (input) {
+    var s = String(input);
+    var re = this._fresh(true);
+    var out = [];
+    var m;
+    while ((m = re.exec(s)) !== null) {
+      out.push(toCsMatch(m, s));
+      if (m[0] === '') re.lastIndex++;
+    }
+    return out;
+  };
+  CsRegex.prototype.Replace = function (input, replacement, count) {
+    var s = String(input);
+    if (typeof replacement === 'function') {
+      var self = this;
+      return s.replace(this._fresh(false), function () {
+        var args = Array.prototype.slice.call(arguments);
+        var extra = args.length > 3 ? args.slice(3) : [];
+        var groups = {};
+        for (var i = 0; i < extra.length; i++) {
+          if (typeof extra[i] === 'object' && extra[i] !== null) {
+            Object.keys(extra[i]).forEach(function (name) {
+              var val = extra[i][name];
+              groups[name] = { Value: val === undefined ? '' : val, Success: val !== undefined, Index: -1, Length: val === undefined ? 0 : val.length };
+            });
+          }
+        }
+        groups['0'] = { Value: args[0], Success: true, Index: args[args.length - 2], Length: args[0].length };
+        return String(replacement(new CsMatch(true, args[0], args[args.length - 2], args[0].length, groups)));
+      });
+    }
+    var rep = String(replacement);
+    if (typeof count === 'number' && count > 0) {
+      var re = this._fresh(false);
+      var done = 0;
+      while (done < count) {
+        var m = re.exec(s);
+        if (!m) break;
+        var idx = m.index;
+        s = s.slice(0, idx) + m[0].replace(new RegExp(this._source, this._flags), rep) + s.slice(idx + m[0].length);
+        done++;
+        if (m[0] === '') break;
+      }
+      return s;
+    }
+    return s.replace(this._fresh(true), rep);
+  };
+  CsRegex.prototype.Split = function (input, count) {
+    var parts = String(input).split(this._fresh(false));
+    if (typeof count === 'number' && count > 0 && parts.length > count) parts = parts.slice(0, count);
+    return parts;
+  };
+  CsRegex.prototype.ToString = function () { return this._source; };
+
+  CsRegex.Escape = function (text) {
+    return String(text).replace(/[\\*+?|()\[\]{}^$.|#\s]/g, function (ch) {
+      if (ch === ' ') return '\\ ';
+      if (ch === '#') return '\\#';
+      if (ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f') return ch;
+      return '\\' + ch;
+    });
+  };
+  CsRegex.Unescape = function (text) {
+    return String(text).replace(/\\(.)/g, function (m, ch) {
+      if (ch === 'n') return '\n';
+      if (ch === 'r') return '\r';
+      if (ch === 't') return '\t';
+      if (ch === 'f') return '\f';
+      return ch;
+    });
+  };
+  CsRegex.IsMatch = function (input, pattern, options) { return new CsRegex(pattern, options).IsMatch(input); };
+  CsRegex.Match = function (input, pattern, options) { return new CsRegex(pattern, options).Match(input); };
+  CsRegex.Matches = function (input, pattern, options) { return new CsRegex(pattern, options).Matches(input); };
+  CsRegex.Replace = function (input, pattern, replacement, options) { return new CsRegex(pattern, options).Replace(input, replacement); };
+  CsRegex.Split = function (input, pattern, options) { return new CsRegex(pattern, options).Split(input); };
+
+  // ---- Convert
+
+  function convertNumber(v, kind) {
+    if (v === null || v === undefined) return 0;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    if (typeof v === 'number') {
+      if (kind === 'int') {
+        if (isNaN(v)) throw new Error('OverflowException: Value was either too large or too small for an Int32.');
+        return math.Round(v);
+      }
+      return v;
+    }
+    if (typeof v === 'string') {
+      var s = v.trim();
+      if (s === '') throw new Error('FormatException: Input string was not in a correct format.');
+      if (kind === 'int') {
+        if (!/^[+-]?\d+$/.test(s)) throw new Error('FormatException: Input string was not in a correct format.');
+        return parseInt(s, 10);
+      }
+      var n = Number(s);
+      if (isNaN(n)) throw new Error('FormatException: Input string was not in a correct format.');
+      return n;
+    }
+    throw new Error('InvalidCastException: Convert does not support this value.');
+  }
+
+  function convertFromBase(v, fromBase) {
+    var s = (v === null || v === undefined ? '' : String(v)).trim();
+    var base = Number(fromBase);
+    var n = parseInt(s, base);
+    if (s === '' || isNaN(n)) throw new Error('FormatException: Could not find any recognizable digits.');
+    return n;
+  }
+
+  var ConvertApi = {
+    ToInt32: function (v, fromBase) { return fromBase !== undefined ? convertFromBase(v, fromBase) : convertNumber(v, 'int'); },
+    ToInt64: function (v, fromBase) { return fromBase !== undefined ? convertFromBase(v, fromBase) : convertNumber(v, 'int'); },
+    ToInt16: function (v, fromBase) { return fromBase !== undefined ? convertFromBase(v, fromBase) : convertNumber(v, 'int'); },
+    ToByte: function (v, fromBase) { return fromBase !== undefined ? convertFromBase(v, fromBase) : convertNumber(v, 'int'); },
+    ToDouble: function (v) { return convertNumber(v, 'double'); },
+    ToSingle: function (v) { return convertNumber(v, 'double'); },
+    ToDecimal: function (v) { return convertNumber(v, 'double'); },
+    ToBoolean: function (v) {
+      if (typeof v === 'boolean') return v;
+      if (typeof v === 'number') return v !== 0;
+      if (v === null || v === undefined) return false;
+      if (typeof v === 'string') {
+        var s = v.trim().toLowerCase();
+        if (s === 'true') return true;
+        if (s === 'false') return false;
+        throw new Error('FormatException: String was not recognized as a valid Boolean.');
+      }
+      throw new Error('InvalidCastException: Convert.ToBoolean does not support this value.');
+    },
+    ToString: function (v, arg) {
+      if (arg === undefined) return str(v);
+      if (typeof arg === 'number') {
+        var n = Math.trunc(Number(v));
+        var base = Math.trunc(arg);
+        if (base !== 2 && base !== 8 && base !== 10 && base !== 16) throw new Error('ArgumentException: Invalid base.');
+        return (n < 0 ? '-' : '') + Math.abs(n).toString(base);
+      }
+      if (typeof arg === 'string') return fmt(v, arg);
+      return str(v);
+    },
+    ToChar: function (v) {
+      if (typeof v === 'string') return v.charAt(0);
+      return String.fromCharCode(Number(v));
+    },
+    ToDateTime: function (v) {
+      if (v instanceof CsDateTime) return v;
+      return CsDateTime.Parse(v);
+    }
+  };
+
+  // ---- Stopwatch
+
+  function stopwatchNow() {
+    if (typeof performance !== 'undefined' && performance !== null && typeof performance.now === 'function') return performance.now();
+    return Date.now();
+  }
+  function Stopwatch() { this._start = null; this._elapsed = 0; }
+  Stopwatch.prototype.Start = function () { if (this._start === null) this._start = stopwatchNow(); return this; };
+  Stopwatch.prototype.Stop = function () {
+    if (this._start !== null) { this._elapsed += stopwatchNow() - this._start; this._start = null; }
+    return this;
+  };
+  Stopwatch.prototype.Reset = function () { this._elapsed = 0; this._start = null; return this; };
+  Stopwatch.prototype.Restart = function () { this._elapsed = 0; this._start = stopwatchNow(); return this; };
+  Object.defineProperty(Stopwatch.prototype, 'ElapsedMilliseconds', {
+    get: function () { return this._elapsed + (this._start === null ? 0 : stopwatchNow() - this._start); },
+    enumerable: false, configurable: true
+  });
+  Object.defineProperty(Stopwatch.prototype, 'ElapsedTicks', {
+    get: function () { return Math.round(this.ElapsedMilliseconds * TICKS_PER_MS); },
+    enumerable: false, configurable: true
+  });
+  Object.defineProperty(Stopwatch.prototype, 'Elapsed', {
+    get: function () { return tsFromTicks(Math.round(this.ElapsedMilliseconds * TICKS_PER_MS)); },
+    enumerable: false, configurable: true
+  });
+  Object.defineProperty(Stopwatch.prototype, 'IsRunning', {
+    get: function () { return this._start !== null; },
+    enumerable: false, configurable: true
+  });
+  Stopwatch.StartNew = function () { var s = new Stopwatch(); s.Start(); return s; };
+
+  // ---- bool/string TryParse & Dictionary.TryGetValue helpers (out value delivered via setter)
+
+  function tryParseInt(v, setter, def) {
+    if (v === null || v === undefined) { if (setter) setter(def === undefined ? 0 : def); return false; }
+    var s = String(v).trim();
+    if (!/^[+-]?\d+$/.test(s)) { if (setter) setter(def === undefined ? 0 : def); return false; }
+    var n = parseInt(s, 10);
+    if (!isFinite(n)) { if (setter) setter(def === undefined ? 0 : def); return false; }
+    if (setter) setter(n);
+    return true;
+  }
+  function tryParseNumber(v, setter, def) {
+    if (v === null || v === undefined) { if (setter) setter(def === undefined ? 0 : def); return false; }
+    var s = String(v).trim();
+    if (s === '' || !/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s)) {
+      if (setter) setter(def === undefined ? 0 : def);
+      return false;
+    }
+    var n = Number(s);
+    if (isNaN(n)) { if (setter) setter(def === undefined ? 0 : def); return false; }
+    if (setter) setter(n);
+    return true;
+  }
+  function tryParseBool(v, setter, def) {
+    if (v === null || v === undefined) { if (setter) setter(def === undefined ? false : def); return false; }
+    var s = String(v).trim().toLowerCase();
+    if (s === 'true') { if (setter) setter(true); return true; }
+    if (s === 'false') { if (setter) setter(false); return true; }
+    if (setter) setter(def === undefined ? false : def);
+    return false;
+  }
+  function tryGetValue(dict, key, setter, def) {
+    if (dict === null || dict === undefined) throw new TypeError('NullReferenceException: dictionary is null');
+    if (dict instanceof Dictionary) {
+      if (dict._m.has(key)) { if (setter) setter(dict._m.get(key)); return true; }
+      if (setter) setter(def === undefined ? null : def);
+      return false;
+    }
+    if (typeof dict === 'object' && Object.prototype.hasOwnProperty.call(dict, key)) {
+      if (setter) setter(dict[key]);
+      return true;
+    }
+    if (setter) setter(def === undefined ? null : def);
+    return false;
+  }
+
   var api = {
     str: str,
     fmt: fmt,
@@ -746,6 +1625,16 @@
     parseInt: parseIntSafe,
     parseNumber: parseNumber,
     parseBool: parseBool,
+    tryParseInt: tryParseInt,
+    tryParseNumber: tryParseNumber,
+    tryParseBool: tryParseBool,
+    tryGetValue: tryGetValue,
+    DateTime: CsDateTime,
+    TimeSpan: CsTimeSpan,
+    StringBuilder: CsStringBuilder,
+    Regex: CsRegex,
+    Convert: ConvertApi,
+    Stopwatch: Stopwatch,
     Console: ConsoleApi,
     Task: TaskApi,
     wx: wxApi,

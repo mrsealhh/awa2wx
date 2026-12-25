@@ -42,7 +42,7 @@ cd tools/devtools-verify
 node verify.mjs --ws ws://127.0.0.1:9425 --scenario todo --out ../../artifacts/devtools-todo
 ```
 
-覆盖：输入并添加待办、切换第一条完成状态、筛选「已完成」；结果与 C# 逻辑一致、控制台 0 异常。截图：`docs/todo-overview.png`、`docs/todo-filter.png`。
+覆盖：输入并添加待办、切换第一条完成状态、筛选「已完成」；结果与 C# 逻辑一致、控制台 0 异常。截图由脚本在本地生成到 `artifacts/devtools-todo/`（不提交）。
 
 ## 文件
 

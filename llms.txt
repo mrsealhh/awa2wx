@@ -1,28 +1,50 @@
 # awa2wx
 
-> AwAUI `.awaui` + C# (restricted subset) -> WeChat Mini Program (WXML/WXSS/JS/JSON), with local preview and test harness. Goal: write C# once and compile it to run in WeChat Mini Program.
+> AwAUI `.awaui` + C# (restricted subset) -> WeChat Mini Program (WXML/WXSS/JS/JSON), with local preview/build report/Node tests.
+> Current version: v0.6.0. Goal: write C# once and compile it to run in WeChat Mini Program.
+
+## Capabilities (v0.6.0)
+- `.awaui` markup subset -> WXML/WXSS (elements, `@if`/`@foreach`, events, `<AppIcon>`, `<Chart>`).
+- `@code { ... }` blocks in `.awaui` compile as partial C# components (with `#line` diagnostics, `[State] _field` property wrappers, nested type flattening, `AwAUI.UI.Component` lifecycle).
+- C# template expressions lowering for `@code` pages / `"csharpTemplates": true`: top-level expressions + `@if`, single-level `@foreach` wrappers, events/lambdas/`AwAUI.InputEvent` (see docs/supported-subset.md).
+- C# -> JS subset: classes/records/structs/enums, patterns/`switch` expressions, `?.`, local functions, `with`, async/await + Task, `out var`/`TryParse`/`TryGetValue`, LINQ subset, `List`/`Dictionary`, BCL `DateTime`/`TimeSpan`/`StringBuilder`/`Regex`/`Convert`/`Stopwatch`, `Wx.*` bridge.
+- `<Chart Data="..." Height="220" Kind="bar|line|pie|donut" ShowLegend="true" @ontap="OnTap" />` -> generated `awa-chart` Canvas 2D component + `runtime/awa2wx-canvas.js` + browser preview canvas.
+- Custom components M1: `components/<Tag>.awaui` auto-discovery or `awa2wx.json.components`, `components/<kebab>/*` output + `usingComponents`, props/`TriggerEvent`/`createComponent` lifecycle (no slots/children yet).
+- `awa2wx import <sourceDir> --out <targetDir>` scaffolds an awa2wx project + `IMPORT_REPORT.md` + `import-manifest.json` with honest gap mapping.
 
 ## Entry points
-- AGENTS.md: https://github.com/mrsealhh/awa2wx/blob/main/AGENTS.md — primary guide for AI agents and contributors (architecture map, commands, recipes, pitfalls, boundaries)
-- README.md: https://github.com/mrsealhh/awa2wx/blob/main/README.md — concise overview and quick start
+- AGENTS.md (primary guide for AI agents and contributors): https://github.com/mrsealhh/awa2wx/blob/main/AGENTS.md
+- README.md (overview + quick start): https://github.com/mrsealhh/awa2wx/blob/main/README.md
 - CONTRIBUTING.md: https://github.com/mrsealhh/awa2wx/blob/main/CONTRIBUTING.md
 
 ## Docs
 - Configuration: https://github.com/mrsealhh/awa2wx/blob/main/docs/configuration.md
-- AwaUI markup subset: https://github.com/mrsealhh/awa2wx/blob/main/docs/supported-subset.md
-- C# -> JS subset: https://github.com/mrsealhh/awa2wx/blob/main/docs/csharp-subset.md
+- `.awaui` subset + `<Chart>` + template expressions: https://github.com/mrsealhh/awa2wx/blob/main/docs/supported-subset.md
+- C# -> JS subset + BCL + out var: https://github.com/mrsealhh/awa2wx/blob/main/docs/csharp-subset.md
+- Custom components: https://github.com/mrsealhh/awa2wx/blob/main/docs/components.md
+- Import scaffolder: https://github.com/mrsealhh/awa2wx/blob/main/docs/import.md
 - Architecture: https://github.com/mrsealhh/awa2wx/blob/main/docs/architecture.md
 - Roadmap: https://github.com/mrsealhh/awa2wx/blob/main/docs/roadmap.md
 
 ## Key commands
-- Verify: ./scripts/verify.ps1 (Windows) or sh scripts/verify.sh
-- Build sample: dotnet run --project src/Awa2Wx.Cli -- build samples/awalens-mini --out artifacts/sample
-- Node regression: node samples/awalens-mini/verify.js artifacts/sample/miniprogram
-- Local preview: dotnet run --project src/Awa2Wx.Cli -- dev samples/awalens-mini --out dist/awalens-mini --port 5173 --open
-- DevTools automation (optional): tools/devtools-verify/verify.mjs --scenario awalens|todo|basic
+- Verify everything (78 tests + 6 samples + Node regressions): `./scripts/verify.ps1` (Windows) or `sh scripts/verify.sh`
+- Build sample: `dotnet run --project src/Awa2Wx.Cli -- build samples/notes-mini --out artifacts/notes`
+- Import project: `dotnet run --project src/Awa2Wx.Cli -- import path/to/AwAUIProject --out dist/imported`
+- Local preview: `dotnet run --project src/Awa2Wx.Cli -- dev samples/notes-mini --out dist/notes --port 5173 --open`
+- DevTools automation (optional; local AppID + CLI token required, never committed): `tools/devtools-verify/verify.mjs --scenario awalens|todo|notes|basic`
+
+## Samples
+- `samples/awalens-mini` — flagship C# controller compiled from `logic/` (no handwritten JS logic).
+- `samples/notes-mini` — pure `@code` page + C# template expressions + BCL + `Wx` storage persistence.
+- `samples/chart-mini` — `<Chart>` bar/line/pie Canvas 2D charts.
+- `samples/component-mini` — auto-discovered custom components + props + `TriggerEvent` + `usingComponents`.
+- `samples/todo-mini` — minimal C# component; `samples/hello-mini` — minimal JS starter.
 
 ## Hard boundaries
-- Not a full .NET runtime in the mini program; restricted C# subset; unsupported syntax raises CompileException.
-- Do not hand-edit artifacts/ or dist/; edit sources/templates/samples.
-- C# emitter EmitObjectCreation has a syntax fast path for large object/collection initializers — keep it (prevents ~196s compile times).
-- Template expressions in `.awaui` are still a JS-compatible subset; C# compilation applies to `csharp.sources` / `component`.
+- Not a full .NET runtime in the mini program; restricted C# subset; unsupported syntax raises `CompileException` (never silent downgrade).
+- Do not hand-edit `artifacts/`, `dist/`, or generated output; edit sources/templates/samples.
+- Keep the syntax fast path in `CSharpEmitter.EmitObjectCreation` for large object/collection initializers (prevents ~196s compile times).
+- Repo stays code-focused: no screenshots/media/archives/`nupkg`/build outputs committed; no real AppID/secrets/tokens committed (samples use `touristappid`, pass `--appid` locally).
+- Component M1 limits: no slots/children, component events take plain method names only, object props are JSON values not live refs, preview is a placeholder.
+- Template lowering limits: no nested `@foreach`, block/multi-param lambdas, `@if` pattern binders, or inline `@{ ... }` statement blocks.
+- Do not commit new worktree directories inside the repo; use `F:\gitlab\awa2wx-worktrees\<name>`.

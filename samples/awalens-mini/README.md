@@ -33,7 +33,7 @@ dotnet run --project src/Awa2Wx.Cli -- dev samples/awalens-mini --out dist/awale
 - 工具版本：`2.02.2611301`
 - `cli.bat preview` 编译成功（CLI 统计约 212 KB）
 - `tools/devtools-verify` 的 `awalens` 场景通过：Tab 切换、输入「华东」搜索（匹配 174 行）、切换 SaaS 示例、深色主题，**0 日志 / 0 异常**
-- 截图：`docs/devtools-overview.png`、`docs/devtools-search.png`、`docs/devtools-dark.png`
+- 截图：由 `tools/devtools-verify` 在本地生成到 `artifacts/devtools/`（不提交到仓库）
 
 ## 与 AwAUI/LensStore 的关系
 

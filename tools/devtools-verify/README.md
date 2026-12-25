@@ -40,6 +40,9 @@ node verify.mjs --ws ws://127.0.0.1:9424 --scenario awalens --out ../../artifact
 # C# → JS 示例（Todo）：输入添加、切换完成、筛选
 node verify.mjs --ws ws://127.0.0.1:9424 --scenario todo --out ../../artifacts/devtools-todo
 
+# @code + 模板表达式示例（notes-mini）：输入添加（Regex/TryParse）、异步 Toggle、筛选 chip
+node verify.mjs --ws ws://127.0.0.1:9424 --scenario notes --out ../../artifacts/devtools-notes
+
 # 任意项目：只检查页面加载、打印 data 字段、截图、收集异常
 node verify.mjs --ws ws://127.0.0.1:9424 --scenario basic --out ../../artifacts/devtools
 ```

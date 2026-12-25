@@ -10,4 +10,17 @@ TestResults/
 *.nupkg
 node_modules/
 .DS_Store
+Thumbs.db
 *.log
+*.dll
+*.pdb
+*.exe
+*.zip
+*.7z
+*.tar.gz
+*.mp4
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp

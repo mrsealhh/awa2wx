@@ -38,7 +38,7 @@ public sealed class BuildTests : IDisposable
         string sample = Path.Combine(FindRepoRoot(), "samples", "awalens-mini");
         string outDir = Path.Combine(_tempDir, "out");
 
-        BuildResult result = Awa2WxCompiler.Build(sample, outDir, "wx1234567890abcdef");
+        BuildResult result = Awa2WxCompiler.Build(sample, outDir, "test-appid-not-real");
 
         Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "app.json")));
         Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "app.wxss")));
@@ -59,8 +59,8 @@ public sealed class BuildTests : IDisposable
         Assert.True(File.Exists(Path.Combine(result.PreviewDirectory!, "modules.js")));
         Assert.True(File.Exists(result.ReportPath));
 
-        Assert.Equal("wx1234567890abcdef", result.AppId);
-        Assert.Contains("wx1234567890abcdef", File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "project.config.json")));
+        Assert.Equal("test-appid-not-real", result.AppId);
+        Assert.Contains("test-appid-not-real", File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "project.config.json")));
         PageBuildResult page = Assert.Single(result.Pages);
         Assert.Equal("overview", page.Name);
         Assert.True(page.Stats.Elements > 100);

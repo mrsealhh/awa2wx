@@ -157,6 +157,8 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 ## 8. Agent 工作约定
 
 - 每次先 `git status`，不要覆盖/删除用户未提交改动。
+- **仓库整洁 / 敏感信息**：只提交源码、文档与必要配置；不要提交截图/媒体/压缩包/`*.nupkg`/`artifacts/`/`dist/`/日志等非代码产出（`*.png` 等已在 `.gitignore`）。示例 `appId` 保持 `touristappid`，测试用 `test-appid-not-real`；真实测试 AppID / CLI token / AppSecret 只在本地 `--appid`/环境变量传入，绝不写入仓库或日志。DevTools 截图输出到已忽略的 `artifacts/`。
+- **Worktree 位置**：只创建在 `F:\gitlab\awa2wx-worktrees\<name>`（不要放在仓库目录内）；合并后及时清理。
 - 小步修改 + 就地测试；尽量用 `dotnet run --project src/Awa2Wx.Cli` 直接验证。
 - 修改生成器后重跑 `scripts/verify.ps1`；不要只改 `artifacts/` 或 `dist/`。
 - Windows 下避免 `&&`（Windows PowerShell 5 不支持），用换行或 `;` 分隔命令。

@@ -1,4 +1,4 @@
-# 支持的 `.awaui` 子集（v0.4）
+# 支持的 `.awaui` 子集（v0.7）
 
 awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不支持的写法都会在编译期抛出 `CompileException`，而不是悄悄生成错误的小程序代码。
 
@@ -23,14 +23,15 @@ awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不�
 | `<button ...>` | `<button ...>` | — |
 | `<AppIcon Name="..." Class="..." />` | `<view class="app-icon ai ai-<name> ...">` | 内置 CSS mask 图标；`Name` 可为静态或动态表达式 |
 | `<Chart ... />` | `<awa-chart ...>` | 内置 Canvas 2D 图表组件；需要 `usingComponents`，见第 7 节 |
-| `<StatBadge ... />` 等大写标签 | `<stat-badge ...></stat-badge>` | 自定义组件（`awa2wx.json.components` 或自动发现 `components/<Tag>.awaui`）；props/事件/限制见 [components.md](components.md)；M1 不支持子节点（slot） |
+| `<StatBadge ... />` 等大写标签 | `<stat-badge ...></stat-badge>` | 自定义组件（`awa2wx.json.components` 或自动发现 `components/<Tag>.awaui`）；支持 props、事件、slot/children（`<StatBadge>...</StatBadge>`）、嵌套组件；详见 [components.md](components.md) |
+| `<slot>` / `<slot name="x">`（仅组件 markup） | `<slot></slot>` / `<slot name="x"></slot>` | 默认/命名 slot；`name` 必须静态；不支持 fallback content；命名 slot 组件 JSON 自动加 `"options": { "multipleSlots": true }`；页面内使用报错 |
 | 其他标签 | — | 编译错误：`Unsupported element <X>` |
 
-> 基础标签 + `<AppIcon>` + `<Chart>` + 自定义组件（v0.6 M1）已实现；完整组件契约与 M1 限制（无 slot/children、事件仅纯方法名、预览占位）见 [components.md](components.md)。
+> 基础标签 + `<AppIcon>` + `<Chart>` + 自定义组件（v0.7 M2：slots/children、组件事件 lambda、有状态预览）已实现；完整组件契约与剩余限制见 [components.md](components.md)。
 
 ## 2. 属性
 
-- 支持：`class`、`style`（支持 `@expr` / `@(expr)` 混合插值，如 `style="height: @(b.h)%"`）、`id`、`placeholder`、`value`、`type`、`maxlength`、`disabled`、`name`、`password`、`placeholder-class`、`placeholder-style`、`confirm-type`、`scroll-x`、`scroll-y`、`enhanced`、`show-scrollbar`、`src`、`mode`。
+- 支持：`class`、`style`（支持 `@expr` / `@(expr)` 混合插值，如 `style="height: @(b.h)%"`）、`id`、`placeholder`、`value`、`type`、`maxlength`、`disabled`、`name`、`password`、`placeholder-class`、`placeholder-style`、`confirm-type`、`scroll-x`、`scroll-y`、`enhanced`、`show-scrollbar`、`src`、`mode`、`slot`（静态 slot 名，用于自定义组件 children 的命名 slot 分发，透传到 WXML）。
 - 明确丢弃（桌面/a11y 属性）：`role`、`tabindex`、`aria-*`、`title`、`alt`、`loading`、`decoding`（计入构建统计）。
 - 其他未知属性：编译错误。`@key` 仅用于推导 `wx:key`，不会输出到 WXML。
 - 文本/属性值中的 `& < >` 会自动转义。
@@ -89,6 +90,7 @@ __event: function (e) {
 ```
 
 - 不支持 `@onclick="() => Store.SetTab(...)"` 这类 lambda 表达式（旧版 JS/纯 component 无模板模式）：编译期报错；C# 模板模式见第 5 节。
+- 自定义组件标签上的 `@on<event>`：除纯方法名外，v0.7 起支持零参数 lambda（`() => OnPick('stat')`、`() => _ = RefreshAsync()`）和方法调用（`OnPick('stat')`）——由 `ComponentEventLowering` 生成 `__evt_cN()` 包装方法并绑定 `bind:<event>="__evt_cN"`（C# 页面/组件类需为 `partial`；JS behavior 页面仍只接受纯方法名；带参 lambda / `async () =>` / 捕获 `@foreach` 变量均明确报错；细节见 [components.md](components.md)）。
 
 ## 5. C# 模板模式（`@code` 自动启用 / `csharpTemplates` 显式开启）
 

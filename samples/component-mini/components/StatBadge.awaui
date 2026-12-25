@@ -4,6 +4,7 @@
     <text class="stat-label">@Label</text>
     <text class="stat-count">@Count</text>
     <text class="stat-text">@Text</text>
+    <slot></slot>
     <text class="stat-hint">@(Count >= 5 ? "热门" : "普通")</text>
 </div>
 

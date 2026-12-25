@@ -1,4 +1,4 @@
-# 自定义组件（v0.6 M1）
+# 自定义组件（v0.7 M2）
 
 把 AwAUI 组件（`.awaui` + C#）编译为微信小程序自定义组件：`miniprogram/components/<kebab>/<kebab>.{wxml,wxss,js,json}`，并在使用它的页面 `.json` 中自动生成 `usingComponents`。
 
@@ -14,7 +14,8 @@
       "markup": "components/StatBadge.awaui",
       "component": "MyApp.Components.StatBadge",
       "styleSheet": "styles/theme.css",
-      "pageWxss": "styles/badge.wxss"
+      "pageWxss": "styles/badge.wxss",
+      "csharpTemplates": false
     }
   ]
 }
@@ -27,6 +28,7 @@
 | `component` | `<markup @namespace>.<文件名>` | C# 组件类全名；无 `@code` 时需显式指定，类需可无参构造 |
 | `styleSheet` | 首个页面的 `styleSheet` | 组件 WXSS 也用 `CssTools.Analyze` 按组件 `UsedClasses` 抽取共享规则 |
 | `pageWxss` | 无 | 追加在组件 WXSS 末尾的覆盖样式 |
+| `csharpTemplates` | `false` | 对没有 `@code` 块的外部组件类显式启用 C# 模板 lowering（表达式/循环/事件）；组件类必须声明为 `partial`，生成成员写入 `<markup>.tpl.g.cs` |
 
 **自动发现**：页面或组件 `.awaui` 中出现未配置的 **首字母大写** 标签（如 `<StatBadge ...>`）时，编译期自动查找 `components/<Tag>.awaui`（先精确文件名，再在 `components/` 中按大小写不敏感匹配）。找不到则抛 `CompileException`，带上 `markupPath:line` 与建议路径。小写未知标签仍按既有 `Unsupported element <tag>` 报错。
 
@@ -40,6 +42,8 @@
 }
 ```
 
+使用 **命名 slot**（`<slot name="...">`）时额外生成 `"options": { "multipleSlots": true }`；只用默认 slot 或不用 slot 的组件 JSON 保持原样。
+
 嵌套组件（组件 A 使用组件 B）会在各自 `.json` 的 `usingComponents` 中声明直接子组件；页面 `usingComponents` 会包含直接与传递依赖。
 
 ## 2. 属性（props）契约
@@ -50,50 +54,126 @@
 - 小程序属性键：C# 成员名首字母小写（`Label` → `label`，`Count` → `count`）。
 - WXML 标签属性大小写不敏感匹配 C# 属性名；输出属性名为 lowerCamelCase：
   - `class` / `Class` → `class="..."`（宿主 class 透传，支持插值）。
+  - `slot` → `slot="..."`（静态 slot 名，仅用于作为父组件子节点时；见第 3 节）。
   - 其他属性必须是已声明 prop，否则报 `Unknown property 'X' on component <Tag> at line N`。
   - 值包含 `@...` / `@(...)` 插值时转换为 `{{...}}`（如 `Count="@Apples"` → `count="{{Apples}}"`）。
   - 字面量：目标 prop 为数值/布尔类型且可解析时输出 `{{3}}` / `{{true}}`；否则转义为普通字符串属性（`Label="Apple"` → `label="Apple"`）。
 - `createComponent` 为每个 prop 生成 `type: null`（接受任意 JSON）、`value: undefined`、`observer(newVal)`：非 null/undefined 时写入 C# 实例并按简单类型做基础转换（string/number/bool），然后 `syncPage` 刷新视图。`attached` 时还会把 `this.properties` 中的初始值补写进 C# 实例。
 - 支持简单类型（string/bool/数值）与 JSON 形态的数组/对象；**不支持把 C# 对象引用作为可变的“活对象”跨组件传递**（跨边界只有 JSON 值拷贝）。
 
-## 3. 事件契约
+## 3. Slots / children（v0.7 M2）
+
+组件 `.awaui` 内可使用 `<slot>`（默认 slot）或 `<slot name="x">`（命名 slot）：
+
+```html
+<!-- components/PanelCard.awaui -->
+<div class="card">
+  <div class="card-head"><slot name="header"></slot></div>
+  <div class="card-body"><slot></slot></div>
+</div>
+```
+
+- 输出 WXML：`<slot></slot>` / `<slot name="header"></slot>`。
+- `<slot>` 只允许出现在组件 markup 中；页面里写 `<slot>` 会报 `<slot> is only allowed inside component markup at line N`。
+- `<slot>` 只支持可选 `name` 属性；`name` 必须是静态标识符（不允许 `@` 插值/空值，否则报错）。
+- 暂不支持 slot fallback content：`<slot>...</slot>` 带非空白子节点会明确报错。
+- slot 标签不参与 CSS class 抽取（不会把 `slot` 当 class）。
+- 组件只要有命名 slot，`<kebab>.json` 自动加入 `"options": { "multipleSlots": true }`。
+
+父级（页面或组件）在自定义组件标签内传递 children：
+
+```html
+<PanelCard Title="@Title">
+  <div slot="header"><text>Head @Title</text></div>
+  <text>Body @Count</text>
+  <ChildTag Label="inside" />
+</PanelCard>
+```
+
+编译为：
+
+```xml
+<panel-card title="{{Title}}">
+  <view slot="header"><text>Head {{Title}}</text></view>
+  <text>Body {{Count}}</text>
+  <child-tag label="inside"></child-tag>
+</panel-card>
+```
+
+- children 保持在 **父级作用域** 中求值与编译；父级是 `@code`/模板 lowering 页面时，children 照常走模板 lowering/WXML 管线；children 内的嵌套组件/指令/插值均可用，并计入父级的 `usingComponents` 依赖。
+- 元素上的 `slot="name"` 属性可透传到 WXML（父级 children 中用于命名 slot 分发）；只接受静态标识符。
+- **校验**（带 `markupPath:line`）：
+  - 组件没有任何 `<slot>` 但父级传了 children → `Component <Tag> has no <slot> but children were provided at line N.`
+  - 组件只有命名 slot 但父级传了未命名 children → `Component <Tag> has no default <slot> but unnamed children were provided ...`
+  - 父级使用了组件未声明的命名 slot → `Component <Tag> has no <slot name="footer"> ...`
+- 只有空白文本的 children 视为没有 children；无 children 时保持原来的单行 `<kebab ...></kebab>` 输出。
+
+## 4. 事件契约
 
 - 组件内部用 `AwAUI.UI.Component.TriggerEvent("pick", payload)`（或单参 `TriggerEvent("refresh")`）向父级发事件；编译为 `__cs.emit(this, name[, detail])`，运行时调用小程序 `triggerEvent(name, detail)`。
-- 父级页面/组件用法：`@on<event>="Handler"` → WXML `bind:<event>="Handler"`。`Handler` **必须是纯方法名标识符**；带参数调用或 lambda（`OnPick('x')`、`() => ...`）在 M1 明确报错（`pages/Home.awaui:line: ... plain method name only`）。
-- 父页面方法收到小程序事件 `e`；`createPage` 单参数适配：
-  - `string`：优先 `e.detail` 为字符串；否则 `e.detail.value` 转字符串；否则 `String(e.detail)`（空对象事件回退旧 dataset/空串逻辑）。
-  - 数值：`e.detail` 原始值或 `e.detail.value` 转为数字。
-  - `bool`：`true/'true'/1/'1'` 为真。
-  - 其他/对象类型：`e.detail` 存在时直接传入 `e.detail`，否则传原始事件对象。
-  - `InputEvent` 参数仍取 `e.detail.value`（兼容既有 `input` 事件）。
+- 父级页面/组件用法（自定义组件标签上的 `@on<event>`）：
+  - **纯方法名**：`@onpick="OnPick"` → `bind:pick="OnPick"`。父级方法收到小程序事件 `e`；`createPage`/`createComponent` 单参数适配：
+    - `string`：优先 `e.detail` 为字符串；否则 `e.detail.value` 转字符串；否则 `String(e.detail)`（空对象事件回退旧 dataset/空串逻辑）。
+    - 数值：`e.detail` 原始值或 `e.detail.value` 转为数字。
+    - `bool`：`true/'true'/1/'1'` 为真。
+    - 其他/对象类型：`e.detail` 存在时直接传入 `e.detail`，否则传原始事件对象。
+    - `InputEvent` 参数仍取 `e.detail.value`（兼容既有 `input` 事件）。
+  - **零参数 lambda**（v0.7）：`() => OnPick('stat')`、`() => _ = RefreshAsync()`、`() => { OnPick('a'); }`。编译期生成父组件 partial 类上的 `public __evt_cN()` 包装方法（文件 `<markup>.evt.g.cs`），由 `__bindings` 注册到页面/父组件；WXML 绑定 `bind:pick="__evt_cN"`。返回 `Task` 的表达式（如 `() => _ = RefreshAsync()`）生成返回 `Task` 的包装，运行时 `invokeComponent` 等 Promise resolve 后再 `syncPage`。
+  - **方法调用带参数**（v0.7）：组件标签上的 `@onpick="OnPick('stat')"` 同样生成 `__evt_cN()` 包装（比 M1 仅纯方法名更宽松）。
+  - 字符串字面量：属性里的单引号字符串（`@onpick="() => OnPick('stat')"`）会按 AwAUI 习惯规范化为 C# 字符串字面量；也可以使用单引号属性包裹 C# 双引号字符串：`@onpick='() => OnPick("stat")'`。
+- **要求**：lambda / 带参调用只支持 **C# 组件页面/组件**（有 `component` 或 `@code`）；JS behavior 页面遇到组件事件 lambda 会明确报错（`JS behavior pages must use a plain method name`）。
+- 无 `@code` 的外部 C# 页面类/组件类在使用组件事件 lambda 时必须声明为 `partial`（如 `public partial class HomePage`）；否则报 `requires C# component '...' to be declared partial`。
+- 与模板 lowering 协作：组件事件 lambda 在 `TemplateLowering` 之前被 `ComponentEventLowering` 改写为纯方法名 `__evt_cN`，之后 `TemplateLowering` 照常处理页面里的 `@code` 模板表达式/循环/其他事件；两者生成的 partial 成员互不冲突。
+- 明确不支持（均带 `.awaui:行号` 报错）：
+  - 带参数的 lambda：`(e) => ...`、`(a, b) => ...`（`Component event lambda parameter 'e' is not supported yet ...`）。
+  - `async () => ...` 关键字 lambda（用 `() => _ = AsyncCall()` 或组件内 `async` 方法）。
+  - 块 lambda 里的 `await` 目前不支持（编译错误）。
+  - 捕获 `@foreach` 迭代变量的组件事件 lambda/调用（`references @foreach iteration variable ...`）——包装方法是类级方法，不能捕获循环变量。
+  - 值类型/表达式不是合法语句表达式（如 `() => 1 + 2`）会以 Roslyn 诊断映射到 `.awaui:行号` 报错。
 
-## 4. 运行时映射（`Templates/csharp-runtime.js`）
+## 5. 运行时映射（`Templates/csharp-runtime.js`）
 
 `Component(__rt.createComponent(new __types["Ns.Component"]()))`：
 
 - `properties`：来自 `Class.__props`（见上）。
 - `data`：`toViewData(component)`（`__view` 公共可读成员，含计算属性与模板 lowering 生成的 `__tpl_N`）。
-- `methods`：`__methods` 中的实例方法（排除生命周期 `OnLoad/OnShow/OnReady/OnHide/OnUnload/OnMount/OnUnmount/OnUpdate` 与 `__event`）按同名暴露，复用页面单参事件适配 + `invokeComponent`；`__bindings`（`__evt_*`）同样注册；另提供 `__event` 以支持 `Method(arg)` 形式（组件模板内）。
+- `methods`：`__methods` 中的实例方法（排除生命周期 `OnLoad/OnShow/OnReady/OnHide/OnUnload/OnMount/OnUnmount/OnUpdate` 与 `__event`）按同名暴露，复用页面单参事件适配 + `invokeComponent`；`__bindings`（`__evt_*` / `__evt_c*`）同样注册；另提供 `__event` 以支持 `Method(arg)` 形式（组件模板内）。
 - `lifetimes`：
   - `attached`：应用初始 properties，调用 `OnLoad`、`OnShow`（若存在），否则 `syncPage`。
   - `ready`：调用 `OnMount`（仅一次）与 `OnReady`（若存在）。
   - `detached`：调用 `OnUnload` 与 `OnUnmount`（若存在）。
 - 事件方法通过 `component.triggerEvent` 绑定到当前小程序组件实例；`__cs.emit(inst, name, detail)` 在 `inst.triggerEvent` 可用时调用，否则空操作。
-- 组件与页面共享同一份 `generated/csharp.js`（共享类型与静态单例）；每个 C# 组件类在各自组件模块中实例化（非全局单例）。
+- 组件与页面共享同一份 `generated/csharp.js`（共享类型与静态单例）；每个组件 `Component()` 定义在各自组件模块中实例化一个 C# 组件对象（**真实小程序中同一组件的多个实例当前共享该模块级 C# 实例**，见限制）。
 
-## 5. 样式与模板
+## 6. 样式与模板
 
 - 组件 `.wxml` 使用与页面相同的 `WxmlEmitter`；`@code` 组件复用 `TemplateLowering`（C# 模板表达式、`@if/@foreach`、事件 lowering）。
-- 无 `@code` 的外部 C# 组件不做 C# 模板 lowering，模板仅接受 WXML 安全表达式；遇到 `.ToString(` 等 C# 构造会在编译期报错。
+- 无 `@code` 的外部 C# 组件默认不做 C# 模板 lowering，模板仅接受 WXML 安全表达式；可在 `awa2wx.json.components` 中配置 `"csharpTemplates": true`（组件类需 `partial`）显式启用。
 - 组件 `.wxss` 使用与页面相同的 CSS 管线（配置的 `styleSheet` 按组件 `UsedClasses` 抽取 + `pageWxss` 覆盖）；未配置 `styleSheet` 且首页面也没有时只输出 `pageWxss`/空壳。
-- 组件模板中可使用 `<AppIcon>`、`@if/@foreach`、`@onclick/@oninput` 等既有子集；嵌套自定义组件也支持。
+- 组件模板中可使用 `<AppIcon>`、`@if/@foreach`、`@onclick/@oninput`、`<slot>` 等既有子集；嵌套自定义组件也支持。
 
-## 6. M1 限制（明确报错或未支持）
+## 7. 有状态浏览器预览（v0.7 M2）
 
-- **不支持 slot / children**：`<StatBadge>...</StatBadge>` 内出现非空白子节点会报 `Component <...> cannot have children ... slots/children are not supported yet`。
-- **不支持组件事件参数/lambda**：见事件契约。
+预览构建（`preview/`）现在携带自定义组件的 WXML、JS 模块与 WXSS：
+
+- `templates.js`：`window.__WXML`（页面）+ `window.__AWUI_COMPONENT_DEFS`（`<kebab> -> { module, wxml }`）。
+- `modules.js`：CommonJS loader 额外打包 `components/<kebab>/<kebab>.js`；新增 `window.__previewRequireFresh(id)` 用于为每个组件实例重新求值组件模块（保证实例状态隔离）。
+- `preview.css`：拼接所有组件 WXSS（再拼页面 WXSS，页面规则优先）。
+- `wxml-shim.js`：实现轻量 `window.Component(config)` 捕获与组件运行时：
+  - 按组件节点路径（`p/view[0]/stat-badge[1]`）维护 **持久组件实例表**；父页面 `setData` 重渲染时复用同一实例，只把新 props 通过 `observer` 写入（不重新 `attached/ready`），因此组件内部状态（如展开态、计数）在父级刷新之间保留。
+  - 首次挂载创建实例：从 `__previewRequireFresh` 取得 `createComponent()` 配置，`attached` → 渲染组件 WXML → `ready`；`OnMount/OnLoad/OnShow/OnUnmount/OnUnload` 生命周期照常运行（含异步 `Task`）。
+  - 组件模板用组件自己的 `data` 作用域渲染真实 WXML；`<slot>` 渲染父级传入的 children（保持父级作用域与父级事件处理器）；默认/命名 slot 都支持。
+  - 组件内 `bindtap`/`bindinput` 等事件调用组件方法（`this` 为组件实例，`setData` 触发重渲染）；`TriggerEvent` → `triggerEvent` 派发到父级标签上的 `bind:<event>` 处理器（页面方法或父组件方法）。
+  - 支持嵌套组件（路径逐层嵌套、各自状态持久化）；`wx:if` 移除节点时调用 `detached` 并清理实例，重新出现时创建全新实例。
+  - 仅当标签没有预览组件定义/模块时（例如手写 shim 测试或自定义非 `.awaui` 组件）才回退到 `<div class="awa-component" data-component="...">` 占位标签。
+- 预览限制（仅预览层，不影响小程序产物）：组件实例路径按模板节点索引生成（动态 `wx:for` 列表重排可能复用错位）；`triggerEvent` 不模拟事件冒泡（只调用直接父级绑定）；组件样式在预览里是全局拼接（无样式隔离）；预览不模拟 `selectComponent`/`createSelectorQuery` 等完整组件 API。
+
+## 8. 仍存在的限制
+
+- **组件事件 lambda**：不支持带参数 lambda、`async () =>` 关键字 lambda、块内 `await`、捕获 `@foreach` 迭代变量（见第 4 节）；JS behavior 页面只能写纯方法名。
+- **slot**：不支持 fallback content（`<slot>...</slot>` 非空子节点报错）；slot 名必须静态；页面里不能直接用 `<slot>`。
+- **真实小程序多实例**：同一组件在页面中多次使用时，模块级 `createComponent(...)` 闭包共享同一个 C# 组件对象（预览层已按实例隔离，但小程序运行时仍是 M1 设计）；需要多实例独立状态的组件请等待后续运行时分发改造或拆成不同组件标签。
 - **不支持 `ref/out` 属性绑定、双向绑定、`Component` 外部 JS behavior**。
-- **预览仅占位**：`Templates/wxml-shim.js` 把自定义组件标签渲染为 `<div class="awa-component" data-component="<kebab>" ...>` 标签+属性占位（例如 `<stat-badge> label=Apple count=3`），不会执行组件状态/事件；完整有状态预览留待后续。
 - **C# 对象引用不是活引用**：跨组件传递对象/数组是 JSON 快照，不是共享可变实例；`List<T>` 等深类型 prop 仅做 JSON 传递，不保证在组件内拥有 C# 集合方法。
 - **组件 props 变更依赖 `observer` + `syncPage` 全量视图 diff**；尚无细粒度依赖追踪（roadmap）。
 - 组件 CSS 中运行期动态生成的 class 需能静态出现在模板 class 属性字面量中，或等待后续 `extraClasses` 支持。

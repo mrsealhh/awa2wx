@@ -155,7 +155,7 @@ CSharpEmitter（限制子集）
 | --- | --- | --- |
 | 语法/语义前端 | `AwauiParser` / `Expr` | 将 `.awaui` 模板表达式也交给 Roslyn 语义模型（当前模板表达式仍为 JS 兼容子集） |
 | C# → JS | `CSharp/CSharpTranspiler.cs` / `CSharpEmitter.cs` | 扩展 BCL、`async/await`、WX API 桥、泛型/接口/重载支持 |
-| 组件/模板复用 | `Awa2WxCompiler.DiscoverComponents` / `WxmlEmitter` 组件注册表 / `csharp-runtime.js createComponent` | M1 自定义组件已完成（props/事件/自动发现/嵌套）；slot/children 与活对象 ref 待 M2 |
+| 组件/模板复用 | `Awa2WxCompiler.DiscoverComponents` / `WxmlEmitter` 组件注册表 / `Templates/ComponentEventLowering.cs` / `csharp-runtime.js createComponent` / `wxml-shim.js` 组件实例运行时 | M2 自定义组件已完成（props/事件/slot+children/事件 lambda 包装/有状态预览）；活对象 ref prop、组件 CSS 动态 class、真实小程序多实例隔离待后续 |
 | CSS 处理 | `CssTools.Analyze` | 支持嵌套规则、`@media`、`rpx` 转换、CSS 兼容诊断 |
 | 数据与样式推断 | `Awa2WxCompiler` | 自动从 C# 源码/运行时数据推导动态 class，去掉手工 `extraClasses` |
 | 多页与预览 | `Awa2WxCompiler` | 每页独立 preview；共享 layout/app 级样式 |
@@ -171,5 +171,5 @@ CSharpEmitter（限制子集）
 | WXML `<text>` 限制 | 元素不能嵌在 `<text>` 中 | Emitter 对 span 做智能降级；生成前统计/测试覆盖 |
 | CSS 变量与 mask | Skyline / 低版本基础库支持差异 | 已在 WebView 模拟器验证；真机门禁待补，可替换 PNG/iconfont |
 | C# 逻辑不可复用 | v0.1 不翻译 C# | 明确报错；行为手写 JS；后续 Roslyn 受限转译 |
-| 预览与小程序差异 | shim 只解释子集且会整体重绘 | 定位为开发辅助；以 DevTools / 真机验收为准 |
+| 预览与小程序差异 | shim 只解释子集且会整体重绘；自定义组件实例按节点路径持久化（状态保留）但 `triggerEvent` 不模拟冒泡、`wx:for` 重排可能复用错位 | 定位为开发辅助；以 DevTools / 真机验收为准 |
 | 包体增长 | 大量数据/样式/图标会膨胀主包 | 构建报告展示体积；后续分包与按需注入 |

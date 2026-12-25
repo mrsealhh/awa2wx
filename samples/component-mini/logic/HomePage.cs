@@ -1,10 +1,15 @@
+using System.Threading.Tasks;
+
 namespace ComponentMini;
 
-public sealed class HomePage
+// Component event lambdas (() => OnPick('stat')) lower to generated wrapper methods on this
+// partial class, so the class must be declared partial.
+public partial class HomePage
 {
     public int Apples { get; set; } = 3;
     public string Picked { get; set; } = "none";
-    public string Summary => "Apples " + Apples + " · Picked " + Picked + " · Total " + ComputeTotal();
+    public int Refreshes { get; private set; }
+    public string Summary => "Apples " + Apples + " · Picked " + Picked + " · Refreshes " + Refreshes + " · Total " + ComputeTotal();
 
     public void Increment()
     {
@@ -19,6 +24,12 @@ public sealed class HomePage
     public void OnChip(string label)
     {
         Picked = "chip:" + label;
+    }
+
+    public async Task RefreshAsync()
+    {
+        await Task.Delay(10);
+        Refreshes = Refreshes + 1;
     }
 
     int ComputeTotal() => Apples + 5;

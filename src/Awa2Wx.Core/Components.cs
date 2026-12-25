@@ -53,21 +53,78 @@ public sealed class ComponentPropBinding
     public string WxmlName => ComponentNaming.LowerFirst(Name);
 }
 
+/// <summary>Light-DOM slot capabilities discovered in a component's markup.</summary>
+public sealed class ComponentSlotInfo
+{
+    public static readonly ComponentSlotInfo None = new(false, Array.Empty<string>());
+
+    public ComponentSlotInfo(bool hasDefaultSlot, IEnumerable<string> namedSlots)
+    {
+        HasDefaultSlot = hasDefaultSlot;
+        NamedSlots = new HashSet<string>(namedSlots, StringComparer.Ordinal);
+    }
+
+    public bool HasDefaultSlot { get; }
+    public HashSet<string> NamedSlots { get; }
+
+    public bool HasAnySlot => HasDefaultSlot || NamedSlots.Count > 0;
+
+    /// <summary>Scans a component markup AST for <c>&lt;slot&gt;</c> / <c>&lt;slot name="x"&gt;</c> elements.</summary>
+    public static ComponentSlotInfo Analyze(IEnumerable<MarkupNode> nodes)
+    {
+        bool hasDefault = false;
+        var named = new HashSet<string>(StringComparer.Ordinal);
+        void Walk(IEnumerable<MarkupNode> list)
+        {
+            foreach (MarkupNode node in list)
+            {
+                switch (node)
+                {
+                    case MarkupElement element:
+                        if (element.Tag == "slot")
+                        {
+                            string? name = element.Attrs.FirstOrDefault(a => a.Name == "name")?.Value?.Trim();
+                            if (!string.IsNullOrEmpty(name)) named.Add(name!);
+                            else hasDefault = true;
+                        }
+                        Walk(element.Children);
+                        break;
+                    case MarkupIf ifNode:
+                        foreach (MarkupBranch branch in ifNode.Branches) Walk(branch.Children);
+                        break;
+                    case MarkupForEach forEach:
+                        Walk(forEach.Children);
+                        break;
+                }
+            }
+        }
+        Walk(nodes);
+        return new ComponentSlotInfo(hasDefault, named);
+    }
+}
+
 /// <summary>Compile-time description of a custom component tag used by WxmlEmitter.</summary>
 public sealed class ComponentBinding
 {
     public ComponentBinding(string tag, string kebabTag, string componentFullName, IEnumerable<ComponentPropBinding> props)
+        : this(tag, kebabTag, componentFullName, props, ComponentSlotInfo.None)
+    {
+    }
+
+    public ComponentBinding(string tag, string kebabTag, string componentFullName, IEnumerable<ComponentPropBinding> props, ComponentSlotInfo slots)
     {
         Tag = tag;
         KebabTag = kebabTag;
         ComponentFullName = componentFullName;
         Props = props.ToList();
+        Slots = slots ?? ComponentSlotInfo.None;
     }
 
     public string Tag { get; }
     public string KebabTag { get; }
     public string ComponentFullName { get; }
     public List<ComponentPropBinding> Props { get; }
+    public ComponentSlotInfo Slots { get; }
 
     public ComponentPropBinding? FindProp(string attrName)
     {

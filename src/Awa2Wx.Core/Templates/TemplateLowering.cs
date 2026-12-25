@@ -139,6 +139,12 @@ internal static class TemplateLowering
                     var attrs = new List<MarkupAttr>();
                     foreach (MarkupAttr attr in element.Attrs)
                     {
+                        if (element.Tag == "slot")
+                        {
+                            // Slot names/attributes are static WXML; validated by WxmlEmitter (do not treat as template expressions).
+                            attrs.Add(attr);
+                            continue;
+                        }
                         if (element.Tag == "Chart" && attr.Name.StartsWith("@", StringComparison.Ordinal))
                         {
                             if (attr.Name != "@ontap")

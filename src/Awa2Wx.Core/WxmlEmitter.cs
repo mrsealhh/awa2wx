@@ -41,7 +41,7 @@ public sealed class WxmlEmitter
     {
         "id", "placeholder", "value", "type", "maxlength", "disabled", "name", "password",
         "placeholder-class", "placeholder-style", "confirm-type", "scroll-x", "scroll-y",
-        "enhanced", "show-scrollbar", "src", "mode",
+        "enhanced", "show-scrollbar", "src", "mode", "slot",
     };
 
     private static readonly HashSet<string> NumericPropTypes = new(StringComparer.Ordinal)
@@ -53,17 +53,19 @@ public sealed class WxmlEmitter
     private readonly StringBuilder _sb = new();
     private readonly List<string> _warnings;
     private readonly IReadOnlyDictionary<string, ComponentBinding>? _components;
+    private readonly bool _isComponentMarkup;
 
     public WxmlEmitter(CompileStats stats, List<string> warnings)
-        : this(stats, warnings, null)
+        : this(stats, warnings, null, false)
     {
     }
 
-    public WxmlEmitter(CompileStats stats, List<string> warnings, IReadOnlyDictionary<string, ComponentBinding>? components)
+    public WxmlEmitter(CompileStats stats, List<string> warnings, IReadOnlyDictionary<string, ComponentBinding>? components, bool isComponentMarkup = false)
     {
         _stats = stats;
         _warnings = warnings;
         _components = components;
+        _isComponentMarkup = isComponentMarkup;
     }
 
     public static bool IsBuiltinTag(string tag)
@@ -115,6 +117,11 @@ public sealed class WxmlEmitter
     private void EmitElement(MarkupElement element, int indent)
     {
         _stats.Elements++;
+        if (element.Tag == "slot")
+        {
+            EmitSlot(element, indent);
+            return;
+        }
         if (element.Tag == "AppIcon")
         {
             EmitAppIcon(element, indent);
@@ -243,6 +250,54 @@ public sealed class WxmlEmitter
         _sb.Append(' ', indent * 2).Append("</").Append(wxmlTag).Append(">\n");
     }
 
+    private void EmitSlot(MarkupElement element, int indent)
+    {
+        if (!_isComponentMarkup)
+        {
+            throw new CompileException($"<slot> is only allowed inside component markup at line {element.Line}.");
+        }
+        string? name = null;
+        foreach (MarkupAttr attr in element.Attrs)
+        {
+            if (attr.Name != "name")
+            {
+                throw new CompileException($"Unsupported <slot> attribute '{attr.Name}' at line {element.Line}. Supported: name.");
+            }
+            if (!attr.HasValue || string.IsNullOrWhiteSpace(attr.Value))
+            {
+                throw new CompileException($"<slot name=\"...\"> must have a non-empty static name at line {element.Line}.");
+            }
+            string slotName = attr.Value.Trim();
+            if (slotName.IndexOf('@') >= 0 || !Regex.IsMatch(slotName, @"^[A-Za-z_][A-Za-z0-9_-]*$"))
+            {
+                throw new CompileException($"<slot name> must be a static identifier (letters, digits, '_' or '-') at line {element.Line}: '{attr.Value}'.");
+            }
+            if (name != null)
+            {
+                throw new CompileException($"<slot> has duplicate name attributes at line {element.Line}.");
+            }
+            name = slotName;
+        }
+        foreach (MarkupNode child in element.Children)
+        {
+            bool blankText = child is MarkupText text && string.IsNullOrWhiteSpace(text.Raw);
+            if (!blankText)
+            {
+                throw new CompileException($"<slot> fallback content is not supported yet at line {element.Line}. Wrap default markup in the component or pass content from the parent.");
+            }
+        }
+        _stats.Slots++;
+        if (name == null)
+        {
+            _sb.Append(' ', indent * 2).Append("<slot></slot>\n");
+        }
+        else
+        {
+            _stats.NamedSlots.Add(name);
+            _sb.Append(' ', indent * 2).Append("<slot name=\"").Append(name).Append("\"></slot>\n");
+        }
+    }
+
     private void EmitAppIcon(MarkupElement element, int indent)
     {
         _stats.AppIcons++;
@@ -276,13 +331,10 @@ public sealed class WxmlEmitter
 
     private void EmitComponent(MarkupElement element, ComponentBinding binding, int indent)
     {
-        foreach (MarkupNode child in element.Children)
+        List<MarkupNode> children = EffectiveChildren(element.Children);
+        if (children.Count > 0)
         {
-            bool blankText = child is MarkupText text && string.IsNullOrWhiteSpace(text.Raw);
-            if (!blankText)
-            {
-                throw new CompileException($"Component <{element.Tag}> cannot have children at line {element.Line}: slots/children are not supported yet. Pass data through properties or move the markup to the parent.");
-            }
+            ValidateComponentChildren(element, binding);
         }
 
         var parts = new List<string>();
@@ -299,7 +351,7 @@ public sealed class WxmlEmitter
                 string handler = attr.Value.Trim();
                 if (!Regex.IsMatch(handler, @"^[A-Za-z_][A-Za-z0-9_]*$"))
                 {
-                    throw new CompileException($"Unsupported component event expression '{attr.Name}=\"{handler}\"' on <{element.Tag}> at line {element.Line}. Component events support a plain method name only (no arguments or lambdas).");
+                    throw new CompileException($"Unsupported component event expression '{attr.Name}=\"{handler}\"' on <{element.Tag}> at line {element.Line}. Component events support a plain method name or a zero-argument lambda (e.g. () => OnPick('x')) lowered to a generated wrapper method.");
                 }
                 _stats.EventHandlers.Add(handler);
                 _stats.Events++;
@@ -310,6 +362,11 @@ public sealed class WxmlEmitter
             {
                 CollectClasses(attr.Value);
                 parts.Add($"class=\"{ConvertInterpolations(attr.Value, element.Line, isAttribute: true)}\"");
+                continue;
+            }
+            if (attr.Name == "slot")
+            {
+                parts.Add($"slot=\"{ParseSlotAttrValue(attr, element)}\"");
                 continue;
             }
             if (attr.Name.StartsWith("@", StringComparison.Ordinal))
@@ -338,7 +395,104 @@ public sealed class WxmlEmitter
         _stats.UsedComponents.Add(binding.KebabTag);
         string open = "<" + binding.KebabTag;
         if (parts.Count > 0) open += " " + string.Join(" ", parts);
-        _sb.Append(' ', indent * 2).Append(open).Append("></").Append(binding.KebabTag).Append(">\n");
+        if (children.Count == 0)
+        {
+            _sb.Append(' ', indent * 2).Append(open).Append("></").Append(binding.KebabTag).Append(">\n");
+            return;
+        }
+        _sb.Append(' ', indent * 2).Append(open).Append(">\n");
+        EmitNodes(children, indent + 1);
+        _sb.Append(' ', indent * 2).Append("</").Append(binding.KebabTag).Append(">\n");
+    }
+
+    /// <summary>Returns light-DOM children without whitespace-only text nodes.</summary>
+    public static List<MarkupNode> EffectiveChildren(List<MarkupNode> children)
+    {
+        var result = new List<MarkupNode>();
+        foreach (MarkupNode child in children)
+        {
+            if (child is MarkupText text && string.IsNullOrWhiteSpace(text.Raw)) continue;
+            if (child is MarkupStatementBlock) continue;
+            result.Add(child);
+        }
+        return result;
+    }
+
+    /// <summary>Validates light-DOM children (slot requirements) against the target component's slots.</summary>
+    public static void ValidateComponentChildren(MarkupElement element, ComponentBinding binding)
+    {
+        var named = new List<(string Name, int Line)>();
+        bool needsDefault = false;
+        int defaultLine = element.Line;
+        void Visit(List<MarkupNode> nodes)
+        {
+            foreach (MarkupNode child in nodes)
+            {
+                if (child is MarkupText text)
+                {
+                    if (!string.IsNullOrWhiteSpace(text.Raw)) { needsDefault = true; defaultLine = text.Line; }
+                    continue;
+                }
+                if (child is MarkupStatementBlock) continue;
+                if (child is MarkupElement el)
+                {
+                    MarkupAttr? slotAttr = el.Attrs.FirstOrDefault(a => a.Name == "slot");
+                    if (slotAttr != null)
+                    {
+                        named.Add((ParseSlotAttrValue(slotAttr, el), el.Line));
+                    }
+                    else
+                    {
+                        needsDefault = true;
+                        defaultLine = el.Line;
+                    }
+                    continue;
+                }
+                if (child is MarkupIf ifNode)
+                {
+                    foreach (MarkupBranch branch in ifNode.Branches) Visit(branch.Children);
+                    continue;
+                }
+                if (child is MarkupForEach forEach)
+                {
+                    Visit(forEach.Children);
+                }
+            }
+        }
+        Visit(element.Children);
+
+        ComponentSlotInfo slots = binding.Slots;
+        if (needsDefault && !slots.HasDefaultSlot)
+        {
+            if (!slots.HasAnySlot)
+            {
+                throw new CompileException($"Component <{element.Tag}> has no <slot> but children were provided at line {element.Line}. Add <slot></slot> to the component markup, or pass data through properties.");
+            }
+            throw new CompileException($"Component <{element.Tag}> has no default <slot> but unnamed children were provided at line {defaultLine}. Add <slot></slot> to the component or wrap the child in <view slot=\"name\"> for one of: {string.Join(", ", slots.NamedSlots.OrderBy(n => n, StringComparer.Ordinal))}.");
+        }
+        foreach ((string name, int line) in named)
+        {
+            if (!slots.NamedSlots.Contains(name))
+            {
+                string available = slots.NamedSlots.Count == 0 ? "(none)" : string.Join(", ", slots.NamedSlots.OrderBy(n => n, StringComparer.Ordinal));
+                throw new CompileException($"Component <{element.Tag}> has no <slot name=\"{name}\"> but a child with slot=\"{name}\" was provided at line {line}. Named slots: {available}.");
+            }
+        }
+    }
+
+    /// <summary>Validates and returns a static slot="name" attribute value.</summary>
+    public static string ParseSlotAttrValue(MarkupAttr attr, MarkupElement element)
+    {
+        string value = (attr.Value ?? string.Empty).Trim();
+        if (!attr.HasValue || value.Length == 0)
+        {
+            throw new CompileException($"slot attribute on <{element.Tag}> at line {element.Line} must have a static slot name.");
+        }
+        if (value.IndexOf('@') >= 0 || !Regex.IsMatch(value, @"^[A-Za-z_][A-Za-z0-9_-]*$"))
+        {
+            throw new CompileException($"slot attribute on <{element.Tag}> at line {element.Line} must be a static identifier (letters, digits, '_' or '-'): '{attr.Value}'.");
+        }
+        return value;
     }
 
     private static bool IsBoolType(string type) => type is "bool" or "boolean";

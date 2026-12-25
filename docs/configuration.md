@@ -56,7 +56,8 @@
       "markup": "components/StatBadge.awaui",
       "component": "MyApp.Components.StatBadge",
       "styleSheet": "styles/theme.css",
-      "pageWxss": "styles/badge.wxss"
+      "pageWxss": "styles/badge.wxss",
+      "csharpTemplates": false
     }
   ]
 }
@@ -69,8 +70,9 @@
 | `component` | 否 | C# 组件类全名；默认 `<markup @namespace>.<文件名>`（无 `@code` 时必须显式配置；类需可无参构造） |
 | `styleSheet` | 否 | 组件样式抽取源；省略时沿用首个页面的 `styleSheet` |
 | `pageWxss` | 否 | 追加到组件共享规则之后的 WXSS 覆盖 |
+| `csharpTemplates` | 否 | 对没有 `@code` 块的外部组件类显式启用 C# 模板 lowering（默认 `false`；有 `@code` 自动启用）。组件类需为 `partial`，生成成员写入 `<markup>.tpl.g.cs` |
 
-组件 props/事件契约、`usingComponents` 生成、嵌套组件与 M1 限制（无 slot/children、事件 handler 必须纯方法名、预览占位）见 [components.md](components.md)。
+组件 props/事件/slot/children 契约、`usingComponents` 生成、嵌套组件、有状态预览与剩余限制见 [components.md](components.md)。组件事件 lambda 生成的包装方法写入 `<markup>.evt.g.cs`（外部 C# 页面类/组件类需声明 `partial`）。
 
 ### C# 组件模式示例
 

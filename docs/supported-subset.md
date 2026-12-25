@@ -42,6 +42,7 @@ awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不�
 | `@if (cond) { ... } else if (cond2) { ... } else { ... }` | `<block wx:if="{{cond}}">` / `<block wx:elif="{{cond2}}">` / `<block wx:else>` |
 | `@foreach (var item in expr) { ... }` | `<block wx:for="{{expr}}" wx:for-item="item" wx:for-index="itemIdx" ...>` |
 | `@key`（写在循环子元素上） | `@key="item.id"` → `wx:key="id"`；`@key="item"` → `wx:key="*this"`；其他表达式不输出 `wx:key` |
+| `@{ ... }`（C# 模板模式） | 内联 C# 语句块，不输出 WXML；声明/赋值在 `__tplRefresh` 中执行并供子树表达式引用（见 5.5） |
 | `@* ... *@` | 注释，编译期剥离 |
 | `@namespace` / `@using` 开头行 | 捕获进 C# 编译；不会输出到 WXML |
 | `@code { ... }` | 捕获为 C# partial 组件类成员并自动启用 C# 模板模式 |
@@ -99,25 +100,35 @@ __event: function (e) {
 - 顶层简单的 public 属性/字段路径（如 `@Label`、`@if (ShowNote)`）直接保留原 WXML 表达式以兼容既有页面。
 - 未解析的符号/语法错误报告为 `CompileException`，定位到 `.awaui:行号`。
 
-### 5.2 `@foreach` 循环包装
-- `@foreach (var item in CollectionExpr)` 会生成一个私有嵌套包装类 `__LoopNItem` 与组件属性 `__loop_N`：
-  - 集合表达式与循环内表达式/条件/方法调用在组件上下文中求值；
-  - 循环内 `@item.Name` 等简单成员通过包装属性暴露，WXML 保留 `item.Name`；
-  - 复杂表达式/条件生成包装计算属性（`item.__tpl_N` / `item.__tpl_cond_N`）；
-  - `@key="item.Id"` 生成 `wx:key="Id"`；复杂 key 表达式生成 `item.__key_N` 与 `wx:key="__key_N"`。
-- WXML 为 `wx:for="{{__loop_N}}"`、`wx:for-item="item"`；`page.data.__loop_N` 是普通对象数组。
-- 支持单层循环；**嵌套 `@foreach` 会明确报错**（暂不支持）。
+### 5.2 `@foreach` 循环包装（支持嵌套）
+- `@foreach (var item in CollectionExpr)` 会生成私有嵌套包装类 `__LoopNItem` 与列表属性：
+  - 顶层循环属性 `__loop_N` 在组件上；嵌套循环属性 `__loop_M` 在外层包装项上，WXML 为 `wx:for="{{outer.__loop_M}}"`，支持任意层级嵌套（内层变量与外层变量可同时用于表达式/条件/helper/key/事件参数）；
+  - 集合表达式与循环表达式/条件/方法调用在对应作用域上下文中求值；`@item.Name` / `@outer.Name` 等简单成员通过包装属性透传，WXML 保留成员路径；
+  - 复杂表达式/条件/key 生成包装计算属性（`item.__tpl_N` / `item.__tpl_cond_N` / `item.__key_N`）；嵌套 helper 自动接收外层+内层循环变量；
+  - `@key="item.Id"` 生成 `wx:key="Id"`；复杂/直接变量 key 生成 `item.__key_N` 与 `wx:key="__key_N"`；
+  - 嵌套循环不允许与外层循环同名迭代变量（明确报错），避免作用域歧义。
 
 ### 5.3 事件与 lambda
 - `@onclick="Handler"` 直接绑定；`@onclick="Method(arg, ...)"`（含循环内 `Select(item.Id)` 与 `() => Select(item.Id)` 这类简单方法调用 lambda）生成 `__event` + `data-argN` 派发。
 - 顶层复杂 lambda（`() => Store.ClearFilters()`、`() => Store.Count++`、`() => _ = LoadAsync()`）、方法组（`Store.ClearFilters`）生成组件包装方法 `__evt_N`（异步 Task lambda 生成 `async Task` 包装），通过 `__bindings` 元数据注册到 Page；WXML 直接绑定 `__evt_N`。
+- 块 lambda：顶层 `@onclick="() => { Count++; }"` 等语句块 lambda 生成 `__evt_N` 包装方法（支持多条语句/赋值/调用）；输入事件块 lambda `e => { Query = e.Value; }` 生成 `__evt_N(AwAUI.InputEvent e)`；`@foreach` 内块 lambda 仅支持单个组件方法调用语句（如 `() => { Pick(item.Id); }`），否则明确报错。
 - 输入事件 lambda `e => OnSearch(e.Value)` 生成 `__evt_N(AwAUI.InputEvent e)`，运行时从 `e.detail.value` 构造 `InputEvent`。
-- 不支持：block lambda `() => { ... }`、`@foreach` 内带参数/复杂闭包的 lambda、`async` 关键字 lambda、多参数 lambda；均报告 `.awaui:行号` 的 `CompileException`。
+- 仍不支持：多参数 lambda、`async` 关键字 lambda、循环内成员对象事件调用（如 `() => Store.ApplyView(v)`）、事件包装 lambda 捕获模板模式变量/内联局部变量；均报告 `.awaui:行号` 的 `CompileException`。
 
-### 5.4 其他限制
-- `@if` 中的模式变量绑定（如 `is { Length: > 0 } starsText`）暂不支持，需改写为纯 bool 表达式。
-- 内联语句块 `@{ ... }` 暂不支持，需移到 `@code` 或事件方法。
+### 5.4 `@if` 模式变量绑定
+- 支持顶层 `is` 模式绑定并在分支内使用绑定变量：`@if (RepoStarsText() is { Length: > 0 } starsText)`、`@if (x is { } nonNull)`、`@if (x is int n && n > 0)`；绑定变量可用于文本/属性插值、复杂表达式、嵌套 `@if`/`@foreach` 以及直接组件事件参数。
+- Lowering：条件改为生成布尔属性/包装条件，绑定值生成带类型的内部访问器（`__tpl_bind_N()`）与匹配判定（`__tpl_match_N()`），绑定变量引用改写为访问器调用；条件不成立时引用绑定变量的表达式不会执行（空值/短路保护），运行时随 `__view` 同步更新。
+- 绑定变量类型来自 Roslyn probe 语义模型；嵌套在属性子模式中的绑定（如 `is { Inner: { } v }`）或非 `@if` 条件中的 `is` 绑定变量会明确报错，不会静默降级。条件表达式可能被重复求值，建议保持纯函数/属性访问。
+
+### 5.5 内联语句块 `@{ ... }`
+- 支持顶层及 `@if` 分支内的内联 C# 语句块，例如 `@{ var page = Store.BuildTablePage(); var columns = page.Columns; }`；块不输出 WXML。
+- 支持：局部声明（`var x = expr;` 或显式类型，必须有初始化器）、赋值表达式语句、方法/表达式语句；`await`、`out var`、嵌套控制流语句等会明确报 `.awaui:line` 错误。
+- Lowering：声明局部变量生成私有字段（按 probe 解析类型，字段名带块前缀防冲突），语句改写为字段赋值/表达式并生成 `internal void __tplRefresh()`；运行时在读取 `__view` 前调用 `__tplRefresh()`（`toViewData` → `config.data` / `syncPage` 自动刷新）。`__tplRefresh` 不会暴露为页面方法。
+- 局部变量在标记词法作用域内可见（同一块/后续兄弟节点/子树）；`@foreach` 内的 `@{ ... }` 暂不支持并明确报错。分支内的语句块按文档顺序在每次 refresh 时求值（不按分支条件惰性跳过），请避免有副作用的无保护语句。
+
+### 5.6 其他限制
 - 循环元素类型为匿名类型时暂不支持（请在 `@code` 中定义具名类型）。
+- `@for` / `@while` / `@switch` 标记循环/分支暂不支持；模板事件包装 lambda 尚不能捕获模式变量/内联块局部变量（直接调用参数或 `__event` 参数可以）。
 
 ## 6. `<AppIcon>` 图标库
 

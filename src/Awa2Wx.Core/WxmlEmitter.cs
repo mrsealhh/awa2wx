@@ -95,6 +95,8 @@ public sealed class WxmlEmitter
                 case MarkupForEach forEach:
                     EmitForEach(forEach, indent);
                     break;
+                case MarkupStatementBlock:
+                    break;
                 default:
                     throw new CompileException($"Unsupported node type {node.GetType().Name}.");
             }

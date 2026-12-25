@@ -1,9 +1,10 @@
 # 路线图
 
-## v0.7.0 — BCL M2 / LINQ 扩展（进行中）
+## v0.7.0 — BCL M2 / LINQ 扩展 + 模板 lowering M2（开发中）
 
-主题：让 C# 业务逻辑中的 JSON、Guid、集合与 LINQ 常用写法无需改写成 JS。
+主题：补齐 JSON/Guid/集合/LINQ 常用 C# 写法，并让真实 AwaLens `MainView.awaui` 这类复杂标记更接近直接编译。
 
+### BCL / LINQ
 - [x] **`System.Text.Json`**：`JsonSerializer.Serialize(value[, options])`（`JsonSerializerOptions.WriteIndented` 2 空格缩进、`PropertyNamingPolicy = JsonNamingPolicy.CamelCase`、`PropertyNameCaseInsensitive`）、`Deserialize<T>`（primitive/List/Dictionary/数组/HashSet/Guid/DateTime/源码 class 与 record 递归嵌套、缺失属性忽略、null → null/default、options 传入）、`JsonDocument.Parse` + `JsonElement` 最小 API（`ValueKind/GetProperty/TryGetProperty/Get*/EnumerateArray/EnumerateObject`）；不支持的 options/成员/目标类型编译期报错
 - [x] **`Guid`**：`NewGuid/Empty/Parse/TryParse(out)/ToString("N"|"D"|"B"|"P")/Equals/CompareTo`，canonical 小写字符串表示，`toPlain`/JSON 为字符串
 - [x] **`HashSet<T>`**：`Add/Remove/Contains/Clear/Count/UnionWith/IntersectWith/ExceptWith/SymmetricExceptWith/IsSubsetOf/IsSupersetOf/Overlaps/SetEquals/ToArray/ToList`、`foreach`、LINQ 源、`toPlain` 数组
@@ -13,6 +14,15 @@
 - [x] **测试与文档**：`tests/Awa2Wx.Tests/BclM2Tests.cs`（含 .NET/JS 一致性、错误用例）；刷新 `docs/csharp-subset.md`
 - [ ] JSON 完整选项与常用扩展：自定义 `JsonConverter`、`JsonSerializerDefaults.Web`、`JsonDocumentOptions`、`JsonElement.GetDateTime/Clone`、`Serialize(value, Type)`、流式 `Utf8JsonWriter`/`JsonSerializer.DeserializeAsync`
 - [ ] 更多 BCL：`DateTimeOffset`、`SortedSet<T>`/`SortedDictionary`、`TimeSpan.ParseExact`、`BigInteger`、`DateTime` 时区/日历
+
+### 模板 lowering
+- [x] **嵌套 `@foreach`**：任意层级包装类/嵌套列表（外层包装项持有 `__loop_M`、子包装项持有 `__parent`），跨层表达式/条件/helper/`@key`/事件参数/三层及以上嵌套；同名嵌套迭代变量明确报错
+- [x] **`@if` 模式变量绑定**：`is { Length: > 0 } x`、`is { } x`、`is int n && ...` 在顶层与循环内均可 lowered 为匹配/绑定访问器 + 短路保护；嵌套子模式绑定显式报错
+- [x] **内联 `@{ ... }` 语句块**：局部声明/赋值/表达式语句 → 生成字段 + `internal __tplRefresh()`；运行时 `toViewData` 读取 `__view` 前调用；词法作用域；循环内显式报错
+- [x] **块 lambda 事件**：顶层/输入块 lambda 生成 `__evt_N` 包装方法；循环内单组件方法调用块 lambda 降为 `__event` 派发；多参数/async lambda 仍明确报错
+- [x] 测试与文档：`TemplateLoweringM2Tests`（嵌套三层循环/模式绑定/内联块/块 lambda/错误行号），更新 `docs/supported-subset.md`、路线图
+- [ ] 模板 lowering 后续：`@for`/`@while`/`@switch` 标记控制流、事件包装 lambda 捕获模板变量、分支内语句块按条件惰性刷新、模式条件单次求值
+- [ ] 自定义组件 M2（slot/children、事件参数/lambda、ref props、有状态预览等；见 v0.6 节）
 
 ## v0.6.0 — 导入、`@code`/模板表达式、BCL、Chart、自定义组件
 
@@ -99,9 +109,9 @@
 ### C# 与 AwAUI 兼容
 - [ ] `[State]` 之外的 AwAUI 源生成器语义：`State<T>` / `[Computed]` / `[Inject]` 映射到 `state` + `syncPage`
 - [ ] 复用 AwAUI 的响应式状态依赖追踪（细粒度 `setData` / 局部重建）
-- [ ] 模板 lowering 增强：嵌套 `@foreach`、块/多参数 lambda、`@if` 模式绑定变量、内联 `@{ ... }` 语句块
-- [x] BCL M2（v0.7）：`JsonSerializer`/`JsonDocument`、`DateTime` `ParseExact`、`HashSet`、`Enum` 辅助、`Guid`、LINQ 扩展
-- [ ] BCL 后续：`DateTimeOffset`、`SortedSet`/`SortedDictionary`、自定义 `JsonConverter`、`BigInteger`
+- [x] **模板 lowering M2（v0.7）**：嵌套 `@foreach`、`@if` 模式变量绑定、内联 `@{ ... }` 语句块（`__tplRefresh` hook）、块/输入事件 lambda；仍不支持 `@for`/`@while`/`@switch`、多参数/async lambda、循环内成员对象事件调用、事件包装捕获模板变量
+- [x] **BCL M2（v0.7）**：`JsonSerializer`/`JsonDocument`、`DateTime` `ParseExact`、`HashSet`、`Enum` 辅助、`Guid`、LINQ 扩展
+- [ ] BCL 后续：`DateTimeOffset`、`SortedSet`/`SortedDictionary`、自定义 `JsonConverter`、`BigInteger`、`TimeSpan.ParseExact`
 - [ ] 元组、`throw` 表达式、`using var`/`await using`、record 值相等与 `ToString` 合成、`yield`
 - [ ] 强类型 `Wx.Request`（headers/JSON/错误模型）、WebSocket / File / 设备能力桥；小程序 PlatformServices 适配层
 - [ ] 泛型方法/泛型类、方法重载、接口多态、继承 BCL 类型

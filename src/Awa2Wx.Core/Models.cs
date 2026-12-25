@@ -21,6 +21,9 @@ public sealed record MarkupBranch(string? Condition, List<MarkupNode> Children, 
 
 public sealed record MarkupForEach(string VarName, string CollectionExpr, List<MarkupNode> Children, int Line) : MarkupNode;
 
+/// <summary>An inline <c>@{ ... }</c> C# statement block in markup; no visual output.</summary>
+public sealed record MarkupStatementBlock(string Code, int Line) : MarkupNode;
+
 /// <summary>A captured <c>@code { ... }</c> block from an <c>.awaui</c> file, with its original source position.</summary>
 public sealed record AwauiCodeBlock(string Code, int StartLine, int StartColumn, int SourceOffset, int Length);
 

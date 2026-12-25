@@ -401,6 +401,13 @@ public sealed class AwauiParser
                     textLine = LineAt(_pos);
                     continue;
                 }
+                if (_pos + 1 < _source.Length && _source[_pos + 1] == '{')
+                {
+                    FlushText();
+                    nodes.Add(ParseStatementBlock());
+                    textLine = LineAt(_pos);
+                    continue;
+                }
                 if (IsDirective("@code") || IsDirective("@inject"))
                 {
                     throw new CompileException($"'{ReadDirectiveWord()}' blocks are not supported by the mini-program subset at line {LineAt(_pos)}. Move logic into page behavior JS.");
@@ -437,8 +444,23 @@ public sealed class AwauiParser
         MarkupText t => t.Line,
         MarkupIf i => i.Line,
         MarkupForEach f => f.Line,
+        MarkupStatementBlock s => s.Line,
         _ => 0,
     };
+
+    private MarkupStatementBlock ParseStatementBlock()
+    {
+        int line = LineAt(_pos);
+        int open = _pos + 1;
+        int close = FindMatchingBrace(_source, open);
+        if (close < 0)
+        {
+            throw new CompileException($"Unterminated '@{{ ... }}' statement block starting at line {line}.");
+        }
+        string code = _source.Substring(open + 1, close - open - 1);
+        _pos = close + 1;
+        return new MarkupStatementBlock(code, line);
+    }
 
     private MarkupElement ParseElement()
     {

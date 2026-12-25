@@ -1,6 +1,20 @@
 # 路线图
 
-## v0.6.0 — 导入、`@code`/模板表达式、BCL、Chart、自定义组件（当前版本）
+## v0.7.0 — BCL M2 / LINQ 扩展（进行中）
+
+主题：让 C# 业务逻辑中的 JSON、Guid、集合与 LINQ 常用写法无需改写成 JS。
+
+- [x] **`System.Text.Json`**：`JsonSerializer.Serialize(value[, options])`（`JsonSerializerOptions.WriteIndented` 2 空格缩进、`PropertyNamingPolicy = JsonNamingPolicy.CamelCase`、`PropertyNameCaseInsensitive`）、`Deserialize<T>`（primitive/List/Dictionary/数组/HashSet/Guid/DateTime/源码 class 与 record 递归嵌套、缺失属性忽略、null → null/default、options 传入）、`JsonDocument.Parse` + `JsonElement` 最小 API（`ValueKind/GetProperty/TryGetProperty/Get*/EnumerateArray/EnumerateObject`）；不支持的 options/成员/目标类型编译期报错
+- [x] **`Guid`**：`NewGuid/Empty/Parse/TryParse(out)/ToString("N"|"D"|"B"|"P")/Equals/CompareTo`，canonical 小写字符串表示，`toPlain`/JSON 为字符串
+- [x] **`HashSet<T>`**：`Add/Remove/Contains/Clear/Count/UnionWith/IntersectWith/ExceptWith/SymmetricExceptWith/IsSubsetOf/IsSupersetOf/Overlaps/SetEquals/ToArray/ToList`、`foreach`、LINQ 源、`toPlain` 数组
+- [x] **`Enum` 辅助**：`Parse<TEnum>`/`TryParse<TEnum>`（含 `ignoreCase`、标志逗号）、`GetNames<TEnum>`、`GetValues<TEnum>`、`IsDefined<TEnum>`、`GetName<TEnum>`；枚举 `.ToString()`/插值/拼接输出成员名
+- [x] **`DateTime` M2**：`ParseExact`/`TryParseExact(out)`（单格式或格式数组，常用格式与标准符）、`SpecifyKind`、`ToUniversalTime`/`ToLocalTime`（UTC 墙钟下为无操作）
+- [x] **LINQ 扩展**：`SelectMany`（含结果选择器）、`GroupBy`（分组对象 `{ Key, Values }`/`.Count()`/可枚举）、`ToDictionary`、`Single`/`SingleOrDefault`、`ElementAt`/`ElementAtOrDefault`、`Contains`、`Reverse`、`Concat`、`SkipWhile`/`TakeWhile`、`DefaultIfEmpty`、`Cast`、`FirstOrDefault`/`LastOrDefault`/`SingleOrDefault` 默认值重载、`Dictionary.GetValueOrDefault`
+- [x] **测试与文档**：`tests/Awa2Wx.Tests/BclM2Tests.cs`（含 .NET/JS 一致性、错误用例）；刷新 `docs/csharp-subset.md`
+- [ ] JSON 完整选项与常用扩展：自定义 `JsonConverter`、`JsonSerializerDefaults.Web`、`JsonDocumentOptions`、`JsonElement.GetDateTime/Clone`、`Serialize(value, Type)`、流式 `Utf8JsonWriter`/`JsonSerializer.DeserializeAsync`
+- [ ] 更多 BCL：`DateTimeOffset`、`SortedSet<T>`/`SortedDictionary`、`TimeSpan.ParseExact`、`BigInteger`、`DateTime` 时区/日历
+
+## v0.6.0 — 导入、`@code`/模板表达式、BCL、Chart、自定义组件
 
 主题：让真实 AwAUI 项目「可自动导入、可用 C# 写页面与组件、可画 Canvas 图表」。
 
@@ -86,7 +100,8 @@
 - [ ] `[State]` 之外的 AwAUI 源生成器语义：`State<T>` / `[Computed]` / `[Inject]` 映射到 `state` + `syncPage`
 - [ ] 复用 AwAUI 的响应式状态依赖追踪（细粒度 `setData` / 局部重建）
 - [ ] 模板 lowering 增强：嵌套 `@foreach`、块/多参数 lambda、`@if` 模式绑定变量、内联 `@{ ... }` 语句块
-- [ ] BCL：`JsonSerializer`/`JsonDocument`、`DateTime` 时区与 `ParseExact`、`HashSet`、`Enum` 辅助、`Guid`
+- [x] BCL M2（v0.7）：`JsonSerializer`/`JsonDocument`、`DateTime` `ParseExact`、`HashSet`、`Enum` 辅助、`Guid`、LINQ 扩展
+- [ ] BCL 后续：`DateTimeOffset`、`SortedSet`/`SortedDictionary`、自定义 `JsonConverter`、`BigInteger`
 - [ ] 元组、`throw` 表达式、`using var`/`await using`、record 值相等与 `ToString` 合成、`yield`
 - [ ] 强类型 `Wx.Request`（headers/JSON/错误模型）、WebSocket / File / 设备能力桥；小程序 PlatformServices 适配层
 - [ ] 泛型方法/泛型类、方法重载、接口多态、继承 BCL 类型

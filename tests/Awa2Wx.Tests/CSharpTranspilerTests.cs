@@ -973,11 +973,11 @@ public sealed class CSharpTranspilerTests : IDisposable
             {
                 public static void M()
                 {
-                    DateTime.TryParseExact("2024-01-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d);
+                    TimeSpan.TryParse("01:00:00", CultureInfo.InvariantCulture, out var ts);
                 }
             }
             """));
-        Assert.Contains("System.DateTime.TryParseExact", outEx.Message);
+        Assert.Contains("System.TimeSpan.TryParse", outEx.Message);
         Assert.Contains("line 7", outEx.Message);
 
         var userOutEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""

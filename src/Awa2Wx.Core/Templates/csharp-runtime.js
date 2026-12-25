@@ -72,6 +72,8 @@
     if (x === null || x === undefined) throw new TypeError('Cannot iterate null/undefined');
     if (Array.isArray(x) || typeof x === 'string') return x;
     if (x instanceof List) return x._a;
+    if (x instanceof HashSet) return x._s;
+    if (x instanceof Grouping) return x._a;
     if (x instanceof Dictionary) {
       var entries = [];
       x._m.forEach(function (v, k) { entries.push({ Key: k, Value: v }); });
@@ -106,6 +108,8 @@
   function size(x) {
     if (x === null || x === undefined) return 0;
     if (x instanceof List) return x.Count;
+    if (x instanceof HashSet) return x._s.size;
+    if (x instanceof Grouping) return x._a.length;
     if (x instanceof Dictionary) return x.Count;
     if (typeof x.length === 'number') return x.length;
     if (typeof x.Count === 'number') return x.Count;
@@ -208,6 +212,8 @@
     if (x === null || x === undefined) return [];
     if (Array.isArray(x)) return x;
     if (x instanceof List) return x._a;
+    if (x instanceof HashSet) return Array.from(x._s);
+    if (x instanceof Grouping) return x._a;
     if (typeof x === 'string') return x.split('');
     if (typeof x[Symbol.iterator] === 'function') return Array.from(x);
     return [];
@@ -582,6 +588,12 @@
     try {
       if (v instanceof List) {
         out = v._a.map(function (x) { return toPlain(x, stack); });
+      } else if (v instanceof HashSet) {
+        out = Array.from(v._s).map(function (x) { return toPlain(x, stack); });
+      } else if (v instanceof Grouping) {
+        out = v._a.map(function (x) { return toPlain(x, stack); });
+      } else if (typeof CsJsonElement === 'function' && v instanceof CsJsonElement) {
+        out = toPlain(v._v, stack);
       } else if (v instanceof Dictionary) {
         out = {};
         v._m.forEach(function (val, key) { out[String(key)] = toPlain(val, stack); });
@@ -1872,6 +1884,808 @@
     return false;
   }
 
+  // ---------------------------------------------------------------- BCL M2: JsonSerializer/JsonDocument, Guid, HashSet, Enum, DateTime.ParseExact, LINQ breadth
+
+  function Grouping(key, items) {
+    this.Key = key;
+    this._a = items;
+  }
+  Grouping.prototype.Count = function () { return this._a.length; };
+  Grouping.prototype.ToArray = function () { return this._a.slice(); };
+  Grouping.prototype[Symbol.iterator] = function () { return this._a[Symbol.iterator](); };
+  Object.defineProperty(Grouping.prototype, 'Values', {
+    get: function () { return new List(this._a.slice()); }, enumerable: false, configurable: true
+  });
+
+  linq.firstOrDefault = function (src, pred, def) {
+    var a = toArray(src);
+    for (var i = 0; i < a.length; i++) if (!pred || pred(a[i], i)) return a[i];
+    return def !== undefined ? def : null;
+  };
+  linq.lastOrDefault = function (src, pred, def) {
+    var a = toArray(src);
+    for (var i = a.length - 1; i >= 0; i--) if (!pred || pred(a[i], i)) return a[i];
+    return def !== undefined ? def : null;
+  };
+  linq.single = function (src, pred, def) {
+    var a = toArray(src), found = null, count = 0;
+    for (var i = 0; i < a.length; i++) {
+      if (!pred || pred(a[i], i)) {
+        found = a[i];
+        count++;
+        if (count > 1) throw new Error('Sequence contains more than one matching element');
+      }
+    }
+    if (count === 0) throw new Error('Sequence contains no matching element');
+    return found;
+  };
+  linq.singleOrDefault = function (src, pred, def) {
+    var a = toArray(src), found = null, count = 0;
+    for (var i = 0; i < a.length; i++) {
+      if (!pred || pred(a[i], i)) {
+        found = a[i];
+        count++;
+        if (count > 1) throw new Error('Sequence contains more than one matching element');
+      }
+    }
+    if (count === 0) return def !== undefined ? def : null;
+    return found;
+  };
+  linq.selectMany = function (src, collSel, resSel) {
+    var a = toArray(src), out = [];
+    for (var i = 0; i < a.length; i++) {
+      var inner = toArray(collSel(a[i], i));
+      for (var j = 0; j < inner.length; j++) {
+        out.push(resSel ? resSel(a[i], inner[j], i) : inner[j]);
+      }
+    }
+    return out;
+  };
+  linq.groupBy = function (src, keySel, elemSel, resSel) {
+    var a = toArray(src), map = new Map();
+    for (var i = 0; i < a.length; i++) {
+      var v = a[i], k = keySel(v, i);
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push(elemSel ? elemSel(v, i) : v);
+    }
+    var groups = [];
+    map.forEach(function (items, k) { groups.push(new Grouping(k, items)); });
+    if (resSel) return groups.map(function (g) { return resSel(g.Key, g); });
+    return groups;
+  };
+  linq.toDictionary = function (src, keySel, elemSel) {
+    var a = toArray(src), entries = [], seen = new Set();
+    for (var i = 0; i < a.length; i++) {
+      var k = keySel(a[i], i);
+      if (seen.has(k)) throw new Error('An item with the same key has already been added: ' + k);
+      seen.add(k);
+      entries.push([k, elemSel ? elemSel(a[i], i) : a[i]]);
+    }
+    return new Dictionary(entries);
+  };
+  function defaultElement(a) {
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] !== null && a[i] !== undefined) {
+        if (typeof a[i] === 'number') return 0;
+        if (typeof a[i] === 'boolean') return false;
+        return null;
+      }
+    }
+    return null;
+  }
+  linq.elementAt = function (src, index) {
+    var a = toArray(src);
+    index = Number(index);
+    if (!isFinite(index) || Math.floor(index) !== index || index < 0 || index >= a.length) {
+      throw new Error('ArgumentOutOfRangeException: Index was out of range.');
+    }
+    return a[index];
+  };
+  linq.elementAtOrDefault = function (src, index) {
+    var a = toArray(src);
+    index = Number(index);
+    if (!isFinite(index) || Math.floor(index) !== index || index < 0 || index >= a.length) {
+      return defaultElement(a);
+    }
+    return a[index];
+  };
+  linq.contains = function (src, value) { return toArray(src).indexOf(value) >= 0; };
+  linq.reverse = function (src) { return toArray(src).slice().reverse(); };
+  linq.concat = function (src, second) { return toArray(src).concat(toArray(second)); };
+  linq.skipWhile = function (src, pred) {
+    var a = toArray(src), i = 0;
+    while (i < a.length && pred(a[i], i)) i++;
+    return a.slice(i);
+  };
+  linq.takeWhile = function (src, pred) {
+    var a = toArray(src), i = 0;
+    while (i < a.length && pred(a[i], i)) i++;
+    return a.slice(0, i);
+  };
+  linq.defaultIfEmpty = function (src, def) {
+    var a = toArray(src).slice();
+    if (a.length === 0) return [def === undefined ? null : def];
+    return a;
+  };
+  linq.cast = function (src) { return toArray(src).slice(); };
+  function reverseInPlace(src) {
+    var a = toArray(src);
+    a.reverse();
+    return src;
+  }
+
+  Dictionary.prototype.GetValueOrDefault = function (key, def) {
+    if (this._m.has(key)) return this._m.get(key);
+    return def === undefined ? null : def;
+  };
+
+  // ---- HashSet<T> (JS Set backed, insertion ordered)
+
+  function HashSet(items) {
+    this._s = new Set();
+    if (items !== undefined && items !== null) {
+      var a = toArray(items);
+      for (var i = 0; i < a.length; i++) this._s.add(a[i]);
+    }
+  }
+  Object.defineProperty(HashSet.prototype, 'Count', { get: function () { return this._s.size; }, enumerable: false, configurable: true });
+  HashSet.prototype.Add = function (v) {
+    if (this._s.has(v)) return false;
+    this._s.add(v);
+    return true;
+  };
+  HashSet.prototype.Remove = function (v) { return this._s.delete(v); };
+  HashSet.prototype.Contains = function (v) { return this._s.has(v); };
+  HashSet.prototype.Clear = function () { this._s.clear(); };
+  HashSet.prototype.UnionWith = function (other) {
+    var a = toArray(other);
+    for (var i = 0; i < a.length; i++) this._s.add(a[i]);
+  };
+  HashSet.prototype.IntersectWith = function (other) {
+    var keep = new Set(toArray(other)), self = this._s;
+    Array.from(self).forEach(function (v) { if (!keep.has(v)) self.delete(v); });
+  };
+  HashSet.prototype.ExceptWith = function (other) {
+    var a = toArray(other);
+    for (var i = 0; i < a.length; i++) this._s.delete(a[i]);
+  };
+  HashSet.prototype.SymmetricExceptWith = function (other) {
+    var a = toArray(other);
+    for (var i = 0; i < a.length; i++) {
+      if (this._s.has(a[i])) this._s.delete(a[i]);
+      else this._s.add(a[i]);
+    }
+  };
+  HashSet.prototype.IsSubsetOf = function (other) {
+    var o = new Set(toArray(other)), self = this._s, ok = true;
+    Array.from(self).forEach(function (v) { if (!o.has(v)) ok = false; });
+    return ok;
+  };
+  HashSet.prototype.IsSupersetOf = function (other) {
+    var a = toArray(other), self = this._s;
+    for (var i = 0; i < a.length; i++) if (!self.has(a[i])) return false;
+    return true;
+  };
+  HashSet.prototype.Overlaps = function (other) {
+    var a = toArray(other), self = this._s;
+    for (var i = 0; i < a.length; i++) if (self.has(a[i])) return true;
+    return false;
+  };
+  HashSet.prototype.SetEquals = function (other) {
+    var o = new Set(toArray(other));
+    if (o.size !== this._s.size) return false;
+    var ok = true;
+    this._s.forEach(function (v) { if (!o.has(v)) ok = false; });
+    return ok;
+  };
+  HashSet.prototype.ToArray = function () { return Array.from(this._s); };
+  HashSet.prototype.ToList = function () { return new List(Array.from(this._s)); };
+  HashSet.prototype[Symbol.iterator] = function () { return this._s[Symbol.iterator](); };
+
+  // ---- Guid (canonical lowercase string)
+
+  function normalizeGuid(value) {
+    if (typeof value !== 'string') return null;
+    var s = value.trim();
+    if ((s.charAt(0) === '{' && s.charAt(s.length - 1) === '}') || (s.charAt(0) === '(' && s.charAt(s.length - 1) === ')')) {
+      s = s.slice(1, -1);
+    }
+    if (s.length === 36) {
+      if (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(s)) return null;
+    } else if (s.length === 32) {
+      if (!/^[0-9a-fA-F]{32}$/.test(s)) return null;
+    } else {
+      return null;
+    }
+    var h = s.replace(/-/g, '').toLowerCase();
+    return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+  }
+
+  var GuidApi = {
+    Empty: '00000000-0000-0000-0000-000000000000',
+    NewGuid: function () {
+      if (typeof crypto !== 'undefined' && crypto && typeof crypto.randomUUID === 'function') {
+        try { return normalizeGuid(crypto.randomUUID()); } catch (_) { /* fall through */ }
+      }
+      var g = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+        var r = Math.random() * 16 | 0;
+        var v = c === 'x' ? r : ((r & 3) | 8);
+        return v.toString(16);
+      });
+      return normalizeGuid(g);
+    },
+    Parse: function (text) {
+      var g = normalizeGuid(text);
+      if (g === null) throw new Error('FormatException: Guid should contain 32 digits with 4 dashes (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).');
+      return g;
+    },
+    TryParse: function (text, setter, def) {
+      var g = normalizeGuid(text);
+      if (g === null) {
+        if (setter) setter(def === undefined ? GuidApi.Empty : def);
+        return false;
+      }
+      if (setter) setter(g);
+      return true;
+    },
+    ToString: function (g, format) {
+      if (g === null || g === undefined) throw new TypeError('NullReferenceException: Guid receiver is null');
+      var canonical = normalizeGuid(String(g));
+      if (canonical === null) canonical = String(g);
+      var compact = canonical.replace(/-/g, '');
+      var fmt = format === undefined || format === null || format === '' ? 'D' : String(format);
+      switch (fmt) {
+        case 'D': case 'd': return canonical;
+        case 'N': case 'n': return compact;
+        case 'B': case 'b': return '{' + canonical + '}';
+        case 'P': case 'p': return '(' + canonical + ')';
+        default: throw new Error('FormatException: Format string can be only "D", "d", "N", "n", "B", "b", "P" or "p".');
+      }
+    },
+    Equals: function (a, b) {
+      var na = normalizeGuid(String(a)), nb = normalizeGuid(String(b));
+      if (na !== null && nb !== null) return na === nb;
+      return String(a).toLowerCase() === String(b).toLowerCase();
+    },
+    CompareTo: function (a, b) {
+      var sa = String(a).toLowerCase(), sb = String(b).toLowerCase();
+      return sa < sb ? -1 : (sa > sb ? 1 : 0);
+    }
+  };
+
+  // ---- Enum helpers
+
+  function enumName(enumObj, value) {
+    if (enumObj && typeof enumObj === 'object') {
+      var keys = Object.keys(enumObj);
+      for (var i = 0; i < keys.length; i++) {
+        if (enumObj[keys[i]] === value) return keys[i];
+      }
+    }
+    return String(value);
+  }
+  function enumParse(enumObj, text, ignoreCase) {
+    if (text === null || text === undefined) throw new TypeError('ArgumentNullException: value is null');
+    var s = String(text).trim();
+    if (s === '') throw new Error('ArgumentException: Requested value was not found.');
+    if (/^[+-]?\d+$/.test(s)) return Number(s);
+    var keys = enumObj ? Object.keys(enumObj) : [];
+    var parts = s.split(',');
+    var result = 0;
+    for (var p = 0; p < parts.length; p++) {
+      var name = parts[p].trim();
+      var found = null;
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (k === name || (ignoreCase && k.toLowerCase() === name.toLowerCase())) { found = k; break; }
+      }
+      if (found === null) throw new Error("ArgumentException: Requested value '" + name + "' was not found.");
+      result = result | Number(enumObj[found]);
+    }
+    return result;
+  }
+  function enumTryParse(enumObj, text, ignoreCase, setter, def) {
+    try {
+      var v = enumParse(enumObj, text, ignoreCase);
+      if (setter) setter(v);
+      return true;
+    } catch (_) {
+      if (setter) setter(def === undefined ? 0 : def);
+      return false;
+    }
+  }
+  function enumNames(enumObj) { return enumObj ? Object.keys(enumObj) : []; }
+  function enumValues(enumObj) {
+    if (!enumObj) return [];
+    return Object.keys(enumObj).map(function (k) { return enumObj[k]; }).sort(function (a, b) { return a - b; });
+  }
+  function enumIsDefined(enumObj, value) {
+    if (!enumObj) return false;
+    if (typeof value === 'number') {
+      var keys = Object.keys(enumObj);
+      for (var i = 0; i < keys.length; i++) if (enumObj[keys[i]] === value) return true;
+      return false;
+    }
+    if (typeof value === 'string') {
+      if (/^[+-]?\d+$/.test(value.trim())) return enumIsDefined(enumObj, Number(value.trim()));
+      return Object.prototype.hasOwnProperty.call(enumObj, value);
+    }
+    return false;
+  }
+
+  // ---- System.Text.Json (JsonSerializer / JsonDocument / JsonElement)
+
+  var JSON_VALUE_KINDS = { Undefined: 0, Object: 1, Array: 2, String: 3, Number: 4, True: 5, False: 6, Null: 7 };
+
+  function CsJsonElement(value) {
+    this._v = value;
+  }
+  Object.defineProperty(CsJsonElement.prototype, 'ValueKind', {
+    get: function () {
+      var v = this._v;
+      if (v === undefined) return JSON_VALUE_KINDS.Undefined;
+      if (v === null) return JSON_VALUE_KINDS.Null;
+      if (Array.isArray(v)) return JSON_VALUE_KINDS.Array;
+      if (typeof v === 'string') return JSON_VALUE_KINDS.String;
+      if (typeof v === 'number') return JSON_VALUE_KINDS.Number;
+      if (typeof v === 'boolean') return v ? JSON_VALUE_KINDS.True : JSON_VALUE_KINDS.False;
+      if (typeof v === 'object') return JSON_VALUE_KINDS.Object;
+      return JSON_VALUE_KINDS.Undefined;
+    },
+    enumerable: false, configurable: true
+  });
+  CsJsonElement.prototype.GetProperty = function (name) {
+    var v = this._v;
+    if (v === null || v === undefined || typeof v !== 'object' || Array.isArray(v) || !Object.prototype.hasOwnProperty.call(v, name)) {
+      throw new Error("KeyNotFoundException: The given key '" + name + "' was not present in the dictionary.");
+    }
+    return new CsJsonElement(v[name]);
+  };
+  CsJsonElement.prototype.GetString = function () {
+    if (this._v === null || this._v === undefined) return null;
+    if (typeof this._v !== 'string') throw new Error('InvalidOperationException: The requested operation requires an element of type String.');
+    return this._v;
+  };
+  CsJsonElement.prototype.GetInt32 = function () {
+    var n = this._requireNumber();
+    if (Math.floor(n) !== n) throw new Error('InvalidOperationException: The requested operation requires an element of type Number (integer).');
+    return Math.trunc(n);
+  };
+  CsJsonElement.prototype.GetInt64 = CsJsonElement.prototype.GetInt32;
+  CsJsonElement.prototype.GetDouble = function () { return this._requireNumber(); };
+  CsJsonElement.prototype.GetSingle = CsJsonElement.prototype.GetDouble;
+  CsJsonElement.prototype.GetDecimal = CsJsonElement.prototype.GetDouble;
+  CsJsonElement.prototype._requireNumber = function () {
+    if (typeof this._v !== 'number') throw new Error('InvalidOperationException: The requested operation requires an element of type Number.');
+    return this._v;
+  };
+  CsJsonElement.prototype.GetBoolean = function () {
+    if (typeof this._v !== 'boolean') throw new Error('InvalidOperationException: The requested operation requires an element of type True or False.');
+    return this._v;
+  };
+  CsJsonElement.prototype.GetRawText = function () {
+    return this._v === undefined ? 'undefined' : JSON.stringify(this._v);
+  };
+  CsJsonElement.prototype.EnumerateArray = function () {
+    if (!Array.isArray(this._v)) throw new Error('InvalidOperationException: The requested operation requires an element of type Array.');
+    return new List(this._v.map(function (x) { return new CsJsonElement(x); }));
+  };
+  CsJsonElement.prototype.EnumerateObject = function () {
+    if (this._v === null || this._v === undefined || typeof this._v !== 'object' || Array.isArray(this._v)) {
+      throw new Error('InvalidOperationException: The requested operation requires an element of type Object.');
+    }
+    var v = this._v;
+    return new List(Object.keys(v).map(function (k) {
+      return { Name: k, Value: new CsJsonElement(v[k]) };
+    }));
+  };
+  CsJsonElement.prototype.GetArrayLength = function () {
+    if (!Array.isArray(this._v)) throw new Error('InvalidOperationException: The requested operation requires an element of type Array.');
+    return this._v.length;
+  };
+  CsJsonElement.prototype.ToString = CsJsonElement.prototype.GetRawText;
+
+  function CsJsonDocument(value) {
+    this._v = value;
+  }
+  Object.defineProperty(CsJsonDocument.prototype, 'RootElement', {
+    get: function () { return new CsJsonElement(this._v); },
+    enumerable: false, configurable: true
+  });
+  CsJsonDocument.prototype.Dispose = function () { /* no-op */ };
+  CsJsonDocument.prototype.ToString = function () { return JSON.stringify(this._v); };
+
+  function normalizeJsonOptions(options) {
+    if (!options) return { WriteIndented: false, PropertyNamingPolicy: null, PropertyNameCaseInsensitive: false };
+    return {
+      WriteIndented: !!options.WriteIndented,
+      PropertyNamingPolicy: options.PropertyNamingPolicy === 'camel' || options.PropertyNamingPolicy === 'CamelCase' ? 'camel' : (options.PropertyNamingPolicy || null),
+      PropertyNameCaseInsensitive: !!options.PropertyNameCaseInsensitive
+    };
+  }
+
+  function jsonDateTimeString(dt) {
+    var base = formatDateTime(dt, 'yyyy-MM-ddTHH:mm:ss');
+    if (dt._t > 0) {
+      var frac = padInt(dt._t, 7).replace(/0+$/, '');
+      if (frac) base += '.' + frac;
+    }
+    return base;
+  }
+
+  function toJsonValue(v, options, stack) {
+    if (v === null || v === undefined) return null;
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return v;
+    stack = stack || [];
+    if (stack.indexOf(v) >= 0) return null;
+    stack.push(v);
+    var out;
+    try {
+      var camel = options && options.PropertyNamingPolicy === 'camel';
+      if (v instanceof List) {
+        out = v._a.map(function (x) { return toJsonValue(x, options, stack); });
+      } else if (v instanceof HashSet) {
+        out = Array.from(v._s).map(function (x) { return toJsonValue(x, options, stack); });
+      } else if (v instanceof Grouping) {
+        out = v._a.map(function (x) { return toJsonValue(x, options, stack); });
+      } else if (v instanceof CsJsonElement) {
+        out = toJsonValue(v._v, options, stack);
+      } else if (v instanceof Dictionary) {
+        out = {};
+        v._m.forEach(function (val, key) { out[String(key)] = toJsonValue(val, options, stack); });
+      } else if (Array.isArray(v)) {
+        out = v.map(function (x) { return toJsonValue(x, options, stack); });
+      } else if (v instanceof CsDateTime) {
+        out = jsonDateTimeString(v);
+      } else if (v instanceof CsTimeSpan || v instanceof CsStringBuilder || v instanceof CsRegex) {
+        out = v.ToString();
+      } else if (v instanceof CsMatch) {
+        out = v.Value;
+      } else if (v instanceof Stopwatch) {
+        out = { ElapsedMilliseconds: v.ElapsedMilliseconds, IsRunning: v.IsRunning };
+      } else {
+        var view = v.constructor && v.constructor.__view ? v.constructor.__view : null;
+        out = {};
+        if (view) {
+          view.forEach(function (k) {
+            var name = camel ? lowerFirst(k) : k;
+            out[name] = toJsonValue(v[k], options, stack);
+          });
+        } else {
+          Object.keys(v).forEach(function (k) {
+            var val = v[k];
+            if (typeof val === 'function') return;
+            var name = camel ? lowerFirst(k) : k;
+            out[name] = toJsonValue(val, options, stack);
+          });
+        }
+      }
+    } finally {
+      stack.pop();
+    }
+    return out;
+  }
+
+  function jsonDefaultForDesc(desc) {
+    if (desc === 'string' || desc === 'any' || desc === 'jsonElement') return null;
+    if (desc === 'bool') return false;
+    if (desc === 'int' || desc === 'number' || desc === 'enum') return 0;
+    if (desc === 'guid') return GuidApi.Empty;
+    if (desc === 'datetime') return CsDateTime.MinValue;
+    if (desc && typeof desc === 'object' && desc.kind === 'enum') return 0;
+    return null;
+  }
+
+  function findJsonTargetKey(meta, key, options) {
+    if (Object.prototype.hasOwnProperty.call(meta, key)) return key;
+    var propKeys = Object.keys(meta);
+    var i;
+    if (options && options.PropertyNamingPolicy === 'camel') {
+      for (i = 0; i < propKeys.length; i++) if (lowerFirst(propKeys[i]) === key) return propKeys[i];
+    }
+    if (options && options.PropertyNameCaseInsensitive) {
+      for (i = 0; i < propKeys.length; i++) if (propKeys[i].toLowerCase() === key.toLowerCase()) return propKeys[i];
+    }
+    for (i = 0; i < propKeys.length; i++) {
+      if (propKeys[i].toLowerCase() === key.toLowerCase()) return propKeys[i];
+    }
+    for (i = 0; i < propKeys.length; i++) {
+      if (lowerFirst(propKeys[i]) === key) return propKeys[i];
+    }
+    return null;
+  }
+
+  function convertJsonValue(v, desc, options) {
+    if (v === null || v === undefined) return jsonDefaultForDesc(desc);
+    if (desc === 'any') return v;
+    if (desc === 'string') return typeof v === 'string' ? v : String(v);
+    if (desc === 'int') {
+      if (typeof v === 'number') return Math.trunc(v);
+      var ni = Number(v);
+      return isNaN(ni) ? 0 : Math.trunc(ni);
+    }
+    if (desc === 'number') {
+      if (typeof v === 'number') return v;
+      var nn = Number(v);
+      if (isNaN(nn)) throw new Error('JsonException: Cannot convert value to number.');
+      return nn;
+    }
+    if (desc === 'bool') {
+      if (typeof v === 'boolean') return v;
+      if (typeof v === 'string') return v.toLowerCase() === 'true';
+      if (typeof v === 'number') return v !== 0;
+      return !!v;
+    }
+    if (desc === 'guid') return GuidApi.Parse(String(v));
+    if (desc === 'datetime') return CsDateTime.Parse(String(v));
+    if (desc === 'enum') {
+      if (typeof v === 'number') return v;
+      var ne = Number(v);
+      return isNaN(ne) ? v : ne;
+    }
+    if (desc === 'jsonElement') return new CsJsonElement(v);
+    if (typeof desc === 'function') {
+      if (typeof v !== 'object' || Array.isArray(v)) {
+        throw new Error('JsonException: Expected a JSON object for ' + (desc.name || 'type') + '.');
+      }
+      var obj = new desc();
+      var meta = desc.__json || {};
+      Object.keys(v).forEach(function (key) {
+        var target = findJsonTargetKey(meta, key, options);
+        if (target === null) return;
+        obj[target] = convertJsonValue(v[key], meta[target], options);
+      });
+      return obj;
+    }
+    if (desc && typeof desc === 'object') {
+      if (desc.kind === 'enum') {
+        if (typeof v === 'number') return v;
+        if (typeof v === 'string' && desc.type) {
+          try { return enumParse(desc.type, v, false); } catch (_) { /* numeric fallback */ }
+        }
+        var en = Number(v);
+        return isNaN(en) ? 0 : en;
+      }
+      if (desc.kind === 'list') {
+        if (!Array.isArray(v)) throw new Error('JsonException: Expected a JSON array.');
+        return new List(v.map(function (x) { return convertJsonValue(x, desc.elem, options); }));
+      }
+      if (desc.kind === 'array') {
+        if (!Array.isArray(v)) throw new Error('JsonException: Expected a JSON array.');
+        return v.map(function (x) { return convertJsonValue(x, desc.elem, options); });
+      }
+      if (desc.kind === 'hashset') {
+        if (!Array.isArray(v)) throw new Error('JsonException: Expected a JSON array.');
+        return new HashSet(v.map(function (x) { return convertJsonValue(x, desc.elem, options); }));
+      }
+      if (desc.kind === 'dict') {
+        if (typeof v !== 'object' || Array.isArray(v)) throw new Error('JsonException: Expected a JSON object.');
+        var entries = Object.keys(v).map(function (k) { return [k, convertJsonValue(v[k], desc.val, options)]; });
+        return new Dictionary(entries);
+      }
+    }
+    return v;
+  }
+
+  var jsonApi = {
+    options: function (o) { return normalizeJsonOptions(o); },
+    serialize: function (value, options) {
+      var opts = normalizeJsonOptions(options);
+      var plain = toJsonValue(value, opts, []);
+      return JSON.stringify(plain, null, opts.WriteIndented ? 2 : undefined);
+    },
+    deserialize: function (text, desc, options) {
+      if (text === null || text === undefined) return jsonDefaultForDesc(desc);
+      var opts = normalizeJsonOptions(options);
+      var parsed;
+      try { parsed = JSON.parse(String(text)); }
+      catch (e) { throw new Error('JsonException: ' + (e && e.message ? e.message : String(e))); }
+      return convertJsonValue(parsed, desc, opts);
+    },
+    parseDocument: function (text) {
+      if (text === null || text === undefined) throw new TypeError('ArgumentNullException: json is null');
+      var parsed;
+      try { parsed = JSON.parse(String(text)); }
+      catch (e) { throw new Error('JsonException: ' + (e && e.message ? e.message : String(e))); }
+      return new CsJsonDocument(parsed);
+    },
+    tryGetProperty: function (element, name, setter, def) {
+      if (!(element instanceof CsJsonElement)) throw new TypeError('JsonElement receiver is not a JsonElement.');
+      var v = element._v;
+      if (v !== null && v !== undefined && typeof v === 'object' && !Array.isArray(v) && Object.prototype.hasOwnProperty.call(v, name)) {
+        if (setter) setter(new CsJsonElement(v[name]));
+        return true;
+      }
+      if (setter) setter(def === undefined ? null : def);
+      return false;
+    }
+  };
+
+  // ---- DateTime M2: ParseExact / TryParseExact / SpecifyKind / ToUniversalTime / ToLocalTime
+
+  CsDateTime.prototype.ToUniversalTime = function () { return this; };
+  CsDateTime.prototype.ToLocalTime = function () { return this; };
+  CsDateTime.SpecifyKind = function (value) { return value; };
+
+  var DATE_STANDARD_FORMATS = {
+    d: 'MM/dd/yyyy', D: 'dddd, MMMM d, yyyy', f: 'dddd, MMMM d, yyyy HH:mm', F: 'dddd, MMMM d, yyyy HH:mm:ss',
+    g: 'MM/dd/yyyy HH:mm', G: 'MM/dd/yyyy HH:mm:ss', m: 'MMMM d', M: 'MMMM d', o: 'yyyy-MM-ddTHH:mm:ss.fffffff',
+    O: 'yyyy-MM-ddTHH:mm:ss.fffffff', r: 'ddd, dd MMM yyyy HH:mm:ss "GMT"', R: 'ddd, dd MMM yyyy HH:mm:ss "GMT"',
+    s: 'yyyy-MM-ddTHH:mm:ss', t: 'HH:mm', T: 'HH:mm:ss', u: 'yyyy-MM-dd HH:mm:ss"Z"', y: 'yyyy MMMM', Y: 'yyyy MMMM'
+  };
+
+  function parseExactOne(text, format) {
+    if (typeof text !== 'string' || typeof format !== 'string') return null;
+    var fmt = format;
+    if (/^[a-zA-Z]$/.test(fmt)) fmt = DATE_STANDARD_FORMATS[fmt] || fmt;
+    var si = 0;
+    var y = 1, mo = 1, d = 1, h = 0, mi = 0, sec = 0, fracMs = 0;
+    var h12 = null, pm = null;
+    function readDigits(min, max) {
+      var start = si;
+      while (si < text.length && si - start < max && text.charAt(si) >= '0' && text.charAt(si) <= '9') si++;
+      var count = si - start;
+      if (count < min) return null;
+      return parseInt(text.slice(start, si), 10);
+    }
+    function matchName(names) {
+      for (var n = 0; n < names.length; n++) {
+        var name = names[n];
+        if (text.substr(si, name.length).toLowerCase() === name.toLowerCase()) { si += name.length; return n; }
+      }
+      return -1;
+    }
+    function fail() { throw new Error('parse-fail'); }
+    try {
+      var fi = 0;
+      while (fi < fmt.length) {
+        var ch = fmt.charAt(fi);
+        if (ch === "'" || ch === '"') {
+          var quote = ch; fi++;
+          while (fi < fmt.length && fmt.charAt(fi) !== quote) {
+            if (text.charAt(si) !== fmt.charAt(fi)) fail();
+            si++; fi++;
+          }
+          fi++;
+          continue;
+        }
+        if (ch === '\\') {
+          fi++;
+          if (fi < fmt.length) {
+            if (text.charAt(si) !== fmt.charAt(fi)) fail();
+            si++; fi++;
+          }
+          continue;
+        }
+        if (ch === '%') { fi++; continue; }
+        var j = fi;
+        while (j < fmt.length && fmt.charAt(j) === ch) j++;
+        var n = j - fi; fi = j;
+        var val;
+        switch (ch) {
+          case 'y':
+            if (n === 1) { val = readDigits(1, 4); if (val === null) fail(); y = val; }
+            else if (n === 2) { val = readDigits(2, 2); if (val === null) fail(); y = val < 30 ? 2000 + val : 1900 + val; }
+            else { val = readDigits(n, n); if (val === null) fail(); y = val; }
+            break;
+          case 'M':
+            if (n >= 4) { var mIdx = matchName(MONTH_NAMES); if (mIdx < 0) fail(); mo = mIdx + 1; }
+            else if (n === 3) { mIdx = matchName(MONTH_ABBR); if (mIdx < 0) fail(); mo = mIdx + 1; }
+            else if (n === 2) { val = readDigits(2, 2); if (val === null) fail(); mo = val; }
+            else { val = readDigits(1, 2); if (val === null) fail(); mo = val; }
+            break;
+          case 'd':
+            if (n >= 4) { if (matchName(DAY_NAMES) < 0) fail(); }
+            else if (n === 3) { if (matchName(DAY_ABBR) < 0) fail(); }
+            else if (n === 2) { val = readDigits(2, 2); if (val === null) fail(); d = val; }
+            else { val = readDigits(1, 2); if (val === null) fail(); d = val; }
+            break;
+          case 'H':
+            val = n >= 2 ? readDigits(2, 2) : readDigits(1, 2);
+            if (val === null) fail();
+            h = val;
+            break;
+          case 'h':
+            val = n >= 2 ? readDigits(2, 2) : readDigits(1, 2);
+            if (val === null) fail();
+            h12 = val;
+            break;
+          case 'm':
+            val = n >= 2 ? readDigits(2, 2) : readDigits(1, 2);
+            if (val === null) fail();
+            mi = val;
+            break;
+          case 's':
+            val = n >= 2 ? readDigits(2, 2) : readDigits(1, 2);
+            if (val === null) fail();
+            sec = val;
+            break;
+          case 'f':
+            val = readDigits(n, n);
+            if (val === null) fail();
+            fracMs = parseFloat('0.' + text.slice(si - n, si)) * 1000;
+            break;
+          case 'F': {
+            var fstart = si;
+            var fcount = 0;
+            while (si < text.length && fcount < n && text.charAt(si) >= '0' && text.charAt(si) <= '9') { si++; fcount++; }
+            if (fcount > 0) fracMs = parseFloat('0.' + text.slice(fstart, si)) * 1000;
+            break;
+          }
+          case 't': {
+            var rest = text.substr(si).toLowerCase();
+            if (rest.indexOf('am') === 0 || rest.indexOf('pm') === 0) {
+              pm = rest.charAt(0) === 'p';
+              si += n >= 2 ? 2 : 1;
+              if (n >= 2 && rest.charAt(1) !== 'm') fail();
+            } else if (rest.charAt(0) === 'a' || rest.charAt(0) === 'p') {
+              pm = rest.charAt(0) === 'p';
+              si += 1;
+            } else fail();
+            break;
+          }
+          case 'K':
+            if (text.charAt(si) === 'Z' || text.charAt(si) === 'z') { si++; }
+            else if (text.charAt(si) === '+' || text.charAt(si) === '-') {
+              var off = readDigits(2, 2); if (off === null) fail();
+              if (text.charAt(si) === ':') si++;
+              if (readDigits(2, 2) === null) fail();
+            }
+            break;
+          case 'z':
+            if (text.charAt(si) === '+' || text.charAt(si) === '-') si++;
+            val = readDigits(2, 2); if (val === null) fail();
+            if (n >= 3 || text.charAt(si) === ':') { if (text.charAt(si) === ':') si++; if (readDigits(2, 2) === null) fail(); }
+            break;
+          case 'g':
+            if (text.substr(si, 4).toUpperCase() === 'A.D.') { si += 4; }
+            break;
+          default:
+            if (text.charAt(si) !== ch) fail();
+            si++;
+            break;
+        }
+      }
+      if (si !== text.length) return null;
+      if (h12 !== null) {
+        if (h12 < 1 || h12 > 12) return null;
+        if (pm === true) h = h12 === 12 ? 12 : h12 + 12;
+        else if (pm === false) h = h12 === 12 ? 0 : h12;
+        else h = h12 === 12 ? 12 : h12;
+      }
+      var st = utcSTFromParts(y, mo, d, h, mi, sec, fracMs);
+      return csDateTimeST(st.s, st.t, 0);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function parseExactDateTime(text, format) {
+    if (Array.isArray(format)) {
+      for (var i = 0; i < format.length; i++) {
+        var one = parseExactOne(text, format[i]);
+        if (one !== null) return one;
+      }
+      return null;
+    }
+    return parseExactOne(text, format);
+  }
+
+  CsDateTime.ParseExact = function (text, format) {
+    var dt = parseExactDateTime(text, format);
+    if (dt === null) throw new Error("FormatException: String '" + text + "' was not recognized as a valid DateTime with format '" + format + "'.");
+    return dt;
+  };
+  CsDateTime.TryParseExact = function (text, format, setter, def) {
+    var dt = parseExactDateTime(text, format);
+    if (dt === null) {
+      if (setter) setter(def === undefined ? CsDateTime.MinValue : def);
+      return false;
+    }
+    if (setter) setter(dt);
+    return true;
+  };
+
   var api = {
     str: str,
     fmt: fmt,
@@ -1888,6 +2702,7 @@
     withCopy: withCopy,
     List: List,
     Dictionary: Dictionary,
+    HashSet: HashSet,
     linq: linq,
     math: math,
     String: StringApi,
@@ -1908,6 +2723,15 @@
     Regex: CsRegex,
     Convert: ConvertApi,
     Stopwatch: Stopwatch,
+    Guid: GuidApi,
+    json: jsonApi,
+    reverseInPlace: reverseInPlace,
+    enumParse: enumParse,
+    enumTryParse: enumTryParse,
+    enumNames: enumNames,
+    enumValues: enumValues,
+    enumIsDefined: enumIsDefined,
+    enumName: enumName,
     Console: ConsoleApi,
     Task: TaskApi,
     wx: wxApi,

@@ -142,6 +142,7 @@
   List.prototype.SetItem = function (i, v) { this._a[i] = v; };
   Object.defineProperty(List.prototype, 'Count', { get: function () { return this._a.length; } });
   List.prototype.Add = function (v) { this._a.push(v); };
+  List.prototype.Insert = function (i, v) { this._a.splice(i, 0, v); };
   List.prototype.AddRange = function (items) { var a = iter(items); for (var i = 0; i < a.length; i++) this._a.push(a[i]); };
   List.prototype.Clear = function () { this._a.length = 0; };
   List.prototype.Contains = function (v) { return this._a.indexOf(v) >= 0; };
@@ -153,6 +154,13 @@
     return true;
   };
   List.prototype.RemoveAt = function (i) { this._a.splice(i, 1); };
+  List.prototype.RemoveAll = function (pred) {
+    var removed = 0;
+    for (var i = this._a.length - 1; i >= 0; i--) {
+      if (pred(this._a[i])) { this._a.splice(i, 1); removed++; }
+    }
+    return removed;
+  };
   List.prototype.ToArray = function () { return this._a.slice(); };
   List.prototype.Find = function (pred) {
     for (var i = 0; i < this._a.length; i++) if (pred(this._a[i])) return this._a[i];

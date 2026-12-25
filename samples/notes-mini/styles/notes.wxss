@@ -1,0 +1,172 @@
+page {
+  background: #f7f4ee;
+  color: #1f2933;
+  font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+}
+
+.root {
+  padding: 32rpx 28rpx 64rpx;
+}
+
+.hero {
+  padding: 8rpx 4rpx 28rpx;
+}
+
+.eyebrow {
+  display: block;
+  font-size: 22rpx;
+  letter-spacing: 2rpx;
+  text-transform: uppercase;
+  color: #d97706;
+  margin-bottom: 12rpx;
+}
+
+.title {
+  font-size: 52rpx;
+  font-weight: 700;
+  line-height: 1.15;
+  margin-bottom: 12rpx;
+}
+
+.summary {
+  font-size: 26rpx;
+  color: #6b7280;
+}
+
+.composer {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  background: #fffdf8;
+  border: 1rpx solid #e5dfd3;
+  border-radius: 24rpx;
+  padding: 16rpx;
+  box-shadow: 0 8rpx 24rpx rgba(31, 41, 51, 0.06);
+}
+
+.input {
+  flex: 1;
+  font-size: 28rpx;
+  height: 72rpx;
+  padding: 0 16rpx;
+  background: #f7f4ee;
+  border-radius: 16rpx;
+}
+
+.btn {
+  padding: 18rpx 28rpx;
+  border-radius: 16rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.btn-primary {
+  background: #1f2933;
+  color: #fffdf8;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin: 28rpx 0 20rpx;
+}
+
+.chip {
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid #e5dfd3;
+  background: #fffdf8;
+  font-size: 24rpx;
+  color: #6b7280;
+}
+
+.chip.active {
+  background: #1f2933;
+  border-color: #1f2933;
+  color: #fffdf8;
+}
+
+.empty {
+  padding: 48rpx 32rpx;
+  border: 1rpx dashed #d6cfc2;
+  border-radius: 24rpx;
+  text-align: center;
+  color: #6b7280;
+  font-size: 26rpx;
+}
+
+.mono {
+  font-family: monospace;
+  background: #fef3c7;
+  color: #92400e;
+  padding: 2rpx 8rpx;
+  border-radius: 8rpx;
+}
+
+.note {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  background: #fffdf8;
+  border: 1rpx solid #e5dfd3;
+  border-radius: 20rpx;
+  padding: 20rpx 24rpx;
+  margin-bottom: 14rpx;
+}
+
+.note.done {
+  opacity: 0.55;
+}
+
+.note.done .note-title {
+  text-decoration: line-through;
+}
+
+.note-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.note-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.note-meta {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #6b7280;
+}
+
+.priority {
+  flex: none;
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 700;
+}
+
+.p1 {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.p2 {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.p3 {
+  background: #ffe4e6;
+  color: #be123c;
+}
+
+.footer {
+  margin-top: 32rpx;
+  text-align: center;
+  font-size: 22rpx;
+  color: #9ca3af;
+}

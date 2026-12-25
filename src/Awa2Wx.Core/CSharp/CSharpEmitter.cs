@@ -1814,6 +1814,15 @@ internal sealed class CSharpEmitter
     private string EmitAssignment(AssignmentExpressionSyntax assignment)
     {
         SyntaxKind kind = assignment.Kind();
+        if (assignment.Left is IdentifierNameSyntax { Identifier.Text: "_" } discardLeft)
+        {
+            ISymbol? discardSymbol = _ctx.Model(discardLeft).GetSymbolInfo(discardLeft).Symbol;
+            if (discardSymbol == null || discardSymbol.Kind == SymbolKind.Discard)
+            {
+                // C# discard assignment: `_ = expr;` evaluates expr and drops the result.
+                return $"({EmitExpression(assignment.Right)})";
+            }
+        }
         if (assignment.Left is ElementAccessExpressionSyntax element && element.ArgumentList.Arguments.Count == 1)
         {
             string receiver = EmitExpression(element.Expression);

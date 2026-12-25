@@ -1,0 +1,21 @@
+{
+  "name": "notes-mini",
+  "appId": "touristappid",
+  "preview": true,
+  "window": {
+    "navigationBarTitleText": "Field Notes",
+    "navigationBarBackgroundColor": "#f7f4ee",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f7f4ee",
+    "backgroundTextStyle": "light"
+  },
+  "pages": [
+    {
+      "name": "notes",
+      "title": "Field Notes · @code C# component",
+      "markup": "pages/Notes.awaui",
+      "styleSheet": "styles/theme.css",
+      "pageWxss": "styles/notes.wxss"
+    }
+  ]
+}

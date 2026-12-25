@@ -21,8 +21,11 @@ echo "==> build samples/hello-mini"
 dotnet run --project src/Awa2Wx.Cli -c "$CONFIG" --no-build -- build samples/hello-mini --out artifacts/hello
 echo "==> build samples/todo-mini (C# -> JS)"
 dotnet run --project src/Awa2Wx.Cli -c "$CONFIG" --no-build -- build samples/todo-mini --out artifacts/todo
+echo "==> build samples/notes-mini (@code C# component)"
+dotnet run --project src/Awa2Wx.Cli -c "$CONFIG" --no-build -- build samples/notes-mini --out artifacts/notes
 echo "==> node regression"
 node samples/awalens-mini/verify.js artifacts/sample/miniprogram
 node samples/hello-mini/verify.js artifacts/hello/miniprogram
 node samples/todo-mini/verify.js artifacts/todo/miniprogram
+node samples/notes-mini/verify.js artifacts/notes/miniprogram
 echo "All checks passed. Sample preview: artifacts/sample/preview/index.html"

@@ -50,3 +50,6 @@ jobs:
             artifacts/todo/miniprogram
             artifacts/todo/preview
             artifacts/todo/REPORT.md
+            artifacts/notes/miniprogram
+            artifacts/notes/preview
+            artifacts/notes/REPORT.md

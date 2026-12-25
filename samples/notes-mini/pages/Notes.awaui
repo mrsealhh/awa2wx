@@ -1,0 +1,252 @@
+@namespace NotesMini.Pages
+@using Awa2Wx
+@using System.Text
+@using System.Text.RegularExpressions
+
+<div class="root">
+    <div class="hero">
+        <text class="eyebrow">awa2wx · C# code-behind component</text>
+        <div class="title">@Title</div>
+        <text class="summary">@Summary</text>
+    </div>
+
+    <div class="composer">
+        <input class="input" value="@Draft" placeholder="写点东西… 例：修图表 #bug !2" @oninput="OnDraftInput" />
+        <div class="btn btn-primary" @onclick="Add">保存</div>
+    </div>
+
+    <div class="toolbar">
+        @foreach (var f in Filters)
+        {
+            <div class="@f.ActiveClass" @onclick="SetFilter(f.Kind)">@f.Label (@f.Count)</div>
+        }
+        <div class="chip" @onclick="ClearDone">清理已完成</div>
+    </div>
+
+    @if (!HasNotes)
+    {
+        <div class="empty">还没有记录。写一条试试：<text class="mono">修图表 #bug !2</text></div>
+    }
+    else
+    {
+        @foreach (var n in VisibleNotes)
+        {
+            <div @key="n.Id" class="@n.RowClass">
+                <div class="note-main" @onclick="Toggle(n.Id)">
+                    <div class="note-title">@n.Title</div>
+                    <div class="note-meta">@n.Meta</div>
+                </div>
+                <div class="@n.PriorityClass">P@(n.Priority)</div>
+            </div>
+        }
+    }
+
+    <div class="footer">@Footer</div>
+</div>
+
+@code {
+    public sealed record FilterView(int Kind, string Label, int Count, bool Active)
+    {
+        public string ActiveClass => Active ? "chip active" : "chip";
+    }
+
+    sealed record ParsedDraft(string Title, int Priority);
+
+    public sealed class NoteView
+    {
+        public int Id { get; set; }
+        public string Title { get; set; } = string.Empty;
+        public string Meta { get; set; } = string.Empty;
+        public int Priority { get; set; } = 1;
+        public int Kind { get; set; } = 1;
+        public bool Done { get; set; }
+        public string RowClass => Done ? "note done" : "note";
+        public string PriorityClass => "priority p" + Priority;
+    }
+
+    const string StorageKey = "notes-mini.v1";
+    const int KindAll = 0;
+    const int KindIdea = 1;
+    const int KindBug = 2;
+    const int KindTask = 3;
+
+    [State] string _draft = string.Empty;
+    [State] int _filterKind = KindAll;
+
+    readonly List<NoteView> _notes = new();
+    readonly DateTime _startedAt = DateTime.Now;
+    int _nextId = 1;
+
+    public string Title => "Field Notes";
+    public string Summary
+    {
+        get
+        {
+            int active = _notes.Count(n => !n.Done);
+            var sb = new StringBuilder();
+            sb.Append(_notes.Count);
+            sb.Append(" 条记录 · ");
+            sb.Append(active);
+            sb.Append(" 条未完成");
+            return sb.ToString();
+        }
+    }
+    public bool HasNotes => _notes.Count > 0;
+    public string Footer => "启动于 " + _startedAt.ToString("HH:mm:ss") + " · 当前筛选：" + FilterLabel(_filterKind);
+
+    public List<NoteView> VisibleNotes
+    {
+        get
+        {
+            if (_filterKind == KindAll) return _notes;
+            return _notes.Where(n => n.Kind == _filterKind).ToList();
+        }
+    }
+
+    public List<FilterView> Filters
+    {
+        get
+        {
+            return new List<FilterView>
+            {
+                new FilterView(KindAll, "全部", _notes.Count, _filterKind == KindAll),
+                new FilterView(KindIdea, "灵感", _notes.Count(n => n.Kind == KindIdea), _filterKind == KindIdea),
+                new FilterView(KindBug, "缺陷", _notes.Count(n => n.Kind == KindBug), _filterKind == KindBug),
+                new FilterView(KindTask, "待办", _notes.Count(n => n.Kind == KindTask), _filterKind == KindTask),
+            };
+        }
+    }
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _ = RestoreAsync();
+    }
+
+    public void OnDraftInput(string value)
+    {
+        Draft = value;
+    }
+
+    public async Task Add()
+    {
+        string raw = Draft == null ? string.Empty : Draft.Trim();
+        if (raw.Length == 0) return;
+        var parsed = ParseDraft(raw);
+        string title = Regex.Replace(parsed.Title, @"\s+", " ").Trim();
+        if (title.Length == 0) return;
+
+        int id = _nextId++;
+        var note = new NoteView
+        {
+            Id = id,
+            Title = title,
+            Meta = "#" + id + " · " + DateTime.Now.ToString("HH:mm:ss"),
+            Priority = parsed.Priority,
+            Kind = DetectKind(title),
+        };
+        _notes.Insert(0, note);
+        Draft = string.Empty;
+        await PersistAsync();
+        await Wx.ShowToast("已保存");
+    }
+
+    public async Task Toggle(int id)
+    {
+        foreach (var note in _notes)
+        {
+            if (note.Id == id)
+            {
+                note.Done = !note.Done;
+                break;
+            }
+        }
+        await PersistAsync();
+    }
+
+    public void SetFilter(int kind)
+    {
+        FilterKind = kind;
+    }
+
+    public async Task ClearDone()
+    {
+        var remaining = _notes.Where(n => !n.Done).ToList();
+        int removed = _notes.Count - remaining.Count;
+        if (removed == 0) return;
+        _notes.Clear();
+        _notes.AddRange(remaining);
+        await PersistAsync();
+        await Wx.ShowToast("已清理 " + removed + " 条");
+    }
+
+    static ParsedDraft ParseDraft(string raw)
+    {
+        var match = Regex.Match(raw, @"!\s*(\d)\s*$");
+        if (match.Success && int.TryParse(match.Groups[1].Value, out var parsed))
+        {
+            return new ParsedDraft(raw.Substring(0, match.Index).Trim(), Math.Clamp(parsed, 1, 3));
+        }
+        return new ParsedDraft(raw, 1);
+    }
+
+    static int DetectKind(string title)
+    {
+        if (title.Contains("#bug")) return KindBug;
+        if (title.Contains("#idea")) return KindIdea;
+        return KindTask;
+    }
+
+    static string FilterLabel(int kind) => kind switch
+    {
+        KindIdea => "灵感",
+        KindBug => "缺陷",
+        KindTask => "待办",
+        _ => "全部",
+    };
+
+    async Task PersistAsync()
+    {
+        var sb = new StringBuilder();
+        foreach (var n in _notes)
+        {
+            sb.Append(n.Id).Append('|').Append(n.Kind).Append('|').Append(n.Priority).Append('|')
+              .Append(n.Done ? '1' : '0').Append('|').Append(n.Title.Replace("\n", " ")).Append('\n');
+        }
+        await Wx.SetStorage(StorageKey, sb.ToString());
+    }
+
+    async Task RestoreAsync()
+    {
+        string saved = await Wx.GetStorage(StorageKey);
+        if (string.IsNullOrEmpty(saved)) return;
+        var loaded = new List<NoteView>();
+        int maxId = 0;
+        foreach (var line in saved.Split('\n'))
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            var parts = line.Split('|');
+            if (parts.Length < 5) continue;
+            int id;
+            int kind;
+            int prio;
+            if (!int.TryParse(parts[0], out id)) continue;
+            if (!int.TryParse(parts[1], out kind)) kind = KindTask;
+            if (!int.TryParse(parts[2], out prio)) prio = 1;
+            bool done = parts[3] == "1";
+            loaded.Add(new NoteView
+            {
+                Id = id,
+                Kind = kind,
+                Priority = Math.Clamp(prio, 1, 3),
+                Done = done,
+                Title = parts[4],
+                Meta = "#" + id + " · 已恢复",
+            });
+            if (id > maxId) maxId = id;
+        }
+        _notes.Clear();
+        _notes.AddRange(loaded);
+        _nextId = maxId + 1;
+    }
+}

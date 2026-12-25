@@ -103,7 +103,7 @@
 | --- | --- | --- |
 | `name` | 是 | 路由 `pages/<name>/<name>` |
 | `title` | 否 | 页面 `.json` 的 `navigationBarTitleText`；默认用 `name` |
-| `markup` | 是 | `.awaui` 源文件 → 生成 `<name>.wxml` |
+| `markup` | 是 | `.awaui` 源文件 → 生成 `<name>.wxml`；标签与属性见 [supported-subset.md](supported-subset.md#1-元素与标签映射) |
 | `styleSheet` | 否 | AwAUI 风格样式表（如 `app.css`）；用于抽取 `:root` / `.lens-root.dark` Token 与按可达 class 过滤共享规则 |
 | `extraClasses` | 否 | 运行期动态生成、但 WXML 静态扫描不到的 class（如 `insight-card tone-positive`），用于让 CSS 抽取保留对应规则 |
 | `pageWxss` | 否 | 追加到共享规则之后的 WXSS（移动端布局覆盖、`mp-*` 等自有类） |

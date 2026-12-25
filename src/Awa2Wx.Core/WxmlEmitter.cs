@@ -18,6 +18,11 @@ public sealed class WxmlEmitter
         ["scroll-view"] = "scroll-view",
         ["image"] = "image",
         ["button"] = "button",
+        ["textarea"] = "textarea",
+        ["label"] = "label",
+        ["swiper"] = "swiper",
+        ["swiper-item"] = "swiper-item",
+        ["picker"] = "picker",
     };
 
     private static readonly Dictionary<string, string> EventMap = new(StringComparer.Ordinal)
@@ -30,6 +35,12 @@ public sealed class WxmlEmitter
         ["focus"] = "focus",
         ["longpress"] = "longpress",
         ["longtap"] = "longtap",
+        ["linechange"] = "linechange",
+        ["keyboardheightchange"] = "keyboardheightchange",
+        ["animationfinish"] = "animationfinish",
+        ["transition"] = "transition",
+        ["cancel"] = "cancel",
+        ["columnchange"] = "columnchange",
     };
 
     private static readonly HashSet<string> DroppedAttrs = new(StringComparer.Ordinal)
@@ -42,6 +53,20 @@ public sealed class WxmlEmitter
         "id", "placeholder", "value", "type", "maxlength", "disabled", "name", "password",
         "placeholder-class", "placeholder-style", "confirm-type", "scroll-x", "scroll-y",
         "enhanced", "show-scrollbar", "src", "mode", "slot",
+    };
+
+    // Keep the native component-specific attributes scoped to their own tags.
+    private static bool IsNativeContainerAttribute(string tag, string attribute) => tag switch
+    {
+        "textarea" => attribute is "auto-height" or "focus" or "fixed" or "cursor-spacing" or "cursor"
+            or "show-confirm-bar" or "selection-start" or "selection-end" or "adjust-position",
+        "label" => attribute is "for",
+        "swiper" => attribute is "indicator-dots" or "indicator-color" or "indicator-active-color"
+            or "autoplay" or "current" or "current-item-id" or "interval" or "duration" or "circular"
+            or "vertical" or "previous-margin" or "next-margin" or "display-multiple-items",
+        "swiper-item" => attribute is "item-id",
+        "picker" => attribute is "range" or "range-key" or "start" or "end" or "fields" or "custom-item",
+        _ => false,
     };
 
     private static readonly HashSet<string> NumericPropTypes = new(StringComparer.Ordinal)
@@ -186,7 +211,7 @@ public sealed class WxmlEmitter
                 }
                 continue;
             }
-            if (PassthroughAttrs.Contains(attr.Name))
+            if (PassthroughAttrs.Contains(attr.Name) || IsNativeContainerAttribute(element.Tag, attr.Name))
             {
                 if (!attr.HasValue)
                 {
@@ -206,7 +231,11 @@ public sealed class WxmlEmitter
         if (eventAttrs.Count > 0) open += " " + string.Join(" ", eventAttrs);
         _sb.Append(' ', indent * 2).Append(open);
 
-        if (wxmlTag == "input")
+        if (wxmlTag == "textarea" && element.Children.Count != 0)
+        {
+            throw new CompileException($"<textarea> cannot contain child content at line {element.Line}; use the value attribute.");
+        }
+        if (wxmlTag is "input" or "textarea")
         {
             _sb.Append(" />\n");
             return;

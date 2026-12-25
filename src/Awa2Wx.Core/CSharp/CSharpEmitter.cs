@@ -22,6 +22,7 @@ internal sealed class CSharpEmitter
     private string? _currentCatchVariable;
     private string? _bindingReceiver;
     private int _tempCounter;
+    private readonly HashSet<DeclarationExpressionSyntax> _hoistedOutNodes = new();
 
     public CSharpEmitter(TranspileContext ctx, List<CSharpTypeMetadata> metadata)
     {
@@ -308,7 +309,7 @@ internal sealed class CSharpEmitter
         EmitInstanceInits(inits);
         if (ctor.Body != null)
         {
-            foreach (StatementSyntax statement in ctor.Body.Statements) EmitStatement(statement);
+            EmitStatementList(ctor.Body.Statements);
         }
         else if (ctor.ExpressionBody != null)
         {
@@ -395,7 +396,7 @@ internal sealed class CSharpEmitter
                 _indent++;
                 if (accessor.Body != null)
                 {
-                    foreach (StatementSyntax stmt in accessor.Body.Statements) EmitStatement(stmt);
+                    EmitStatementList(accessor.Body.Statements);
                 }
                 else if (accessor.ExpressionBody != null)
                 {
@@ -429,7 +430,7 @@ internal sealed class CSharpEmitter
             _indent++;
             if (method.Body != null)
             {
-                foreach (StatementSyntax stmt in method.Body.Statements) EmitStatement(stmt);
+                EmitStatementList(method.Body.Statements);
             }
             else if (method.ExpressionBody != null)
             {
@@ -455,12 +456,52 @@ internal sealed class CSharpEmitter
     {
         if (statement is BlockSyntax block)
         {
-            foreach (StatementSyntax s in block.Statements) EmitStatement(s);
+            EmitStatementList(block.Statements);
         }
         else
         {
             EmitStatement(statement);
         }
+    }
+
+    /// <summary>
+    /// Emits a statement list after hoisting any `out var` declared in its (non-nested) statements.
+    /// C# scopes out variables to the enclosing block, so hoisting to the block start is semantics-preserving.
+    /// </summary>
+    private void EmitStatementList(IEnumerable<StatementSyntax> statements)
+    {
+        var list = statements.ToList();
+        var hoisted = new List<(string Name, string Default)>();
+        foreach (StatementSyntax stmt in list) CollectHoistedOutDeclarations(stmt, hoisted);
+        foreach (var item in hoisted) Line($"let {item.Name} = {item.Default};");
+        foreach (StatementSyntax stmt in list) EmitStatement(stmt);
+    }
+
+    private void CollectHoistedOutDeclarations(SyntaxNode node, List<(string Name, string Default)> into)
+    {
+        // Nested blocks / lambdas / local functions own their scope and run their own hoisting pass.
+        if (node is BlockSyntax or LocalFunctionStatementSyntax or LambdaExpressionSyntax or AnonymousMethodExpressionSyntax) return;
+        if (node is DeclarationExpressionSyntax decl)
+        {
+            if (decl.Designation is SingleVariableDesignationSyntax single)
+            {
+                SemanticModel model = _ctx.Model(decl);
+                if (model.GetDeclaredSymbol(single) is not ILocalSymbol local)
+                {
+                    throw Unsupported(decl, "Could not resolve the out variable declaration.");
+                }
+                string name = JsNames.Identifier(single.Identifier.Text);
+                _hoistedOutNodes.Add(decl);
+                if (!into.Any(h => h.Name == name)) into.Add((name, DefaultForType(local.Type)));
+                return;
+            }
+            if (decl.Designation is DiscardDesignationSyntax)
+            {
+                _hoistedOutNodes.Add(decl);
+                return;
+            }
+        }
+        foreach (SyntaxNode child in node.ChildNodes()) CollectHoistedOutDeclarations(child, into);
     }
 
     private void EmitStatement(StatementSyntax stmt)
@@ -470,7 +511,7 @@ internal sealed class CSharpEmitter
             case BlockSyntax block:
                 Line("{");
                 _indent++;
-                foreach (StatementSyntax s in block.Statements) EmitStatement(s);
+                EmitStatementList(block.Statements);
                 _indent--;
                 Line("}");
                 break;
@@ -557,7 +598,7 @@ internal sealed class CSharpEmitter
                 if (tryStmt.Catches.Count > 1) throw Unsupported(tryStmt, "Multiple catch clauses are not supported yet.");
                 Line("try {");
                 _indent++;
-                foreach (StatementSyntax s in tryStmt.Block.Statements) EmitStatement(s);
+                EmitStatementList(tryStmt.Block.Statements);
                 _indent--;
                 if (tryStmt.Catches.Count == 1)
                 {
@@ -568,7 +609,7 @@ internal sealed class CSharpEmitter
                     _indent++;
                     string? previousCatch = _currentCatchVariable;
                     _currentCatchVariable = exName;
-                    foreach (StatementSyntax s in c.Block.Statements) EmitStatement(s);
+                    EmitStatementList(c.Block.Statements);
                     _currentCatchVariable = previousCatch;
                     _indent--;
                 }
@@ -576,7 +617,7 @@ internal sealed class CSharpEmitter
                 {
                     Line("} finally {");
                     _indent++;
-                    foreach (StatementSyntax s in tryStmt.Finally.Block.Statements) EmitStatement(s);
+                    EmitStatementList(tryStmt.Finally.Block.Statements);
                     _indent--;
                 }
                 Line("}");
@@ -615,7 +656,7 @@ internal sealed class CSharpEmitter
         _indent++;
         if (localFn.Body != null)
         {
-            foreach (StatementSyntax inner in localFn.Body.Statements) EmitStatement(inner);
+            EmitStatementList(localFn.Body.Statements);
         }
         else if (localFn.ExpressionBody != null)
         {
@@ -734,7 +775,7 @@ internal sealed class CSharpEmitter
                 }
             }
             _indent++;
-            foreach (StatementSyntax stmt in section.Statements) EmitStatement(stmt);
+            EmitStatementList(section.Statements);
             StatementSyntax? last = section.Statements.Count > 0 ? section.Statements[^1] : null;
             if (last != null && last is not BreakStatementSyntax && last is not ReturnStatementSyntax && last is not ThrowStatementSyntax && last is not ContinueStatementSyntax)
             {
@@ -826,7 +867,7 @@ internal sealed class CSharpEmitter
             case ThrowExpressionSyntax:
                 throw Unsupported(expr, "throw expressions are not supported yet.");
             case DeclarationExpressionSyntax:
-                throw Unsupported(expr, "out var declarations are not supported yet.");
+                throw Unsupported(expr, "out var declarations are only supported as arguments to the supported TryParse/TryGetValue calls.");
             case RefExpressionSyntax:
                 throw Unsupported(expr, "ref expressions are not supported yet.");
             default:
@@ -901,6 +942,7 @@ internal sealed class CSharpEmitter
             string name = JsNames.Identifier(field.Name);
             if (field.IsStatic)
             {
+                if (MapStaticBclMember(field.ContainingType, field.Name) is string mappedField) return mappedField;
                 if (_ctx.IsSourceType(field.ContainingType)) return _ctx.JsName((INamedTypeSymbol)field.ContainingType!) + "." + name;
                 throw new CompileException($"Unsupported static field access: {field.ContainingType?.ToDisplayString()}.{field.Name} at line {GetLine(node)}.");
             }
@@ -910,6 +952,7 @@ internal sealed class CSharpEmitter
         if (symbol is IPropertySymbol property)
         {
             if (property.IsStatic && property.ContainingType?.SpecialType == SpecialType.System_String && property.Name == "Empty") return "\"\"";
+            if (property.IsStatic && MapStaticBclMember(property.ContainingType, property.Name) is string mappedProp) return mappedProp;
             if (property.IsStatic && property.Name == "CompletedTask" && property.ContainingType?.ToDisplayString() == "System.Threading.Tasks.Task") return "__cs.Task.CompletedTask";
             string name = JsNames.Identifier(property.Name);
             if (property.IsStatic)
@@ -988,6 +1031,7 @@ internal sealed class CSharpEmitter
         }
         if (symbol is IPropertySymbol property && property.IsStatic)
         {
+            if (MapStaticBclMember(property.ContainingType, property.Name) is string mappedStaticProp) return mappedStaticProp;
             if (property.ContainingType?.SpecialType == SpecialType.System_String && property.Name == "Empty") return "\"\"";
             if (property.Name == "CompletedTask" && property.ContainingType?.ToDisplayString() == "System.Threading.Tasks.Task") return "__cs.Task.CompletedTask";
             if (property.ContainingType?.ToDisplayString() == "System.Math" && (property.Name == "PI" || property.Name == "E")) return "__cs.math." + property.Name;
@@ -998,6 +1042,7 @@ internal sealed class CSharpEmitter
         }
         if (symbol is IFieldSymbol staticField && staticField.IsStatic)
         {
+            if (MapStaticBclMember(staticField.ContainingType, staticField.Name) is string mappedStaticField) return mappedStaticField;
             if (staticField.ContainingType?.SpecialType == SpecialType.System_String && staticField.Name == "Empty") return "\"\"";
             if (_ctx.IsSourceType(staticField.ContainingType)) return _ctx.JsName((INamedTypeSymbol)staticField.ContainingType!) + "." + JsNames.Identifier(staticField.Name);
             throw new CompileException($"Unsupported static field access: {staticField.ContainingType?.ToDisplayString()}.{staticField.Name} at line {GetLine(member)}.");
@@ -1037,6 +1082,11 @@ internal sealed class CSharpEmitter
                     return receiver + ".length";
                 }
             }
+            string? propOwner = prop.ContainingType?.OriginalDefinition.ToDisplayString();
+            if (propOwner != null && SupportedBclInstanceMembers.TryGetValue(propOwner, out HashSet<string>? allowedProps) && !allowedProps.Contains(prop.Name))
+            {
+                throw new CompileException($"Unsupported BCL member '{propOwner}.{prop.Name}' at line {GetLine(member)}.");
+            }
             return receiver + "." + JsNames.Identifier(prop.Name);
         }
         return receiver + "." + JsNames.Identifier(member.Name.Identifier.Text);
@@ -1055,6 +1105,19 @@ internal sealed class CSharpEmitter
             if (t.SpecialType == SpecialType.System_Object) break;
         }
         return false;
+    }
+
+    private static string? MapStaticBclMember(ITypeSymbol? containing, string name)
+    {
+        string? full = containing?.OriginalDefinition.ToDisplayString();
+        if (full == "System.DateTime" && name is "Now" or "UtcNow" or "Today" or "MinValue" or "MaxValue") return "__cs.DateTime." + name;
+        if (full == "System.TimeSpan" && name is "Zero" or "MinValue" or "MaxValue") return "__cs.TimeSpan." + name;
+        return null;
+    }
+
+    private static bool IsBclType(ITypeSymbol? type, string fullName)
+    {
+        return type is INamedTypeSymbol named && named.OriginalDefinition.ToDisplayString() == fullName;
     }
 
     private static bool IsCollectionLike(ITypeSymbol? type)
@@ -1084,6 +1147,43 @@ internal sealed class CSharpEmitter
         return $"__cs.get({receiver}, {EmitExpression(arg.Expression)})";
     }
 
+    private static readonly HashSet<string> SupportedConvertMethods = new(StringComparer.Ordinal)
+    {
+        "ToInt32", "ToInt64", "ToInt16", "ToByte", "ToDouble", "ToSingle", "ToDecimal", "ToBoolean", "ToString", "ToChar", "ToDateTime",
+    };
+
+    private static readonly Dictionary<string, HashSet<string>> SupportedBclInstanceMembers = new(StringComparer.Ordinal)
+    {
+        ["System.DateTime"] = new(StringComparer.Ordinal)
+        {
+            "Year", "Month", "Day", "Hour", "Minute", "Second", "Millisecond", "DayOfWeek", "DayOfYear", "Date", "TimeOfDay", "Ticks", "Kind",
+            "AddDays", "AddHours", "AddMinutes", "AddSeconds", "AddMilliseconds", "AddTicks", "AddMonths", "AddYears", "Add", "Subtract",
+            "ToString", "ToShortDateString", "ToShortTimeString", "ToLongDateString", "ToLongTimeString", "CompareTo", "Equals",
+        },
+        ["System.TimeSpan"] = new(StringComparer.Ordinal)
+        {
+            "Days", "Hours", "Minutes", "Seconds", "Milliseconds", "Ticks", "TotalDays", "TotalHours", "TotalMinutes", "TotalSeconds", "TotalMilliseconds",
+            "Add", "Subtract", "Negate", "Duration", "ToString", "CompareTo", "Equals",
+        },
+        ["System.Text.StringBuilder"] = new(StringComparer.Ordinal)
+        {
+            "Length", "Capacity", "Append", "AppendLine", "AppendFormat", "Insert", "Remove", "Replace", "Clear", "ToString",
+        },
+        ["System.Text.RegularExpressions.Regex"] = new(StringComparer.Ordinal)
+        {
+            "IsMatch", "Match", "Matches", "Replace", "Split", "ToString",
+        },
+        ["System.Text.RegularExpressions.Capture"] = new(StringComparer.Ordinal) { "Value", "Index", "Length", "ToString" },
+        ["System.Text.RegularExpressions.Group"] = new(StringComparer.Ordinal) { "Value", "Index", "Length", "Success", "Name", "ToString" },
+        ["System.Text.RegularExpressions.GroupCollection"] = new(StringComparer.Ordinal) { "Count" },
+        ["System.Text.RegularExpressions.Match"] = new(StringComparer.Ordinal) { "Success", "Value", "Index", "Length", "Groups", "ToString" },
+        ["System.Text.RegularExpressions.MatchCollection"] = new(StringComparer.Ordinal) { "Count" },
+        ["System.Diagnostics.Stopwatch"] = new(StringComparer.Ordinal)
+        {
+            "ElapsedMilliseconds", "Elapsed", "ElapsedTicks", "IsRunning", "Start", "Stop", "Reset", "Restart",
+        },
+    };
+
     private string EmitInvocation(InvocationExpressionSyntax invocation)
     {
         SemanticModel model = _ctx.Model(invocation);
@@ -1094,25 +1194,32 @@ internal sealed class CSharpEmitter
             return JsonSerializer.Serialize(invocation.ArgumentList.Arguments.FirstOrDefault()?.ToString() ?? string.Empty);
         }
         if (invocation.ArgumentList.Arguments.Any(a => a.NameColon != null)) throw Unsupported(invocation, "Named arguments are not supported yet.");
-        foreach (ArgumentSyntax arg in invocation.ArgumentList.Arguments)
-        {
-            if (arg.RefKindKeyword != default) throw Unsupported(arg, "ref/out arguments are not supported yet.");
-        }
 
         IMethodSymbol? method = model.GetSymbolInfo(invocation).Symbol as IMethodSymbol;
         if (method == null)
         {
             throw Unsupported(invocation, "Could not resolve the invoked method.");
         }
-        List<ExpressionSyntax> args = SplitArguments(invocation.ArgumentList);
-        string argsText = EmitCallArguments(method, args);
+        if (invocation.ArgumentList.Arguments.Any(a => a.RefKindKeyword != default))
+        {
+            return EmitRefOutInvocation(invocation, method, model);
+        }
 
         ITypeSymbol? containing = method.ContainingType;
-        if (containing?.ToDisplayString() == "System.Threading.Tasks.Task")
+        List<ExpressionSyntax> args = SplitArguments(invocation.ArgumentList);
+        string? argsTextCache = null;
+        string ArgsText()
         {
-            if (method.Name == "Delay") return $"__cs.Task.Delay({argsText})";
-            if (method.Name == "FromResult") return $"Promise.resolve({argsText})";
-            if (method.Name == "WhenAll") return $"Promise.all([{argsText}])";
+            if (argsTextCache == null) argsTextCache = EmitCallArguments(method, args);
+            return argsTextCache;
+        }
+        string? containingFull = containing?.ToDisplayString();
+
+        if (containingFull == "System.Threading.Tasks.Task")
+        {
+            if (method.Name == "Delay") return $"__cs.Task.Delay({ArgsText()})";
+            if (method.Name == "FromResult") return $"Promise.resolve({ArgsText()})";
+            if (method.Name == "WhenAll") return $"Promise.all([{ArgsText()}])";
         }
         if (method.IsGenericMethod && method.TypeArguments.Length > 0 && method.MethodKind != MethodKind.ReducedExtension)
         {
@@ -1121,7 +1228,7 @@ internal sealed class CSharpEmitter
         }
         if (method.MethodKind == MethodKind.LocalFunction)
         {
-            return $"{JsNames.Identifier(method.Name)}({argsText})";
+            return $"{JsNames.Identifier(method.Name)}({ArgsText()})";
         }
 
         // LINQ extension methods.
@@ -1134,65 +1241,116 @@ internal sealed class CSharpEmitter
             throw Unsupported(invocation, "User-defined extension methods are not supported yet.");
         }
 
-        if (containing?.ToDisplayString() == "Awa2Wx.Wx")
+        if (containingFull == "Awa2Wx.Wx")
         {
-            return $"__cs.wx.{method.Name}({argsText})";
-        }
-        // Object/value ToString.
-        if (method.Name == "ToString" && !method.IsStatic && !_ctx.IsSourceType(containing) && invocation.Expression is MemberAccessExpressionSyntax toStringMember)
-        {
-            string receiver = EmitExpression(toStringMember.Expression);
-            if (args.Count == 0) return $"__cs.str({receiver})";
-            if (args.Count == 1) return $"__cs.fmt({receiver}, {EmitExpression(args[0])})";
+            return $"__cs.wx.{method.Name}({ArgsText()})";
         }
 
         if (method.IsStatic)
         {
-            string? typeFull = containing?.ToDisplayString();
-            if (typeFull == "System.Math")
-            {
-                return $"__cs.math.{method.Name}({argsText})";
-            }
-            if (typeFull == "System.Console")
-            {
-                return $"__cs.Console.{method.Name}({argsText})";
-            }
+            if (containingFull == "System.Math") return $"__cs.math.{method.Name}({ArgsText()})";
+            if (containingFull == "System.Console") return $"__cs.Console.{method.Name}({ArgsText()})";
             if (containing?.SpecialType == SpecialType.System_String)
             {
                 if (method.Name is "IsNullOrEmpty" or "IsNullOrWhiteSpace" or "Join" or "Concat")
                 {
-                    return $"__cs.String.{method.Name}({argsText})";
+                    return $"__cs.String.{method.Name}({ArgsText()})";
                 }
                 throw new CompileException($"Unsupported static string method 'string.{method.Name}' at line {GetLine(invocation)}.");
             }
             if (method.Name == "Parse" && containing != null)
             {
-                if (containing.SpecialType == SpecialType.System_String) return $"__cs.str({argsText})";
-                if (containing.SpecialType == SpecialType.System_Boolean) return $"__cs.parseBool({argsText})";
-                if (containing.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Int16 or SpecialType.System_Byte)
+                if (containing.SpecialType == SpecialType.System_String) return $"__cs.str({EmitExpression(args[0])})";
+                if (containing.SpecialType == SpecialType.System_Boolean) return $"__cs.parseBool({EmitExpression(args[0])})";
+                if (containing.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Int16 or SpecialType.System_Byte
+                    or SpecialType.System_SByte or SpecialType.System_UInt16 or SpecialType.System_UInt32 or SpecialType.System_UInt64)
                 {
-                    return $"__cs.parseInt({argsText})";
+                    return $"__cs.parseInt({EmitExpression(args[0])})";
                 }
                 if (containing.SpecialType is SpecialType.System_Double or SpecialType.System_Single or SpecialType.System_Decimal)
                 {
-                    return $"__cs.parseNumber({argsText})";
+                    return $"__cs.parseNumber({EmitExpression(args[0])})";
                 }
+            }
+            if (containingFull == "System.DateTime") return EmitDateTimeStatic(invocation, method, args);
+            if (containingFull == "System.TimeSpan") return EmitTimeSpanStatic(invocation, method, args);
+            if (containingFull == "System.Text.RegularExpressions.Regex") return EmitRegexStatic(invocation, method, args);
+            if (containingFull == "System.Convert")
+            {
+                if (!SupportedConvertMethods.Contains(method.Name))
+                {
+                    throw new CompileException($"Unsupported BCL static member 'System.Convert.{method.Name}' at line {GetLine(invocation)}.");
+                }
+                return $"__cs.Convert.{method.Name}({ArgsText()})";
+            }
+            if (containingFull == "System.Diagnostics.Stopwatch")
+            {
+                if (method.Name == "StartNew") return "__cs.Stopwatch.StartNew()";
+                throw new CompileException($"Unsupported BCL static member 'System.Diagnostics.Stopwatch.{method.Name}' at line {GetLine(invocation)}.");
             }
             if (containing != null && _ctx.IsSourceType(containing))
             {
-                return $"{_ctx.JsName((INamedTypeSymbol)containing)}.{JsNames.Identifier(method.Name)}({argsText})";
+                return $"{_ctx.JsName((INamedTypeSymbol)containing)}.{JsNames.Identifier(method.Name)}({ArgsText()})";
             }
-            throw new CompileException($"Unsupported static BCL method '{typeFull}.{method.Name}' at line {GetLine(invocation)}.");
+            throw new CompileException($"Unsupported static BCL method '{containingFull}.{method.Name}' at line {GetLine(invocation)}.");
         }
 
         string? invokedReceiver = EmitInvocationReceiver(invocation);
+
+        // Known BCL runtime classes: validate the member explicitly (unsupported members fail loudly).
+        if (containingFull != null && SupportedBclInstanceMembers.TryGetValue(containingFull, out HashSet<string>? allowedBclMembers))
+        {
+            if (!allowedBclMembers.Contains(method.Name))
+            {
+                throw new CompileException($"Unsupported BCL member '{containingFull}.{method.Name}' at line {GetLine(invocation)}.");
+            }
+            if (invokedReceiver == null) throw Unsupported(invocation, "Unsupported BCL instance receiver form.");
+            if (method.Name == "ToString")
+            {
+                if (containingFull is "System.DateTime" or "System.TimeSpan")
+                {
+                    // Keep the format argument; drop IFormatProvider (not needed by the runtime).
+                    int formatIndex = -1;
+                    for (int i = 0; i < method.Parameters.Length; i++)
+                    {
+                        if (method.Parameters[i].Name == "format") { formatIndex = i; break; }
+                    }
+                    if (formatIndex >= 0 && formatIndex < args.Count)
+                    {
+                        return $"{invokedReceiver}.ToString({EmitExpression(args[formatIndex])})";
+                    }
+                    return $"{invokedReceiver}.ToString()";
+                }
+                return $"{invokedReceiver}.ToString({ArgsText()})";
+            }
+            return $"{invokedReceiver}.{JsNames.Identifier(method.Name)}({ArgsText()})";
+        }
+
+        // Object/value ToString: keep the format argument, ignore IFormatProvider (runtime is culture-invariant).
+        if (method.Name == "ToString" && !_ctx.IsSourceType(containing) && invocation.Expression is MemberAccessExpressionSyntax toStringMember)
+        {
+            string receiver = EmitExpression(toStringMember.Expression);
+            for (int i = 0; i < method.Parameters.Length && i < args.Count; i++)
+            {
+                if (method.Parameters[i].Name == "format" && i != 0)
+                {
+                    return $"__cs.fmt({receiver}, {EmitExpression(args[i])})";
+                }
+            }
+            if (args.Count == 0) return $"__cs.str({receiver})";
+            if (args.Count >= 1 && method.Parameters.Length >= 1 && method.Parameters[0].Name == "format")
+            {
+                return $"__cs.fmt({receiver}, {EmitExpression(args[0])})";
+            }
+            return $"__cs.str({receiver})";
+        }
 
         // String instance methods -> runtime wrapper.
         if (containing?.SpecialType == SpecialType.System_String)
         {
             if (invokedReceiver != null)
             {
-                return $"__cs.s({invokedReceiver}).{method.Name}({argsText})";
+                return $"__cs.s({invokedReceiver}).{method.Name}({ArgsText()})";
             }
         }
 
@@ -1202,13 +1360,13 @@ internal sealed class CSharpEmitter
             string methodName = JsNames.Identifier(method.Name);
             if (invokedReceiver != null)
             {
-                return $"{invokedReceiver}.{methodName}({argsText})";
+                return $"{invokedReceiver}.{methodName}({ArgsText()})";
             }
             if (invocation.Expression is BaseExpressionSyntax)
             {
-                return $"super.{methodName}({argsText})";
+                return $"super.{methodName}({ArgsText()})";
             }
-            return $"this.{methodName}({argsText})";
+            return $"this.{methodName}({ArgsText()})";
         }
 
         // Instance BCL methods on List/Dictionary/array (runtime keeps C# PascalCase method names).
@@ -1216,13 +1374,172 @@ internal sealed class CSharpEmitter
         {
             if (invokedReceiver != null)
             {
-                return $"{invokedReceiver}.{method.Name}({argsText})";
+                return $"{invokedReceiver}.{method.Name}({ArgsText()})";
             }
         }
 
         // Fallback: emit target expression directly.
         string target = EmitExpression(invocation.Expression);
-        return $"{target}({argsText})";
+        return $"{target}({ArgsText()})";
+    }
+
+    private string EmitDateTimeStatic(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        switch (method.Name)
+        {
+            case "Parse":
+                if (args.Count == 0) throw Unsupported(invocation, "DateTime.Parse requires an input string.");
+                return $"__cs.DateTime.Parse({EmitExpression(args[0])})";
+            case "IsLeapYear":
+                return $"__cs.DateTime.IsLeapYear({EmitExpression(args[0])})";
+            case "DaysInMonth":
+                return $"__cs.DateTime.DaysInMonth({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+            case "Compare":
+                return $"__cs.DateTime.Compare({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+            default:
+                throw new CompileException($"Unsupported BCL static member 'System.DateTime.{method.Name}' at line {GetLine(invocation)}.");
+        }
+    }
+
+    private string EmitTimeSpanStatic(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        switch (method.Name)
+        {
+            case "FromDays":
+            case "FromHours":
+            case "FromMinutes":
+            case "FromSeconds":
+            case "FromMilliseconds":
+            case "FromTicks":
+                return $"__cs.TimeSpan.{method.Name}({EmitExpression(args[0])})";
+            default:
+                throw new CompileException($"Unsupported BCL static member 'System.TimeSpan.{method.Name}' at line {GetLine(invocation)}.");
+        }
+    }
+
+    private string EmitRegexStatic(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        string Arg(int index) => EmitExpression(args[index]);
+        switch (method.Name)
+        {
+            case "IsMatch":
+            case "Match":
+            case "Matches":
+                if (args.Count < 2) throw Unsupported(invocation, $"Regex.{method.Name} requires input and pattern.");
+                return args.Count >= 3
+                    ? $"__cs.Regex.{method.Name}({Arg(0)}, {Arg(1)}, {Arg(2)})"
+                    : $"__cs.Regex.{method.Name}({Arg(0)}, {Arg(1)})";
+            case "Replace":
+                if (args.Count < 3) throw Unsupported(invocation, "Regex.Replace requires input, pattern and replacement.");
+                return args.Count >= 4
+                    ? $"__cs.Regex.Replace({Arg(0)}, {Arg(1)}, {Arg(2)}, {Arg(3)})"
+                    : $"__cs.Regex.Replace({Arg(0)}, {Arg(1)}, {Arg(2)})";
+            case "Split":
+                if (args.Count < 2) throw Unsupported(invocation, "Regex.Split requires input and pattern.");
+                return args.Count >= 3
+                    ? $"__cs.Regex.Split({Arg(0)}, {Arg(1)}, {Arg(2)})"
+                    : $"__cs.Regex.Split({Arg(0)}, {Arg(1)})";
+            case "Escape":
+            case "Unescape":
+                return $"__cs.Regex.{method.Name}({Arg(0)})";
+            default:
+                throw new CompileException($"Unsupported BCL static member 'System.Text.RegularExpressions.Regex.{method.Name}' at line {GetLine(invocation)}.");
+        }
+    }
+
+    private string EmitRefOutInvocation(InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel model)
+    {
+        string owner = method.ContainingType?.ToDisplayString() ?? "?";
+        foreach (ArgumentSyntax a in invocation.ArgumentList.Arguments)
+        {
+            if (a.RefKindKeyword.IsKind(SyntaxKind.RefKeyword) || a.RefKindKeyword.IsKind(SyntaxKind.InKeyword))
+            {
+                throw new CompileException($"Unsupported ref/in argument for '{owner}.{method.Name}' at line {GetLine(invocation)}; only TryParse/TryGetValue out arguments are supported.");
+            }
+        }
+        int outIndex = -1;
+        for (int i = 0; i < method.Parameters.Length; i++)
+        {
+            if (method.Parameters[i].RefKind == RefKind.Out) { outIndex = i; break; }
+        }
+        List<ArgumentSyntax> argNodes = invocation.ArgumentList.Arguments.ToList();
+        if (outIndex < 0 || outIndex >= argNodes.Count || !argNodes[outIndex].RefKindKeyword.IsKind(SyntaxKind.OutKeyword))
+        {
+            throw new CompileException($"Unsupported out argument usage for '{owner}.{method.Name}' at line {GetLine(invocation)}.");
+        }
+        (string setter, string defaultExpr) = BuildOutSlot(argNodes[outIndex].Expression, model, invocation, method);
+        string input;
+        if (outIndex == 0)
+        {
+            if (argNodes.Count < 2) throw new CompileException($"Unsupported out argument usage for '{owner}.{method.Name}' at line {GetLine(invocation)}.");
+            input = EmitExpression(argNodes[1].Expression);
+        }
+        else
+        {
+            input = EmitExpression(argNodes[0].Expression);
+        }
+
+        if (method.IsStatic && owner == "System.DateTime" && method.Name == "TryParse")
+        {
+            return $"__cs.DateTime.TryParse({input}, {setter}, {defaultExpr})";
+        }
+        if (method.IsStatic && method.Name == "TryParse" && method.ContainingType != null)
+        {
+            SpecialType special = method.ContainingType.SpecialType;
+            if (special is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Int16 or SpecialType.System_Byte
+                or SpecialType.System_SByte or SpecialType.System_UInt16 or SpecialType.System_UInt32 or SpecialType.System_UInt64)
+            {
+                return $"__cs.tryParseInt({input}, {setter}, {defaultExpr})";
+            }
+            if (special is SpecialType.System_Double or SpecialType.System_Single or SpecialType.System_Decimal)
+            {
+                return $"__cs.tryParseNumber({input}, {setter}, {defaultExpr})";
+            }
+            if (special == SpecialType.System_Boolean)
+            {
+                return $"__cs.tryParseBool({input}, {setter}, {defaultExpr})";
+            }
+        }
+        if (!method.IsStatic && method.Name == "TryGetValue" && method.ContainingType?.Name == "Dictionary" && invocation.Expression is MemberAccessExpressionSyntax dictAccess)
+        {
+            string dict = EmitExpression(dictAccess.Expression);
+            return $"__cs.tryGetValue({dict}, {input}, {setter}, {defaultExpr})";
+        }
+        throw new CompileException($"Unsupported out/ref call '{owner}.{method.Name}' at line {GetLine(invocation)}. Only int/long/short/byte/double/float/decimal/bool/DateTime.TryParse and Dictionary.TryGetValue are supported.");
+    }
+
+    private (string Setter, string Default) BuildOutSlot(ExpressionSyntax outExpr, SemanticModel model, InvocationExpressionSyntax invocation, IMethodSymbol method)
+    {
+        if (outExpr is DeclarationExpressionSyntax decl)
+        {
+            if (decl.Designation is DiscardDesignationSyntax)
+            {
+                return ("(($v) => {})", "null");
+            }
+            if (decl.Designation is not SingleVariableDesignationSyntax single)
+            {
+                throw new CompileException($"Unsupported out declaration form in '{method.Name}' at line {GetLine(invocation)}.");
+            }
+            if (!_hoistedOutNodes.Contains(decl))
+            {
+                throw new CompileException($"out variable '{single.Identifier.Text}' in '{method.Name}' at line {GetLine(invocation)} must be declared inside a block-bodied statement list (expression-bodied out var is not supported yet).");
+            }
+            string name = JsNames.Identifier(single.Identifier.Text);
+            ILocalSymbol? local = model.GetDeclaredSymbol(single) as ILocalSymbol;
+            return ($"(($v) => ({name} = $v))", DefaultForType(local?.Type));
+        }
+        if (outExpr is IdentifierNameSyntax identifier && identifier.Identifier.Text == "_")
+        {
+            return ("(($v) => {})", "null");
+        }
+        ITypeSymbol? type = model.GetTypeInfo(outExpr).Type;
+        string target = outExpr switch
+        {
+            IdentifierNameSyntax => EmitExpression(outExpr),
+            MemberAccessExpressionSyntax => EmitExpression(outExpr),
+            _ => throw new CompileException($"Unsupported out argument form in '{method.Name}' at line {GetLine(invocation)}. Only variables, fields and out var declarations are supported."),
+        };
+        return ($"(($v) => ({target} = $v))", DefaultForType(type));
     }
 
     private string? EmitInvocationReceiver(InvocationExpressionSyntax invocation)
@@ -1377,6 +1694,42 @@ internal sealed class CSharpEmitter
         {
             return $"__cs.idiv({EmitExpression(binary.Left)}, {EmitExpression(binary.Right)})";
         }
+
+        // BCL DateTime / TimeSpan operators.
+        bool leftDate = IsBclType(leftType, "System.DateTime");
+        bool rightDate = IsBclType(rightType, "System.DateTime");
+        bool leftTimeSpan = IsBclType(leftType, "System.TimeSpan");
+        bool rightTimeSpan = IsBclType(rightType, "System.TimeSpan");
+        if (leftDate || rightDate || leftTimeSpan || rightTimeSpan)
+        {
+            string l = EmitExpression(binary.Left);
+            string r = EmitExpression(binary.Right);
+            if (kind == SyntaxKind.SubtractExpression && leftDate && rightDate) return $"__cs.DateTime.Diff({l}, {r})";
+            if (kind == SyntaxKind.AddExpression && leftDate && rightTimeSpan) return $"__cs.DateTime.AddSpan({l}, {r})";
+            if (kind == SyntaxKind.SubtractExpression && leftDate && rightTimeSpan) return $"__cs.DateTime.SubtractSpan({l}, {r})";
+            if ((kind == SyntaxKind.AddExpression || kind == SyntaxKind.SubtractExpression) && leftTimeSpan && rightTimeSpan)
+            {
+                return $"__cs.TimeSpan.{(kind == SyntaxKind.AddExpression ? "Add" : "Subtract")}({l}, {r})";
+            }
+            bool bothDate = leftDate && rightDate;
+            bool bothSpan = leftTimeSpan && rightTimeSpan;
+            if ((bothDate || bothSpan) && kind is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression or SyntaxKind.LessThanExpression
+                or SyntaxKind.LessThanOrEqualExpression or SyntaxKind.GreaterThanExpression or SyntaxKind.GreaterThanOrEqualExpression)
+            {
+                string owner = bothDate ? "DateTime" : "TimeSpan";
+                if (kind == SyntaxKind.EqualsExpression) return $"__cs.{owner}.Equals({l}, {r})";
+                if (kind == SyntaxKind.NotEqualsExpression) return $"(!__cs.{owner}.Equals({l}, {r}))";
+                string relOp = kind switch
+                {
+                    SyntaxKind.LessThanExpression => "<",
+                    SyntaxKind.LessThanOrEqualExpression => "<=",
+                    SyntaxKind.GreaterThanExpression => ">",
+                    _ => ">=",
+                };
+                return $"(__cs.{owner}.Compare({l}, {r}) {relOp} 0)";
+            }
+        }
+
         string op = kind switch
         {
             SyntaxKind.AddExpression => "+",
@@ -1491,6 +1844,10 @@ internal sealed class CSharpEmitter
     {
         SyntaxKind kind = prefix.Kind();
         string operand = EmitExpression(prefix.Operand);
+        if (kind == SyntaxKind.UnaryMinusExpression && IsBclType(_ctx.Model(prefix.Operand).GetTypeInfo(prefix.Operand).Type, "System.TimeSpan"))
+        {
+            return $"__cs.TimeSpan.Negate({operand})";
+        }
         return kind switch
         {
             SyntaxKind.LogicalNotExpression => $"( !{operand} )",
@@ -1588,7 +1945,7 @@ internal sealed class CSharpEmitter
             {
                 Line("{");
                 _indent++;
-                foreach (StatementSyntax stmt in block.Statements) EmitStatement(stmt);
+                EmitStatementList(block.Statements);
                 _indent--;
                 Line("}");
             }).TrimEnd();
@@ -1610,6 +1967,24 @@ internal sealed class CSharpEmitter
             if (text.StartsWith("List<", StringComparison.Ordinal) || text == "List") isList = true;
             else if (text.StartsWith("Dictionary<", StringComparison.Ordinal) || text == "Dictionary") isDictionary = true;
             else if (_ctx.SourceTypesBySimpleName.TryGetValue(text, out INamedTypeSymbol? known)) named = known;
+            else
+            {
+                string? bclCtor = text switch
+                {
+                    "DateTime" or "System.DateTime" => "DateTime",
+                    "TimeSpan" or "System.TimeSpan" => "TimeSpan",
+                    "StringBuilder" or "System.Text.StringBuilder" => "StringBuilder",
+                    "Regex" or "System.Text.RegularExpressions.Regex" => "Regex",
+                    "Stopwatch" or "System.Diagnostics.Stopwatch" => "Stopwatch",
+                    _ => null,
+                };
+                if (bclCtor != null)
+                {
+                    if (initializer != null) throw Unsupported(node, $"Object/collection initializers are not supported for '{bclCtor}'.");
+                    string ctorArgs = argumentList != null ? EmitArguments(argumentList) : string.Empty;
+                    return $"new __cs.{bclCtor}({ctorArgs})";
+                }
+            }
         }
         if (named == null && !isList && !isDictionary)
         {
@@ -1980,6 +2355,12 @@ internal sealed class CSharpEmitter
         if (type == null) return "null";
         if (type is IArrayTypeSymbol) return "null";
         if (type.TypeKind == TypeKind.Enum) return "0";
+        if (type is INamedTypeSymbol namedDefault)
+        {
+            string defaultFull = namedDefault.OriginalDefinition.ToDisplayString();
+            if (defaultFull == "System.DateTime") return "__cs.DateTime.MinValue";
+            if (defaultFull == "System.TimeSpan") return "__cs.TimeSpan.Zero";
+        }
         return type.SpecialType switch
         {
             SpecialType.System_Boolean => "false",

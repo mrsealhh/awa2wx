@@ -89,7 +89,7 @@ public class NotePage
 - 方法：实例/静态、表达式体、可选参数、默认参数值、`params` 参数（数组/列表实参自动展开）、`async`/`await`、`virtual`/`override`/`abstract`。
 - 局部函数（箭头函数赋值，保留 `this` 捕获，支持递归与 `async`）；方法组可作委托传入（如 `xs.Select(Transform)`、`xs.Select(obj.Method)`）。
 - 构造函数：每个类型**至多一个**构造函数；支持 `: base(...)`，不支持 `: this(...)`。
-- 不支持：方法重载、泛型方法、`ref`/`out`/`in` 参数与实参、扩展方法（LINQ 内置除外）。
+- 不支持：方法重载、泛型方法、`ref`/`out`/`in` 参数声明与调用（`TryParse`/`TryGetValue` 的 `out` 实参见下）、扩展方法（LINQ 内置除外）。
 
 ### 语句
 
@@ -111,7 +111,8 @@ public class NotePage
 - Lambda（表达式体与块体，支持 `async` lambda；块体与匿名对象返回均正确加括号）。
 - LINQ 子集：`Where`、`Select`、`OrderBy`、`OrderByDescending`、`Count`、`Any`、`All`、`First`、`FirstOrDefault`、`Last`、`LastOrDefault`、`Take`、`Skip`、`Sum`、`Min`、`Max`、`Average`、`ToList`、`ToArray`、`Distinct`（`Min`/`Max` 支持字符串比较，不依赖 `apply` 栈）。
 - `await`（映射为 JS `await`；`async Task` / `Task<T>` 方法映射为 JS `async` 函数 / Promise；`Task.WhenAll(a, b)` 正确收集为数组）。
-- 不支持：元组、`switch` 表达式中的 `when` 子句、`typeof`/`sizeof`、范围 `..`、`out var`/`TryParse` 模式、`ref` 表达式、`checked`、`throw` 表达式、`nameof` 之外的反射。
+- `out` 实参：支持 `int/long/short/byte/sbyte/uint/ulong.TryParse`、`double/float/decimal.TryParse`、`bool.TryParse`、`DateTime.TryParse` 与 `Dictionary<K,V>.TryGetValue`。实参可为已声明变量（`out existing`）、`out var x`、`out int x` 或 `out _`；`out var`/`out int` 会被提升为所在语句块顶部的 `let x = default;`，因此可在 `if` 条件、`&&`、赋值表达式与普通表达式中使用。`TryParse` 的 `NumberStyles`、`CultureInfo`、`DateTimeStyles` 参数会被语义校验但运行时不参与解析（按 invariant/常见格式解析）。不支持用户自定义 `out`/`ref` 参数方法、`ref` 实参、`out` 数组元素、表达式 Lambda 或表达式体成员中的 `out var`（均抛带位置的 `CompileException`）。
+- 不支持：元组、`switch` 表达式中的 `when` 子句、`typeof`/`sizeof`、范围 `..`、`ref` 表达式、`checked`、`throw` 表达式、`nameof` 之外的反射。
 
 ## 3. 支持的 BCL / 运行时子集
 
@@ -121,16 +122,24 @@ public class NotePage
 - **字符串**：`Length`、`ToLower/ToUpper`（含 Invariant）、`Trim`（含字符集）/`TrimStart/TrimEnd`、`Contains/StartsWith/EndsWith`（支持 `StringComparison` 忽略大小写）、`Replace`、`Split`（含字符数组/分隔选项）、`Substring`（越界抛 `RangeError`）、`IndexOf`（起始位置/忽略大小写）、`LastIndexOf`、`Insert`、`Remove`、`ToCharArray`、`Equals`、`CompareTo`、`PadLeft/PadRight`、`ToString`；静态 `string.IsNullOrEmpty/IsNullOrWhiteSpace/Join/Concat`。对 `null` 字符串调用实例方法会抛 `TypeError`（对齐 C# 空引用）。
 - **LINQ**：上述方法提供者（`ToArray/ToList` 等返回 JS 数组或 `List`）。
 - **数学**：`Math.Abs/Max/Min/Round/Floor/Ceiling/Pow/Sqrt/Clamp/Truncate/Sign/PI/E`；`Math.Round` 默认银行家舍入（`ToEven`），支持 `MidpointRounding.AwayFromZero`。
-- **转换**：`int.Parse`、`double.Parse`、`decimal.Parse`、`bool.Parse`。
+- **转换**：`int/long/short/byte/double/float/decimal/bool.Parse`、`Convert.ToInt32/ToInt64/ToInt16/ToByte/ToDouble/ToSingle/ToDecimal/ToBoolean/ToString/ToChar/ToDateTime`（含 `ToString(value, toBase)` 2/8/10/16 进制；`Convert.ToInt32` 对浮点按银行家舍入，数字字符串必须是整数格式）。
+- **Decimal/数值**：`decimal` 仍用 JS number 表示。
+- **DateTime / TimeSpan**：`new DateTime(y,m,d[,h,min,s[,ms]])`、`new DateTime(ticks)`；静态 `Now/UtcNow/Today/MinValue/MaxValue/Parse/TryParse/IsLeapYear/DaysInMonth/Compare`；实例属性 `Year/Month/Day/Hour/Minute/Second/Millisecond/DayOfWeek/DayOfYear/Date/TimeOfDay/Ticks/Kind`；方法 `AddDays/AddHours/AddMinutes/AddSeconds/AddMilliseconds/AddTicks/AddMonths/AddYears/Add/Subtract/ToString(fmt)`（支持常用自定义格式如 `yyyy-MM-dd HH:mm:ss`、`yyyyMMdd`、`MMMM/MMM/dddd/ddd`、`HH:mm`、`o`、`s`、`g`、`G` 等与常见标准格式符）以及 `ToShortDateString` 等；比较运算符 `< <= > >= == !=`、`DateTime - DateTime` → `TimeSpan`、`DateTime ± TimeSpan`、`DateTime.Add(TimeSpan)`。`TimeSpan`：`new TimeSpan(ticks)`/`(h,m,s)`/`(d,h,m,s)`/`(d,h,m,s,ms)`、`FromDays/FromHours/FromMinutes/FromSeconds/FromMilliseconds/FromTicks`、`Zero/MinValue/MaxValue`、`TotalDays/TotalHours/TotalMinutes/TotalSeconds/TotalMilliseconds`、`Days/Hours/Minutes/Seconds/Milliseconds/Ticks`、`Add/Subtract/Negate/Duration`、`ToString()` 与比较/加减运算符；常量 `TimeSpan.TicksPerMillisecond/Minute/...` 保持字面量。解析支持 ISO-8601、`yyyy-MM-dd`、`yyyy-MM-dd HH:mm[:ss[.fff]]`、`MM/dd/yyyy HH:mm:ss`、`yyyyMMdd` 与 RFC 1123；`DateTime` 值按 UTC 墙钟处理（无时区转换，忽略输入偏移量）。
+- **StringBuilder**：`new StringBuilder([capacity|string])`、`Append/AppendLine/AppendFormat/Insert/Remove/Replace/Clear/ToString([start,length])`、`Length`（可读写）、`Capacity`、索引器 `sb[i]`（读写）。
+- **Regex**：`new Regex(pattern[, RegexOptions])`（`IgnoreCase`/`Multiline`/`Singleline`/`IgnorePatternWhitespace` 生效，其余忽略），实例与静态 `IsMatch/Match/Matches/Replace/Split`、静态 `Escape/Unescape`。`Match`/`Group` 提供 `Success/Value/Index/Length/Groups`（`Groups[n]` 与 `Groups["name"]`）；`MatchCollection`/`Matches` 可 `foreach`、索引、`.Count` 及 LINQ。.NET 专有构造仅做 best-effort 翻译（`\A/\z/\Z`、`(?<name>...)` 命名组、`(?P<name>...)`）；不支持平衡组、条件匹配、内联选项与超时。
+- **Stopwatch**：`Stopwatch.StartNew()`、`Start/Stop/Reset/Restart`、`ElapsedMilliseconds/Elapsed/ElapsedTicks/IsRunning`（`Elapsed` 返回 `TimeSpan`）。
 - **调试**：`Console.WriteLine/Write`。
 - **异步 / 任务**：`async`/`await`、`Task.Delay(ms)`、`Task.FromResult(v)`、`Task.CompletedTask`、`Task.WhenAll(...)`。
 - **微信小程序 API 桥（内置 `Wx`）**：`ShowToast(title)`、`ShowLoading(title)`、`HideLoading()`、`SetStorage(key,value)`、`GetStorage(key)`、`RemoveStorage(key)`、`SetClipboard(text)`、`GetClipboard()`、`VibrateShort()`、`ShowModal(title,content)`、`Request(url)` / `Request(url, method, body)`（返回原始响应字符串，全部返回 `Task` / `Task<T>`，可 `await`）。在微信小程序里调用真实 `wx.*`；在浏览器预览 / Node 测试中走 localStorage/内存/console/fetch 降级实现。
 - **数值**：整数除法与整数复合除使用截断（`Math.trunc`）；其余为 JS IEEE-754 数字。
-- 不支持：`DateTime`、`TimeSpan`、`Regex`、`StringBuilder`、`HttpClient`、文件 IO、强类型 JSON/请求头/鉴权封装、反射、`Guid`、`decimal` 精确十进制语义、`BigInteger` 等。
+- 不支持：`HttpClient`、文件 IO、强类型 JSON/请求头/鉴权封装、反射、`Guid`、精确十进制语义、`BigInteger`、完整 `Regex` 语法、`DateTime` 时区/日历/`ParseExact`/`ToBinary`/`ToFileTime` 等冷门成员（访问未实现的 BCL 成员会抛带成员名与行号的 `CompileException`）。
 
 ## 4. 语义差异与注意事项
 
 - **数字**：所有数值在 JS 中都是 IEEE-754 double；`long` 超过 2^53 会丢精度，`decimal` 不保证金融级精确。需要精确十进制的场景应在 C#/服务端完成。
+- **日期时间**：`DateTime` 内部按「Unix 秒 + 秒内 100ns tick」保存，毫秒精度准确；`Ticks` 属性在现代日期上以 JS number 表示会有约数十 tick 的精度损失（远小于 1ms 的亚毫秒运算可能近似）。无本地时区/夏令时语义；`DateTime.Now` 与 `UtcNow` 均基于 `Date.now()` 的 UTC 墙钟，`Kind` 恒为 Unspecified。`toPlain` 将 `DateTime` 序列化为 ISO 字符串（`yyyy-MM-ddTHH:mm:ss.fffffff`），`TimeSpan`/`StringBuilder`/`Regex` 序列化为 `ToString()` 结果，`Stopwatch` 序列化为 `{ ElapsedMilliseconds, IsRunning }`。
+- **时间跨度**：`TimeSpan` 以 100ns tick 的 JS number 保存，约 ±28 年范围内整数精确；`TimeSpan.ToString()` 采用默认 `c` 格式（`[-][d.]hh:mm:ss[.fffffff]`）。
+- **BCL 成员校验**：`DateTime/TimeSpan/StringBuilder/Regex/Match/Group/Stopwatch/Convert` 的受支持成员为白名单，访问其他成员在编译期报 `CompileException`（不会静默生成缺失的 JS 方法）。
 - **字符串**：C# `null` 映射为 JS `null`；`+` / 插值 / `ToString()` 统一经过 `__cs.str()`（`null → ""`，`bool → "True"/"False"`，对象优先调用自定义 `ToString()`）。
 - **相等**：`==`/`!=` 编译为严格比较 `===`/`!==`（字符串值比较、数字/布尔、引用比较符合常规预期；不支持自定义 `operator ==`，record 仍是引用相等）。
 - **异常**：`try/catch` 捕获 JS `Error` 对象；C# 异常类型层次/类型过滤不保留（单 catch），但 `Message` 与 `throw;` 语义正确。
@@ -167,8 +176,9 @@ awa2wx: error: C# compile error: Input.cs(3,5): ... [CS...]
 
 当前实现解决的是「**AwAUI 组件与页面逻辑无需改写成 JS**」：真实 C# 类/结构/集合/LINQ/字符串/数学逻辑直接编译为 JS，并支持 `async/await`、`Task`、基础 `Wx` 桥以及常见现代 C# 语法（`?.`、`switch` 表达式/模式、局部函数、方法组、record `with`、`override`）。尚未覆盖：
 - 模板 `.awaui` 中 `@code` 块 / C# 表达式语义化（Issue #10）；
-- 完整 BCL（`DateTime`、`Regex`、`JsonSerializer`、`StringBuilder` 等，Issue #9）；
-- 泛型方法/泛型类实例化、重载、接口多态、反射、自定义 `operator`、`out var`/`TryParse`（Issue #11）；
+- 周期 `DateTime/TimeSpan/StringBuilder/Regex/Convert/Stopwatch` 与 `TryParse`/`TryGetValue`/`out var` 已作为 v0.6 BCL 切片落地；`docs/csharp-subset.md` 的「不支持」列表会随版本收敛；
+- 完整 BCL（`JsonSerializer`、强类型 `HttpClient`/`Guid`/`BigInteger`、完整 `Regex`/`DateTime` 日历与时区等，Issue #9）；
+- 泛型方法/泛型类实例化、重载、接口多态、反射、自定义 `operator`、用户自定义 `out`/`ref` 参数与 `in` 参数（Issue #11）；
 - record 值相等/`ToString` 合成与 `with` 之外的不可变语义；
 - 强类型 `Wx.Request`（headers/JSON/错误模型）、WebSocket/文件/设备 API；
 - 增量/路径级 `setData` 与虚拟列表优化。

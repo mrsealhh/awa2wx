@@ -185,6 +185,61 @@ public sealed class AwauiParser
         return -1;
     }
 
+    private static int FindMatchingParenSimple(string source, int openIndex)
+    {
+        int depth = 0;
+        int i = openIndex;
+        while (i < source.Length)
+        {
+            char c = source[i];
+            if (c == '"')
+            {
+                i++;
+                while (i < source.Length)
+                {
+                    if (source[i] == '\\') { i += 2; continue; }
+                    if (source[i] == '"') { i++; break; }
+                    i++;
+                }
+                continue;
+            }
+            if (c == '@' && i + 1 < source.Length && source[i + 1] == '"')
+            {
+                i += 2;
+                while (i < source.Length)
+                {
+                    if (source[i] == '"')
+                    {
+                        if (i + 1 < source.Length && source[i + 1] == '"') { i += 2; continue; }
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+                continue;
+            }
+            if (c == '\'')
+            {
+                i++;
+                while (i < source.Length)
+                {
+                    if (source[i] == '\\') { i += 2; continue; }
+                    if (source[i] == '\'') { i++; break; }
+                    i++;
+                }
+                continue;
+            }
+            if (c == '(') depth++;
+            else if (c == ')')
+            {
+                depth--;
+                if (depth == 0) return i;
+            }
+            i++;
+        }
+        return -1;
+    }
+
     private static int SkipRegularString(string source, int i)
     {
         while (i < source.Length)
@@ -425,7 +480,21 @@ public sealed class AwauiParser
                 }
                 char quote = _source[_pos++];
                 int start = _pos;
-                while (_pos < _source.Length && _source[_pos] != quote) _pos++;
+                while (_pos < _source.Length && _source[_pos] != quote)
+                {
+                    // Inside attribute values, @( ... ) can contain C# string literals using the attribute quote.
+                    if (_source[_pos] == '@' && _pos + 1 < _source.Length && _source[_pos + 1] == '(')
+                    {
+                        int closeParen = FindMatchingParenSimple(_source, _pos + 1);
+                        if (closeParen < 0)
+                        {
+                            throw new CompileException($"Unterminated '@(' expression in attribute {attrName} on <{tag}> (line {line}).");
+                        }
+                        _pos = closeParen + 1;
+                        continue;
+                    }
+                    _pos++;
+                }
                 if (_pos >= _source.Length) throw new CompileException($"Unterminated attribute value for {attrName} on <{tag}> (line {line}).");
                 string value = _source.Substring(start, _pos - start);
                 _pos++; // closing quote

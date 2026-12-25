@@ -41,6 +41,8 @@ public sealed class CSharpTypeMetadata
     public bool IsStatic { get; init; }
     public List<string> ViewMembers { get; init; } = new();
     public List<CSharpMethodMetadata> Methods { get; init; } = new();
+    /// <summary>Generated template event wrappers (public <c>__evt_*</c> methods) exposed to WXML bindings.</summary>
+    public List<CSharpMethodMetadata> Bindings { get; init; } = new();
     public bool HasParameterlessConstructor { get; init; }
 }
 

@@ -47,6 +47,12 @@ internal sealed class CSharpEmitter
             var methods = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             foreach (CSharpMethodMetadata m in meta.Methods) methods[m.Name] = m.ParameterTypes;
             _sb.Append(meta.JsName).Append(".__methods = ").Append(JsonSerializer.Serialize(methods)).AppendLine(";");
+            if (meta.Bindings.Count > 0)
+            {
+                var bindings = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+                foreach (CSharpMethodMetadata m in meta.Bindings) bindings[m.Name] = m.ParameterTypes;
+                _sb.Append(meta.JsName).Append(".__bindings = ").Append(JsonSerializer.Serialize(bindings)).AppendLine(";");
+            }
             _sb.AppendLine();
         }
         _sb.AppendLine("const __exports = {};");

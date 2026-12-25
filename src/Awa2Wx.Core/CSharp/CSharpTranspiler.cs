@@ -40,6 +40,21 @@ public static class CSharpTranspiler
         }
         """;
 
+    internal static CSharpParseOptions ParseOptions => new(LanguageVersion.Preview, DocumentationMode.None, SourceCodeKind.Regular);
+
+    internal static string PreludeText => PreludeSource + "\n" + AwauiPrelude.Source;
+
+    internal static IReadOnlyList<MetadataReference> MetadataReferences => References.Value;
+
+    internal static CSharpCompilation CreateCompilation(string assemblyName, IEnumerable<SyntaxTree> trees)
+    {
+        return CSharpCompilation.Create(
+            assemblyName,
+            trees,
+            References.Value,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: false, nullableContextOptions: NullableContextOptions.Disable));
+    }
+
     public static CSharpCompileResult Compile(string source, CSharpTranspileOptions? options = null)
     {
         return Compile(new[] { new CSharpSourceFile("Input.cs", source) }, options);
@@ -204,10 +219,11 @@ public static class CSharpTranspiler
         string jsName = ctx.TypeJsNames[type];
         var viewMembers = new List<string>();
         var methods = new List<CSharpMethodMetadata>();
+        var bindings = new List<CSharpMethodMetadata>();
         if (type.TypeKind != TypeKind.Enum)
         {
             CollectViewMembers(type, ctx, viewMembers);
-            CollectMethodMetadata(type, ctx, methods);
+            CollectMethodMetadata(type, ctx, methods, bindings);
         }
         bool hasParameterless = HasParameterlessConstructor(type, ctx);
         return new CSharpTypeMetadata
@@ -218,6 +234,7 @@ public static class CSharpTranspiler
             IsStatic = type.IsStatic,
             ViewMembers = viewMembers,
             Methods = methods,
+            Bindings = bindings,
             HasParameterlessConstructor = hasParameterless,
         };
     }
@@ -252,7 +269,7 @@ public static class CSharpTranspiler
         }
     }
 
-    private static void CollectMethodMetadata(INamedTypeSymbol type, TranspileContext ctx, List<CSharpMethodMetadata> into)
+    private static void CollectMethodMetadata(INamedTypeSymbol type, TranspileContext ctx, List<CSharpMethodMetadata> into, List<CSharpMethodMetadata> bindings)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var overloads = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -264,6 +281,18 @@ public static class CSharpTranspiler
             {
                 if (method.MethodKind != MethodKind.Ordinary || method.IsGenericMethod || method.IsImplicitlyDeclared)
                 {
+                    continue;
+                }
+                if (method.Name.StartsWith("__evt_", StringComparison.Ordinal))
+                {
+                    // Generated C# template event wrappers are bound directly from WXML, not part of the public __methods surface.
+                    if (!method.IsStatic && !method.Parameters.Any(p => p.RefKind != RefKind.None)
+                        && bindings.All(b => b.Name != JsNames.Identifier(method.Name)))
+                    {
+                        bindings.Add(new CSharpMethodMetadata(
+                            JsNames.Identifier(method.Name),
+                            method.Parameters.Select(p => SimpleTypeName(p.Type)).ToList()));
+                    }
                     continue;
                 }
                 if (method.Name is "ToString" or "Equals" or "GetHashCode" or "GetType" or "Finalize") continue;
@@ -347,7 +376,7 @@ public static class CSharpTranspiler
         return type.Name;
     }
 
-    private static string FormatDiagnostic(Microsoft.CodeAnalysis.Diagnostic diagnostic)
+    internal static string FormatDiagnostic(Microsoft.CodeAnalysis.Diagnostic diagnostic)
     {
         FileLinePositionSpan span = diagnostic.Location.GetMappedLineSpan();
         bool hidden = !span.IsValid || span.StartLinePosition.Line < 0 || span.StartLinePosition.Line >= 0xFEEFEE;

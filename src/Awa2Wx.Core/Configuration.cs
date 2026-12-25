@@ -81,6 +81,8 @@ public sealed class PageConfig
     public string Behavior { get; set; } = string.Empty;
     /// <summary>Fully-qualified C# component class name (e.g. TodoMini.TodoPage). When set, behavior JS is generated automatically.</summary>
     public string? Component { get; set; }
+    /// <summary>Lower real C# template expressions/events for this component page even without a <c>@code</c> block. The component must be declared <c>partial</c>.</summary>
+    public bool CSharpTemplates { get; set; }
     /// <summary>Optional runtime JS file; copied to runtime/&lt;fileName&gt; so behavior can require it via ../../runtime/&lt;fileName&gt;.</summary>
     public string Runtime { get; set; } = string.Empty;
     /// <summary>Optional data module; copied to pages/&lt;name&gt;/data.js.</summary>

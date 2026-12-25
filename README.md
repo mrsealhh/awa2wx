@@ -12,7 +12,7 @@
 ## 现在能做什么
 
 - **C# → JS**：Roslyn 受限子集编译器，支持类/record/struct/enum、属性、控制流、LINQ、集合、字符串、数学、`async/await`、`Task`、`Wx.*` 桥；现代语法支持 `?.`/`?[]`、`switch` 表达式与模式匹配（关系/属性/类型/`not`/`and`/`or`/变量绑定）、局部函数、方法组、record `with`、异常类型与 `throw;`；遇到不支持的 C# 构造直接报错。
-- **`.awaui` → 小程序**：`@if/@foreach`、插值、事件、`<AppIcon>` → WXML；`app.css` Token 与可达规则 → WXSS。
+- **`.awaui` → 小程序**：`@if/@foreach`、插值、事件、`<AppIcon>` → WXML；`app.css` Token 与可达规则 → WXSS；页面 `@code` 编译为 partial C# 组件，并支持 C# 模板表达式、`@foreach` 循环包装与 lambda 事件 lowering。
 - **页面自动绑定**：配置 `component` 后，C# 的 `public` 可读成员 → 视图 data，`public` 方法 → 事件方法，自动 `setData` diff，无需手写 JS behavior。
 - **真实示例**：`samples/awalens-mini` 与 `samples/todo-mini` **均无手写 JS behavior**，已在微信开发者工具模拟器验证 0 异常。
 

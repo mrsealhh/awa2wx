@@ -626,19 +626,22 @@
   function createPage(component, options) {
     var cls = component.constructor;
     var methods = (cls && cls.__methods) || {};
+    var bindings = (cls && cls.__bindings) || {};
     var config = {};
     config.data = toViewData(component);
 
-    Object.keys(methods).forEach(function (name) {
+    function registerMethod(name, params) {
       if (name === '__event' || name === 'onLoad' || name === 'onShow' || name === 'onReady' || name === 'onHide' || name === 'onUnload') return;
       config[name] = function (e) {
         var fn = component[name];
         if (typeof fn !== 'function') return undefined;
-        var params = methods[name] || [];
+        params = params || [];
         var args = [];
         if (params.length === 1) {
           var pt = params[0];
-          if (pt === 'string') {
+          if (typeof pt === 'string' && pt.indexOf('InputEvent') >= 0) {
+            args = [{ Value: e && e.detail && e.detail.value !== undefined ? String(e.detail.value) : '' }];
+          } else if (pt === 'string') {
             if (e && e.detail && e.detail.value !== undefined) args = [String(e.detail.value)];
             else if (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.arg0 !== undefined) args = [String(e.currentTarget.dataset.arg0)];
             else if (e && e.target && e.target.dataset && e.target.dataset.arg0 !== undefined) args = [String(e.target.dataset.arg0)];
@@ -647,12 +650,22 @@
           } else if (pt === 'number' || pt === 'int' || pt === 'long' || pt === 'double' || pt === 'float' || pt === 'decimal') {
             var raw = e && e.detail ? e.detail.value : e;
             args = [Number(raw)];
+          } else if (pt === 'bool' || pt === 'boolean') {
+            var rawBool = e && typeof e === 'object' && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset.arg0 : (e && e.detail ? e.detail.value : e);
+            args = [rawBool === true || rawBool === 'true' || rawBool === 1 || rawBool === '1'];
           } else {
             args = [e];
           }
         }
         return invokeComponent(this, component, fn, args);
       };
+    }
+
+    Object.keys(methods).forEach(function (name) {
+      registerMethod(name, methods[name]);
+    });
+    Object.keys(bindings).forEach(function (name) {
+      registerMethod(name, bindings[name]);
     });
 
     config.__event = function (e) {
@@ -660,7 +673,7 @@
       var name = ds.evt;
       var fn = component[name];
       if (typeof fn === 'function') {
-        var params = methods[name] || [];
+        var params = methods[name] || bindings[name] || [];
         var args = [];
         var count = Math.max(params.length, 4);
         for (var i = 0; i < count; i++) {
@@ -669,7 +682,9 @@
           if (!has && i >= params.length) continue;
           var v = has ? ds[k] : undefined;
           var pt = params[i];
-          if (pt === 'int' || pt === 'long' || pt === 'short' || pt === 'byte' || pt === 'double' || pt === 'float' || pt === 'decimal' || pt === 'number') {
+          if (typeof pt === 'string' && pt.indexOf('InputEvent') >= 0) {
+            args.push({ Value: e && e.detail && e.detail.value !== undefined ? String(e.detail.value) : '' });
+          } else if (pt === 'int' || pt === 'long' || pt === 'short' || pt === 'byte' || pt === 'double' || pt === 'float' || pt === 'decimal' || pt === 'number') {
             args.push(has ? Number(v) : 0);
           } else if (pt === 'bool' || pt === 'boolean') {
             args.push(has ? (v === true || v === 'true' || v === 1 || v === '1') : false);

@@ -8,6 +8,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Awa2Wx.Core.CSharp;
+using Awa2Wx.Core.Templates;
 
 namespace Awa2Wx.Core;
 
@@ -95,6 +96,26 @@ public static class Awa2WxCompiler
             csharpSources.AddRange(MarkupCSharpSynthesizer.Synthesize(doc, page.Component!, page.Markup, projectUsings));
         }
 
+        // Lower C# template expressions/loops/events for @code pages (and opt-in component pages) before C# compilation.
+        var csharpBaseSources = new List<CSharpSourceFile>(csharpSources);
+        var templateResults = new Dictionary<string, TemplateLoweringResult>(StringComparer.Ordinal);
+        foreach (PageConfig page in project.Pages)
+        {
+            AwauiDocument doc = markupDocs[page.Name];
+            bool wantsTemplates = doc.CodeBlocks.Count > 0 || page.CSharpTemplates;
+            if (!wantsTemplates) continue;
+            if (string.IsNullOrWhiteSpace(page.Component))
+            {
+                throw new CompileException($"Page '{page.Name}' enables C# template expressions but has no C# 'component' (add @code or configure 'component').");
+            }
+            TemplateLoweringResult lowered = TemplateLowering.Lower(doc, page.Component!, page.Markup, csharpBaseSources, projectUsings);
+            templateResults[page.Name] = lowered;
+            if (!string.IsNullOrWhiteSpace(lowered.GeneratedSource))
+            {
+                csharpSources.Add(new CSharpSourceFile(page.Markup.Replace('\\', '/') + ".tpl.g.cs", lowered.GeneratedSource!));
+            }
+        }
+
         CSharpCompileResult? csharpResult = null;
         string? csharpModuleRel = null;
         const string csharpRuntimeRel = "runtime/awa2wx-runtime.js";
@@ -157,6 +178,13 @@ public static class Awa2WxCompiler
 
             List<MarkupNode> ast = markupDocs[page.Name].Nodes;
             var stats = new CompileStats();
+            if (templateResults.TryGetValue(page.Name, out TemplateLoweringResult? templateResult))
+            {
+                ast = templateResult.Nodes;
+                stats.TemplateExpressions = templateResult.ExpressionCount;
+                stats.TemplateLoops = templateResult.LoopCount;
+                stats.TemplateEvents = templateResult.EventCount;
+            }
             foreach (string extra in page.ExtraClasses)
             {
                 foreach (string token in extra.Split(' ', StringSplitOptions.RemoveEmptyEntries))
@@ -723,6 +751,10 @@ public static class Awa2WxCompiler
             sb.AppendLine();
             sb.AppendLine($"- Markup: `{plan.MarkupSource}` -> `pages/{plan.Config.Name}/{plan.Config.Name}.wxml` ({r.WxmlBytes} B)");
             sb.AppendLine($"- Compiled: {plan.Stats.Elements} elements, {plan.Stats.IfBlocks} `@if`, {plan.Stats.ForEachBlocks} `@foreach`, {plan.Stats.Events} event bindings, {plan.Stats.AppIcons} `<AppIcon>`, {plan.Stats.DroppedA11yAttrs} dropped desktop/a11y attrs");
+            if (plan.Stats.TemplateExpressions > 0 || plan.Stats.TemplateLoops > 0 || plan.Stats.TemplateEvents > 0)
+            {
+                sb.AppendLine($"- C# templates: {plan.Stats.TemplateExpressions} expressions, {plan.Stats.TemplateLoops} loops, {plan.Stats.TemplateEvents} events lowered to generated C# members");
+            }
             if (plan.Css != null)
             {
                 sb.AppendLine($"- CSS: `{plan.Config.StyleSheet}` -> {plan.Css.KeptRules}/{plan.Css.TotalRules} shared rules kept, {plan.Css.TokenRules} token rules, {plan.Css.KeyframesKept} keyframes; page WXSS `{r.WxssBytes} B`");

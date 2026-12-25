@@ -384,44 +384,38 @@ public sealed class MarkupTemplateTests : IDisposable
     }
 
     [Fact]
-    public void Rejects_unsupported_lambda_body_and_nested_loop_with_clear_errors()
+    public void Rejects_unsupported_lambda_parameters_and_block_loops_with_clear_errors()
     {
-        const string blockLambda = """
+        const string multiParamLambda = """
+            @namespace Demo.Templates
+            <div>
+              <div @onclick="(a, b) => Select()">x</div>
+            </div>
+            @code {
+                void Select() { }
+            }
+            """;
+        string project = WriteProject(multiParamLambda);
+        var ex = Assert.Throws<CompileException>(() => Awa2WxCompiler.Build(project, Path.Combine(_tempDir, "out")));
+        Assert.Contains("pages/Counter.awaui:3", ex.Message.Replace('\\', '/'));
+        Assert.Contains("more than one parameter", ex.Message);
+
+        const string loopBlockLambda = """
             @namespace Demo.Templates
             <div>
               @foreach (var item in Items)
               {
-                <div @onclick="() => { Select(item.Id); }">x</div>
+                <div @onclick="() => { Select(item); Select(item); }">x</div>
               }
             </div>
             @code {
-                [State] List<int> _items = new List<int> { 1, 2 };
+                public List<int> Items => new List<int> { 1, 2 };
                 void Select(int id) { }
             }
             """;
-        string project = WriteProject(blockLambda);
-        var ex = Assert.Throws<CompileException>(() => Awa2WxCompiler.Build(project, Path.Combine(_tempDir, "out")));
-        Assert.Contains("pages/Counter.awaui:", ex.Message);
-        Assert.Contains("block bodies", ex.Message);
-
-        const string nestedLoop = """
-            @namespace Demo.Templates
-            <div>
-              @foreach (var row in Rows)
-              {
-                @foreach (var cell in row.Cells)
-                {
-                  <text>@cell</text>
-                }
-              }
-            </div>
-            @code {
-                public List<int> Rows => new List<int>();
-            }
-            """;
-        project = WriteProject(nestedLoop);
+        project = WriteProject(loopBlockLambda);
         ex = Assert.Throws<CompileException>(() => Awa2WxCompiler.Build(project, Path.Combine(_tempDir, "out")));
-        Assert.Contains("pages/Counter.awaui:5", ex.Message);
-        Assert.Contains("Nested @foreach", ex.Message);
+        Assert.Contains("pages/Counter.awaui:5", ex.Message.Replace('\\', '/'));
+        Assert.Contains("single component method call", ex.Message);
     }
 }

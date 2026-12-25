@@ -614,6 +614,9 @@
   }
 
   function toViewData(component) {
+    if (component && typeof component.__tplRefresh === 'function') {
+      component.__tplRefresh();
+    }
     var view = component.constructor && component.constructor.__view ? component.constructor.__view : [];
     var out = {};
     for (var i = 0; i < view.length; i++) {

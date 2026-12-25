@@ -33,11 +33,15 @@ try {
     Write-Host "==> build samples/notes-mini (@code C# component)"
     dotnet run --project src/Awa2Wx.Cli -c $Configuration --no-build -- build samples/notes-mini --out artifacts/notes
 
+    Write-Host "==> build samples/chart-mini (<Chart> + Canvas 2D component)"
+    dotnet run --project src/Awa2Wx.Cli -c $Configuration --no-build -- build samples/chart-mini --out artifacts/chart
+
     Write-Host "==> node regression"
     node samples/awalens-mini/verify.js artifacts/sample/miniprogram
     node samples/hello-mini/verify.js artifacts/hello/miniprogram
     node samples/todo-mini/verify.js artifacts/todo/miniprogram
     node samples/notes-mini/verify.js artifacts/notes/miniprogram
+    node samples/chart-mini/verify.js artifacts/chart/miniprogram
 
     Write-Host "All checks passed. Sample preview: artifacts/sample/preview/index.html"
     Write-Host "Local preview server: dotnet run --project src/Awa2Wx.Cli -c $Configuration --no-build -- serve artifacts/sample --port 5173"

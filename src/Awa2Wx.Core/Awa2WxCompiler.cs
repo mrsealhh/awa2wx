@@ -250,12 +250,23 @@ public static class Awa2WxCompiler
         DeleteDirectory(previewDir);
         Directory.CreateDirectory(mpDir);
 
+        bool usesCharts = plans.Any(p => p.Stats.Charts > 0);
+
         string baseWxss = BuildBaseWxss(globalTokensCss ?? string.Empty, globalStyleSource);
         WriteText(Path.Combine(mpDir, "project.config.json"), BuildProjectConfig(project, appId));
         WriteText(Path.Combine(mpDir, "sitemap.json"), BuildSitemap(project.Name));
         WriteText(Path.Combine(mpDir, "app.js"), "// " + GeneratedHeader + "\nApp({});\n");
         WriteText(Path.Combine(mpDir, "app.json"), BuildAppJson(project));
         WriteText(Path.Combine(mpDir, "app.wxss"), baseWxss);
+        if (usesCharts)
+        {
+            WriteText(Path.Combine(mpDir, "runtime", "awa2wx-canvas.js"), TemplateAssets.Read("awa2wx-canvas.js"));
+            string chartDir = Path.Combine(mpDir, "components", "awa-chart");
+            WriteText(Path.Combine(chartDir, "awa-chart.wxml"), TemplateAssets.Read("awa-chart.wxml"));
+            WriteText(Path.Combine(chartDir, "awa-chart.wxss"), TemplateAssets.Read("awa-chart.wxss"));
+            WriteText(Path.Combine(chartDir, "awa-chart.js"), TemplateAssets.Read("awa-chart.js"));
+            WriteText(Path.Combine(chartDir, "awa-chart.json"), TemplateAssets.Read("awa-chart.json"));
+        }
         if (csharpResult != null && csharpModuleRel != null && csharpRuntimeSource != null)
         {
             WriteText(Path.Combine(mpDir, csharpModuleRel), csharpResult.Code);
@@ -274,8 +285,10 @@ public static class Awa2WxCompiler
             WriteText(wxmlPath, plan.Wxml);
             WriteText(wxssPath, plan.Wxss);
             WriteText(jsPath, plan.Js);
-            WriteText(Path.Combine(pageDir, plan.Config.Name + ".json"),
-                "{\n  \"navigationBarTitleText\": " + JsonSerializer.Serialize(plan.Title) + ",\n  \"usingComponents\": {}\n}\n");
+            string pageJson = plan.Stats.Charts > 0
+                ? "{\n  \"navigationBarTitleText\": " + JsonSerializer.Serialize(plan.Title) + ",\n  \"usingComponents\": {\n    \"awa-chart\": \"../../components/awa-chart/awa-chart\"\n  }\n}\n"
+                : "{\n  \"navigationBarTitleText\": " + JsonSerializer.Serialize(plan.Title) + ",\n  \"usingComponents\": {}\n}\n";
+            WriteText(Path.Combine(pageDir, plan.Config.Name + ".json"), pageJson);
             if (plan.DataJs != null)
             {
                 WriteText(Path.Combine(pageDir, "data.js"), plan.DataJs);
@@ -686,6 +699,7 @@ public static class Awa2WxCompiler
         WriteText(Path.Combine(previewDir, "index.html"), html);
         WriteText(Path.Combine(previewDir, "wxml-shim.js"), TemplateAssets.Read("wxml-shim.js"));
         WriteText(Path.Combine(previewDir, "preview-boot.js"), boot);
+        WriteText(Path.Combine(previewDir, "awa2wx-canvas.js"), TemplateAssets.Read("awa2wx-canvas.js"));
         WriteText(Path.Combine(previewDir, "templates.js"), "window.__WXML = " + JsonSerializer.Serialize(target.Wxml) + ";\n");
         WriteText(Path.Combine(previewDir, "modules.js"), BuildPreviewModules(modules));
         string previewCss = CssTools.ToPreviewCss(baseWxss + "\n\n" + target.Wxss);
@@ -740,6 +754,11 @@ public static class Awa2WxCompiler
             sb.AppendLine($"- C# -> JS: {csharpSourceCount} source file(s){markupNote}, {result.CSharp.Types.Count} type(s) -> `{result.CSharpModulePath}` ({Encoding.UTF8.GetByteCount(result.CSharp.Code)} B); runtime `runtime/awa2wx-runtime.js`");
             sb.AppendLine("- C# types: " + string.Join(", ", result.CSharp.Types.Select(t => $"`{t.FullName}` ({t.Kind})")));
         }
+        int totalCharts = plans.Sum(p => p.Stats.Charts);
+        if (totalCharts > 0)
+        {
+            sb.AppendLine($"- Charts: {totalCharts} `<Chart>` -> shared Canvas 2D component `components/awa-chart/awa-chart`; renderer `runtime/awa2wx-canvas.js`; pages declare `awa-chart` in `usingComponents`");
+        }
         sb.AppendLine();
         sb.AppendLine("## Pages");
         sb.AppendLine();
@@ -750,7 +769,7 @@ public static class Awa2WxCompiler
             sb.AppendLine($"### `{plan.Config.Name}` — {plan.Title}");
             sb.AppendLine();
             sb.AppendLine($"- Markup: `{plan.MarkupSource}` -> `pages/{plan.Config.Name}/{plan.Config.Name}.wxml` ({r.WxmlBytes} B)");
-            sb.AppendLine($"- Compiled: {plan.Stats.Elements} elements, {plan.Stats.IfBlocks} `@if`, {plan.Stats.ForEachBlocks} `@foreach`, {plan.Stats.Events} event bindings, {plan.Stats.AppIcons} `<AppIcon>`, {plan.Stats.DroppedA11yAttrs} dropped desktop/a11y attrs");
+            sb.AppendLine($"- Compiled: {plan.Stats.Elements} elements, {plan.Stats.IfBlocks} `@if`, {plan.Stats.ForEachBlocks} `@foreach`, {plan.Stats.Events} event bindings, {plan.Stats.AppIcons} `<AppIcon>`, {plan.Stats.Charts} `<Chart>`, {plan.Stats.DroppedA11yAttrs} dropped desktop/a11y attrs");
             if (plan.Stats.TemplateExpressions > 0 || plan.Stats.TemplateLoops > 0 || plan.Stats.TemplateEvents > 0)
             {
                 sb.AppendLine($"- C# templates: {plan.Stats.TemplateExpressions} expressions, {plan.Stats.TemplateLoops} loops, {plan.Stats.TemplateEvents} events lowered to generated C# members");

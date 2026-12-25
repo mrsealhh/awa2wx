@@ -1,0 +1,22 @@
+<div class="root">
+    <div class="hero">
+        <text class="eyebrow">awa2wx v0.6 · Canvas 2D</text>
+        <div class="title">@Summary</div>
+        <text class="summary">@LastTap</text>
+    </div>
+
+    <div class="card">
+        <div class="card-title">月度订单（柱状图 · 双系列）</div>
+        <Chart Data="@BarData" Height="220" Kind="bar" @ontap="OnTap" />
+    </div>
+
+    <div class="card">
+        <div class="card-title">转化趋势（折线图 · 数据路径写法）</div>
+        <Chart Data="LineData" Height="200" Kind="line" ShowLegend="true" />
+    </div>
+
+    <div class="card">
+        <div class="card-title">渠道占比（饼图 · 无图例）</div>
+        <Chart Data="@PieData" Height="220" Kind="pie" ShowLegend="false" />
+    </div>
+</div>

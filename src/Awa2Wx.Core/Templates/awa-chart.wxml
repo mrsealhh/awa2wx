@@ -1,0 +1,3 @@
+<view class="awa-chart" style="height: {{height}}px;">
+  <canvas id="chart-canvas" type="2d" class="awa-chart-canvas" bind:tap="onTap"></canvas>
+</view>

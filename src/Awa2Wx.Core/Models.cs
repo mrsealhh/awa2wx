@@ -62,6 +62,7 @@ public sealed class CompileStats
     public int ForEachBlocks { get; set; }
     public int Events { get; set; }
     public int AppIcons { get; set; }
+    public int Charts { get; set; }
     public int DroppedA11yAttrs { get; set; }
     public int TemplateExpressions { get; set; }
     public int TemplateLoops { get; set; }

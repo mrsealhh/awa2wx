@@ -62,10 +62,105 @@
     return Object.create(page.data || {});
   }
 
+  function chartNum(value, fallback) {
+    var n = Number(value);
+    return isFinite(n) && n > 0 ? n : fallback;
+  }
+
+  // Preview-only lowering of <awa-chart> to an HTML <canvas> drawn by the shared
+  // awa2wx-canvas.js renderer (same payload/layout/hit-test code as the mini program).
+  function renderChart(parentDom, el, scope) {
+    var host = document.createElement('div');
+    host.className = 'awa-chart';
+    var hostStyle = el.getAttribute('style');
+    if (hostStyle) host.setAttribute('style', interpText(hostStyle, scope));
+
+    var dataset = {};
+    var tapHandler = null;
+    for (var a = 0; a < el.attributes.length; a++) {
+      var attr = el.attributes[a];
+      if (attr.name.indexOf('data-') === 0) {
+        dataset[camel(attr.name.slice(5))] = interpValue(attr.value, scope);
+      } else if (attr.name === 'bind:tap' || attr.name === 'bindtap') {
+        tapHandler = attr.value.trim();
+      }
+    }
+
+    var height = chartNum(interpText(el.getAttribute('height') || '220', scope), 220);
+    var bound = interpValue(el.getAttribute('chart-data') || el.getAttribute('chartData') || '', scope);
+    var payload = bound && typeof bound === 'object' ? Object.assign({}, bound) : {};
+    var kindOverride = interpText(el.getAttribute('kind') || '', scope).trim();
+    if (kindOverride) payload.kind = kindOverride;
+    var legendAttr = el.getAttribute('show-legend');
+    if (legendAttr != null) {
+      var legendVal = interpValue(legendAttr, scope);
+      payload.showLegend = legendVal === true || legendVal === 'true' || legendVal === 1 || legendVal === '1';
+    }
+
+    var canvas = document.createElement('canvas');
+    canvas.className = 'awa-chart-canvas';
+    canvas.style.display = 'block';
+    canvas.style.width = '100%';
+    canvas.style.height = height + 'px';
+    host.appendChild(canvas);
+    parentDom.appendChild(host);
+
+    var state = { payload: payload, width: 0, height: height, lib: window.Awa2WxCanvas || null };
+
+    function paint(tooltip) {
+      var lib = window.Awa2WxCanvas || state.lib;
+      if (!lib) return null;
+      var width = host.clientWidth || canvas.clientWidth || 320;
+      var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+      canvas.width = Math.max(1, Math.round(width * dpr));
+      canvas.height = Math.max(1, Math.round(height * dpr));
+      canvas.style.width = '100%';
+      canvas.style.height = height + 'px';
+      var ctx = canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx) return null;
+      if (typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      else if (typeof ctx.scale === 'function') ctx.scale(dpr, dpr);
+      state.lib = lib;
+      state.width = width;
+      var stats = lib.render(ctx, state.payload, width, height);
+      if (tooltip && tooltip.hit) {
+        var tx = tooltip.hit.x !== undefined ? tooltip.hit.x : tooltip.x;
+        var ty = tooltip.hit.y !== undefined ? tooltip.hit.y : tooltip.y;
+        lib.drawTooltip(ctx, lib.tooltipText(tooltip.hit), tx, ty, width, height);
+      }
+      return stats;
+    }
+
+    canvas.addEventListener('click', function (evt) {
+      var lib = state.lib || window.Awa2WxCanvas;
+      if (!lib) return;
+      var rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
+      var x = evt.clientX - rect.left;
+      var y = evt.clientY - rect.top;
+      var w = state.width || host.clientWidth || 320;
+      var hit = lib.hitTest(state.payload, x, y, w, height);
+      paint(hit ? { hit: hit, x: x, y: y } : null);
+      if (tapHandler) {
+        invoke(tapHandler, {
+          type: 'tap',
+          currentTarget: { dataset: dataset },
+          target: { dataset: dataset },
+          detail: { x: x, y: y, hit: hit || null, text: hit ? lib.tooltipText(hit) : '' }
+        });
+      }
+    });
+
+    paint(null);
+  }
+
   function renderElement(parentDom, el, scope) {
     var tag = el.tagName.toLowerCase();
     if (tag === 'block') {
       renderNodes(parentDom, el.childNodes, scope);
+      return;
+    }
+    if (tag === 'awa-chart') {
+      renderChart(parentDom, el, scope);
       return;
     }
 
@@ -87,7 +182,7 @@
         continue;
       }
       if (name.indexOf('bind') === 0 || name.indexOf('catch') === 0) {
-        bindings.push({ event: name.replace(/^(bind|catch)/, ''), handler: raw.trim() });
+        bindings.push({ event: name.replace(/^(bind|catch)/, '').replace(/^[:.]/, ''), handler: raw.trim() });
         continue;
       }
       if (name === 'class') {

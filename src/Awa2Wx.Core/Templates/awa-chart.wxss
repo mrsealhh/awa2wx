@@ -1,0 +1,16 @@
+:host {
+  display: block;
+  width: 100%;
+}
+
+.awa-chart {
+  display: block;
+  width: 100%;
+  position: relative;
+}
+
+.awa-chart-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

@@ -33,8 +33,9 @@
     });
     var slices = payload.slices || payload.Slices;
     if (!Array.isArray(slices)) {
-      // Pie convenience form: payload.values / payload.labels or first series
+      // Pie convenience form: payload.values / payload.labels or first series (also accepts C# PascalCase Values)
       if (Array.isArray(payload.values)) slices = payload.values;
+      else if (Array.isArray(payload.Values)) slices = payload.Values;
       else if (series.length === 1) slices = series[0].values;
       else slices = [];
     }

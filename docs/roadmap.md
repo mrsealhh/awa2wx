@@ -6,6 +6,8 @@
 - [x] 导入器自动识别页面/样式/组件/逻辑，生成 `awa2wx.json`、C# 组件绑定或 JS 占位 behavior、逐页子集预检与自动构建尝试（失败原文如实上报）
 - [x] Gap 映射到 Issue #5（Canvas 图表）、#6（真机）、#9（BCL）、#10（`@code`/模板表达式）、#11（泛型/重载/接口）
 - [x] `.awaui` `@code` 块编译为 partial C# 组件（`[State]` 包装、嵌套类型展平、生命周期映射）与 C# 模板表达式/循环包装/lambda 事件 lowering（Issue #10；嵌套循环、block lambda、`@if` 模式绑定等限制见 `supported-subset.md`）
+- [x] `<Chart>` 内建标签 + `awa-chart` Canvas 2D 组件（M1）：`Data/Height/Kind/ShowLegend/@ontap`、`usingComponents` 自动接入、`runtime/awa2wx-canvas.js` 渲染器（柱状/折线/饼图/环形 + 命中测试/tooltip）、预览 HTML `<canvas>` 绘制、`samples/chart-mini` 与 71 个测试
+- [ ] Canvas 图表 M2：更多图表类型/交互（缩放、拖拽、局部重绘、WebSocket 实时更新）、真机与 Skyline 验证（Issue #5/#6）
 - [ ] 更多 BCL / 类型化 `Wx.*` 桥（Issue #9）
 
 ## v0.5.0 — 现代 C# 语法子集 + 运行时语义修复
@@ -94,8 +96,10 @@
 - [ ] 预览器增强：多页切换、更多 WXML 事件、错误浮层、热刷新
 
 ### 自绘与高频交互（Canvas 桥）
-- [ ] `<canvas type="2d">` 运行时桥：DPR、局部重绘、触摸事件转发
-- [ ] DisplayList / 绘制指令序列化协议；Charts（折线/柱状/环形）小程序 2D 实现
+- [ ] `<canvas type="2d">` 通用运行时桥：DPR、局部重绘、触摸事件转发
+- [x] **M1（v0.6）**：`<Chart>` 内建标签 → `awa-chart` 组件；共享纯渲染器 `Templates/awa2wx-canvas.js`（柱状/折线/饼图/环形、图例、堆叠、坐标轴、命中测试/tooltip）；小程序端 `createSelectorQuery` + DPR 绘制；预览端 HTML `<canvas>` 同源绘制；`samples/chart-mini` 回归
+- [ ] **M2（待做）**：更多图表类型（面积图/散点/仪表等）、缩放/拖拽/十字线、局部重绘与增量数据更新、性能基准；真机 iOS/Android/Skyline 验证
+- [ ] DisplayList / 绘制指令序列化协议
 - [ ] 高频手势/缩放由 WXS 承载，避免每帧 `setData`
 - [ ] 评估 `WXWebAssembly` 承载纯计算/光栅模块与分包策略
 

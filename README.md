@@ -14,7 +14,7 @@
 
 - **27 个单元测试**（解析器 / WXML 生成 / 表达式校验 / CSS 抽取 / 端到端构建）
 - **AwaLens 示例**端到端构建：179 个元素、8 个 `@foreach`、10 个 `@if`、10 个事件、29 个 `<AppIcon>`；小程序源码包约 **187.8 KB**（主包上限 2 MB）
-- **微信开发者工具 `2.02.2611301` 真实模拟器**：`cli preview` 编译成功（CLI 统计 176.5 KB）；自动化点击 Tab、输入「华东」搜索（匹配 174 行）、切换 SaaS 示例与深色主题均通过，控制台 **0 日志 / 0 异常**
+- **微信开发者工具 `2.02.2611301` 真实模拟器**：`cli preview` 编译成功（CLI 统计 176.6 KB）；自动化点击 Tab、输入「华东」搜索（匹配 174 行）、切换 SaaS 示例与深色主题均通过，控制台 **0 日志 / 0 异常**
 - 模拟器已验证 CSS 变量 / 深色 Token、CSS mask 图标、`position: sticky`、`scroll-view` 横向表格、受控 `input + setData`、`wx:if/wx:elif/wx:else`、`wx:for`
 - **真机（iOS / Android、Skyline）尚未验证**，见[路线图](docs/roadmap.md)
 

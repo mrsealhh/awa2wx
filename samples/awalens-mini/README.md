@@ -26,7 +26,7 @@ node samples/awalens-mini/verify.js dist/awalens-mini/miniprogram
 
 在微信开发者工具 `2.02.2611301` 模拟器上已通过：
 
-- `cli.bat preview` 编译成功，CLI 统计包体 **176.5 KB**
+- `cli.bat preview` 编译成功，CLI 统计包体 **176.6 KB**
 - `miniprogram-automator` 自动化验证：首屏渲染、切到数据表（50 行）、输入「华东」搜索（匹配 174 行）、切换 SaaS 示例与深色主题全部通过，**控制台 0 日志 / 0 异常**
 
 CLI 使用有效测试 AppID（CLI 不接受 `touristappid`）：

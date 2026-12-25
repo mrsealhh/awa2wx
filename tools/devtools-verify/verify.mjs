@@ -24,7 +24,7 @@ function parseArgs(argv) {
     else if (a === '--scenario' && i + 1 < argv.length) opts.scenario = argv[++i];
     else if (a === '--out' && i + 1 < argv.length) opts.out = argv[++i];
     else if (a === '--help' || a === '-h') {
-      console.log('Usage: node verify.mjs [--ws ws://127.0.0.1:9424] [--scenario basic|awalens|todo] [--out dir]');
+      console.log('Usage: node verify.mjs [--ws ws://127.0.0.1:9424] [--scenario basic|awalens|todo|notes] [--out dir]');
       process.exit(0);
     }
   }
@@ -80,6 +80,56 @@ async function runTodo(mp) {
   }
   console.log('after toggle+filter:', JSON.stringify({ summary: data.Summary, filter: data.Filter, visible: data.VisibleItems.length }));
   await mp.screenshot({ path: path.join(outDir, 'todo-filter.png') });
+}
+
+async function runNotes(mp) {
+  let page = await waitForPage(mp);
+  if (page.path !== 'pages/notes/notes') throw new Error('notes scenario expects pages/notes/notes, got ' + page.path);
+  await sleep(1500);
+  let data = await page.data();
+  if (data.Title !== 'Field Notes') throw new Error('unexpected notes title: ' + data.Title);
+  const before = (data.VisibleNotes || []).length;
+  console.log('initial:', JSON.stringify({ notes: before, summary: data.Summary, footer: data.Footer }));
+  await mp.screenshot({ path: path.join(outDir, 'notes-overview.png') });
+
+  // input + Add (@code C# component: Regex + int.TryParse(out var) + async Wx.SetStorage)
+  const input = await page.$('.input');
+  if (!input) throw new Error('notes input not found');
+  await input.input('实机验证 #bug !2');
+  await sleep(400);
+  await (await page.$('.btn-primary')).tap();
+  await sleep(800);
+  data = await page.data();
+  if (!data.HasNotes || (data.VisibleNotes || []).length !== before + 1) {
+    throw new Error('add note failed: ' + JSON.stringify({ hasNotes: data.HasNotes, visible: data.VisibleNotes && data.VisibleNotes.length, expected: before + 1 }));
+  }
+  const top = data.VisibleNotes[0];
+  if (top.Title !== '实机验证 #bug' || top.Priority !== 2 || top.Kind !== 2) {
+    throw new Error('note parsing failed: ' + JSON.stringify(top));
+  }
+  console.log('after add:', JSON.stringify({ summary: data.Summary, top: { title: top.Title, priority: top.Priority, kind: top.Kind } }));
+  await mp.screenshot({ path: path.join(outDir, 'notes-added.png') });
+
+  // tap note -> async Toggle(n.Id) via __event dataset
+  await (await page.$('.note-main')).tap();
+  await sleep(600);
+  data = await page.data();
+  if (data.VisibleNotes[0].Done !== true) throw new Error('toggle note failed: ' + JSON.stringify(data.VisibleNotes[0]));
+  console.log('after toggle:', JSON.stringify({ summary: data.Summary, done: data.VisibleNotes[0].Done }));
+
+  // filter chip -> SetFilter(f.Kind) with dataset string -> int conversion
+  const chips = await page.$$('.chip');
+  if (chips.length < 5) throw new Error('expected 4 filter chips + clear chip, got ' + chips.length);
+  await chips[2].tap();
+  await sleep(500);
+  data = await page.data();
+  if (!data.Filters[2].ActiveClass.includes('active') || !(data.VisibleNotes || []).every(n => n.Kind === 2)) {
+    throw new Error('filter bug failed: ' + JSON.stringify({ filter: data.Filters[2], visible: data.VisibleNotes && data.VisibleNotes.map(n => n.Kind) }));
+  }
+  console.log('after filter:', JSON.stringify({ summary: data.Summary, visible: data.VisibleNotes.length, footer: data.Footer }));
+  await mp.screenshot({ path: path.join(outDir, 'notes-filter.png') });
+  await chips[0].tap();
+  await sleep(300);
 }
 
 const errors = [];
@@ -180,6 +230,7 @@ async function runAwalens(mp) {
     mp.on('exception', e => errors.push(e));
     if (opts.scenario === 'awalens') await runAwalens(mp);
     else if (opts.scenario === 'todo') await runTodo(mp);
+    else if (opts.scenario === 'notes') await runNotes(mp);
     else if (opts.scenario === 'basic') await runBasic(mp);
     else throw new Error('unknown scenario: ' + opts.scenario);
     if (errors.length) throw new Error('WeChat DevTools reported exceptions: ' + JSON.stringify(errors).slice(0, 1000));

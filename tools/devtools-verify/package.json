@@ -7,7 +7,8 @@
   "scripts": {
     "verify:basic": "node verify.mjs --scenario basic",
     "verify:awalens": "node verify.mjs --scenario awalens --out ../../artifacts/devtools",
-    "verify:todo": "node verify.mjs --scenario todo --out ../../artifacts/devtools-todo"
+    "verify:todo": "node verify.mjs --scenario todo --out ../../artifacts/devtools-todo",
+    "verify:notes": "node verify.mjs --scenario notes --out ../../artifacts/devtools-notes"
   },
   "dependencies": {
     "miniprogram-automator": "^0.13.0"

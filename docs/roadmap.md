@@ -1,13 +1,17 @@
 # 路线图
 
-## v0.6.0 — 导入与自动化（开发中）
+## v0.6.0 — 导入、`@code`/模板表达式、BCL、Chart、自定义组件（当前版本）
 
-- [x] `awa2wx import <sourceDir> --out <targetDir> [--name <name>] [--force]`：扫描已有 AwAUI 项目，产出可构建骨架 + `IMPORT_REPORT.md` + `import-manifest.json`
-- [x] 导入器自动识别页面/样式/组件/逻辑，生成 `awa2wx.json`、C# 组件绑定或 JS 占位 behavior、逐页子集预检与自动构建尝试（失败原文如实上报）
-- [x] Gap 映射到 Issue #5（Canvas 图表）、#6（真机）、#9（BCL）、#10（`@code`/模板表达式）、#11（泛型/重载/接口）
-- [x] `.awaui` `@code` 块编译为 partial C# 组件（`[State]` 包装、嵌套类型展平、生命周期映射）与 C# 模板表达式/循环包装/lambda 事件 lowering（Issue #10；嵌套循环、block lambda、`@if` 模式绑定等限制见 `supported-subset.md`）
-- [x] `<Chart>` 内建标签 + `awa-chart` Canvas 2D 组件（M1）：`Data/Height/Kind/ShowLegend/@ontap`、`usingComponents` 自动接入、`runtime/awa2wx-canvas.js` 渲染器（柱状/折线/饼图/环形 + 命中测试/tooltip）、预览 HTML `<canvas>` 绘制、`samples/chart-mini` 与 71 个测试
-- [x] 自定义组件 M1（v0.6）：`components/<Tag>.awaui` 自动发现 + `awa2wx.json.components`、`components/<kebab>/<kebab>.{wxml,wxss,js,json}`、`usingComponents`（含嵌套/传递依赖）、`__props` → `Component.properties`（observer + `syncPage`）、`TriggerEvent` → `__cs.emit` → `triggerEvent`、`createComponent()` 生命周期映射（`attached/ready/detached`）、组件事件参数适配、预览占位、`samples/component-mini` 与 78 个测试
+主题：让真实 AwAUI 项目「可自动导入、可用 C# 写页面与组件、可画 Canvas 图表」。
+
+- [x] **`awa2wx import`**：扫描已有 AwAUI 项目，产出可构建骨架 + `IMPORT_REPORT.md` + `import-manifest.json`；自动识别页面/样式/组件/逻辑，生成 `awa2wx.json`（含 `markup.imports`、C# 组件绑定或 JS 占位 behavior）、逐页预检与自动构建尝试（失败原文如实上报）；`@namespace`+`@code` 页面自动绑定 C# 组件；gap 映射 Issue #5/#6/#9/#10/#11
+- [x] **BCL + `out`**：`DateTime`、`TimeSpan`、`StringBuilder`、`Regex`、`Convert`、`Stopwatch`；`TryParse`（int/long/short/byte/double/float/decimal/bool/DateTime）与 `Dictionary.TryGetValue` 的 `out var`/`out _`；带 .NET/JS 一致性测试
+- [x] **`@code` 编译管线**：`.awaui` `@code` 块 → 带 `#line` 映射的 partial C# 组件；`[State] _field` → PascalCase 属性包装；嵌套 record/class/enum 扁平化；`AwAUI.UI.Component` stub、`OnMount/OnUnmount` 生命周期、私有处理器可绑定、错误定位到 `.awaui:line`
+- [x] **模板 C# 表达式 lowering**（含 `@code` 页面自动启用 / `"csharpTemplates": true`）：顶层表达式与 `@if` 条件 → `__tpl_*`/`__tpl_cond_*`；单层 `@foreach` → `__loop_N` 包装项（成员透传、每项 helper/条件/class/复杂 key）；方法/lambda/async/输入事件 → `__event`/`__evt_*` + `__bindings` + `InputEvent` 适配；不支持项报 `.awaui:line`
+- [x] **`<Chart>` 内建标签 + `awa-chart` Canvas 2D 组件（M1）**：`Data/Height/Kind/ShowLegend/@ontap`、`usingComponents` 自动接入、`runtime/awa2wx-canvas.js`（柱状/堆叠/折线/饼图/环形 + hitTest/tooltip）、预览 HTML `<canvas>` 同源绘制
+- [x] **自定义组件 M1**：`components/<Tag>.awaui` 自动发现 + `awa2wx.json.components`、`components/<kebab>/<kebab>.{wxml,wxss,js,json}`、`usingComponents`（含嵌套/传递依赖）、`__props` → `Component.properties`（observer + `syncPage`）、`TriggerEvent` → `__cs.emit` → `triggerEvent`、`createComponent()` 生命周期、组件事件参数适配、预览占位
+- [x] **示例**：新增 `samples/notes-mini`（纯 `@code` + 模板表达式 + BCL + 异步持久化）、`samples/chart-mini`、`samples/component-mini`；`verify.ps1/sh` 覆盖 6 个示例
+- [x] **测试与文档**：78 个 xUnit；`docs/components.md`、`docs/import.md`、README/AGENTS/配置/支持子集/架构/路线图刷新；DevTools `notes` 场景脚本
 - [ ] 自定义组件 M2：slot/children（`<slot>`）、组件事件参数/lambda、ref 类型 prop 的活对象/集合适配、有状态浏览器预览、组件 CSS 动态 class 自动推导
 - [ ] Canvas 图表 M2：更多图表类型/交互（缩放、拖拽、局部重绘、WebSocket 实时更新）、真机与 Skyline 验证（Issue #5/#6）
 - [ ] 更多 BCL / 类型化 `Wx.*` 桥（Issue #9）
@@ -76,23 +80,21 @@
 - [x] `.awaui` 子集解析、WXML 生成、CSS 抽取、AppIcon CSS mask、预览器、构建报告
 - [x] 从 awa-lens 路线验证分支抽取为独立仓库并发布
 
-## 下一步（v0.4.x / v0.5）
+## 下一步（v0.7+）
 
 ### C# 与 AwAUI 兼容
-- [x] 支持 `.awaui` `@code` 块 / partial 组件类直接进入同一 Roslyn 编译
-- [x] 模板表达式（`@(...)` / `@expr`）经 Roslyn 语义模型编译，支持 C# 字符串/方法调用/帮助函数、循环包装与 lambda 事件
-- [ ] `[State]` / `[Computed]` / `[Inject]` 等 AwAUI 源生成器语义映射到 `state` + `syncPage`
+- [ ] `[State]` 之外的 AwAUI 源生成器语义：`State<T>` / `[Computed]` / `[Inject]` 映射到 `state` + `syncPage`
 - [ ] 复用 AwAUI 的响应式状态依赖追踪（细粒度 `setData` / 局部重建）
-- [ ] 更多 BCL：DateTime、TimeSpan、Regex、Json、StringBuilder（附 .NET/JS 一致性测试）
-- [ ] `out var` / `TryParse`、元组、`throw` 表达式、record 值相等与 `ToString` 合成
+- [ ] 模板 lowering 增强：嵌套 `@foreach`、块/多参数 lambda、`@if` 模式绑定变量、内联 `@{ ... }` 语句块
+- [ ] BCL：`JsonSerializer`/`JsonDocument`、`DateTime` 时区与 `ParseExact`、`HashSet`、`Enum` 辅助、`Guid`
+- [ ] 元组、`throw` 表达式、`using var`/`await using`、record 值相等与 `ToString` 合成、`yield`
 - [ ] 强类型 `Wx.Request`（headers/JSON/错误模型）、WebSocket / File / 设备能力桥；小程序 PlatformServices 适配层
 - [ ] 泛型方法/泛型类、方法重载、接口多态、继承 BCL 类型
 - [ ] 增量/路径级 `setData` diff 与大列表虚拟化（recycle-view 思路）
 - [ ] 与 AwaLens 桌面端共享更多业务模块（过滤器、透视构建、趋势计算）的 C#→JS 编译
 
 ### UI 与渲染
-- [x] 自定义组件 M1（v0.6）：`usingComponents`、C# props/`TriggerEvent`、组件编译管线（`components/<kebab>`）、自动发现与预览占位
-- [ ] 自定义组件 M2：slot/children、事件参数/lambda、ref props、有状态预览
+- [ ] 自定义组件 M2：slot/children、事件参数/lambda、ref props、有状态预览、组件 CSS 动态 class 推导
 - [ ] 更多 `.awaui` 标签/属性（textarea、form、label、swiper、picker、rich-text）
 - [ ] CssTools 嵌套规则 / `@media` / rpx 转换与兼容性诊断
 - [ ] 自动从 data/runtime 推导动态 class
@@ -107,7 +109,7 @@
 - [ ] 评估 `WXWebAssembly` 承载纯计算/光栅模块与分包策略
 
 ### 真机矩阵与产品化
-- [ ] iOS / Android 真机（WebView + Skyline）兼容性矩阵与 golden 截图回归
+- [ ] iOS / Android 真机（WebView + Skyline）兼容性矩阵与 golden 截图回归；`notes/chart/component-mini` DevTools 与真机实测
 - [ ] 基础库版本兼容策略、CSS mask → PNG/iconfont 降级
 - [ ] 模板市场 / 组件库与文档站
 - [ ] NuGet.org 正式发布与 v1.0 稳定版语义

@@ -7,7 +7,7 @@
 > **AI / Agent 请先读 [AGENTS.md](AGENTS.md)**（仓库地图、命令、改动指南、验证清单与边界）。
 
 [![CI](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml/badge.svg)](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml)
-[最新版本 v0.5.0](https://github.com/mrsealhh/awa2wx/releases/tag/v0.5.0)
+[最新版本 v0.6.0](https://github.com/mrsealhh/awa2wx/releases/tag/v0.6.0)
 
 ## 现在能做什么
 
@@ -58,7 +58,7 @@ dotnet run --project src/Awa2Wx.Cli -- import path/to/AwAUIProject --out my-impo
 从 [Releases](https://github.com/mrsealhh/awa2wx/releases) 下载 `Awa2Wx.Cli.*.nupkg` + `Awa2Wx.Core.*.nupkg` 到同一目录（或本地 `dotnet pack` 生成）：
 
 ```powershell
-dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.5.0
+dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.6.0
 awa2wx build samples/awalens-mini --out dist/awalens-mini
 ```
 
@@ -81,10 +81,11 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | [`samples/awalens-mini`](samples/awalens-mini/README.md) | **旗舰**：AwaLens 真实界面/数据；`OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs` 编译为 JS，无手写 JS 逻辑文件 |
 | [`samples/todo-mini`](samples/todo-mini/README.md) | 最小 C# → JS 页面组件（`TodoPage.cs` + `TodoModels.cs`），无手写 JS |
 | [`samples/hello-mini`](samples/hello-mini/README.md) | `awa2wx init` 生成的最小 starter（JS behavior 模式） |
+| `samples/notes-mini` | **纯 `@code` 单文件示例**（`Notes.awaui` 内嵌 C# + 模板表达式/循环包装/lambda 事件）；演示 `[State]`、嵌套 record/class、`Regex`、`int.TryParse(out var)`、`StringBuilder`、`DateTime`、async 事件、`Wx` 存储持久化 |
 | `samples/chart-mini` | Canvas 2D 图表示例：`ChartPage.cs` + `ChartPayload` → `<Chart>` 柱状/折线/饼图，`awa-chart` 组件 + 预览命中测试 |
 | `samples/component-mini` | 自定义组件示例：`components/StatBadge.awaui` / `FilterChip.awaui` + 页面 `Home.awaui`（`usingComponents`、props、`TriggerEvent`、组件 `createComponent`） |
 
-实测（微信开发者工具 `2.02.2611301` 模拟器）：AwaLens C# 页面与 Todo C# 页面均通过真实点击/输入，**0 日志 / 0 异常**；AwaLens 示例包体约 276 KB（CLI 预览统计 212 KB）。
+实测（微信开发者工具 `2.02.2611301` 模拟器）：AwaLens C# 页面与 Todo C# 页面均通过真实点击/输入，**0 日志 / 0 异常**；`notes-mini` / `chart-mini` / `component-mini` 由 `scripts/verify.ps1` 的 Node 回归与预览测试覆盖（DevTools 场景 `notes` 已就绪，真机/DevTools 新场景验证仍待补）。
 
 ## 文档入口
 
@@ -101,12 +102,13 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | 参与贡献 / 认领方向 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 真实 DevTools 自动化验证 | [tools/devtools-verify/README.md](tools/devtools-verify/README.md) |
 
-## 当前边界（v0.5.0）
+## 当前边界（v0.6.0）
 
-- C# 是**受限子集**而非完整 .NET：暂不支持 `@code` 块/模板 C# 表达式语义化（Issue #10）、泛型/重载/接口（Issue #11）、`out var`/`TryParse`、`DateTime/Regex/JSON` 等 BCL（Issue #9）、record 值相等与 `ToString` 合成、强类型 `Wx.Request` 封装。
-- `Wx.Request(url)` / `Wx.Request(url, method, body)` 已可用（返回原始响应字符串），更多微信 API 与类型化封装仍待补。
-- 图表已支持柱状/折线/饼图/环形（`<Chart>` → `awa-chart` + Canvas 2D 渲染器，M1）；更多图表类型、缩放/拖拽、局部重绘与真机 iOS/Android/Skyline 验证待做（Issue #5/#6）。
-- 自定义组件为 v0.6 M1：支持 props/事件/`usingComponents`/嵌套组件/自动发现；**不支持 slot/children、组件事件参数或 lambda、有状态浏览器预览、对象引用按活对象传递**（M2 待做）；详见 [docs/components.md](docs/components.md)。
+- C# 是**受限子集**而非完整 .NET：不支持泛型方法/泛型类型、方法重载、接口多态、外部基类（`AwAUI.UI.Component` 最小 stub 除外）、record 值相等/`ToString` 合成、`yield`/`using var`、元组、`throw` 表达式、用户自定义 `out`/`ref` 参数；BCL 缺少 `JsonSerializer`、文件 IO、`DateTime` 时区/DST 与 `ParseExact`、部分 `Regex` 高级语法（Issue #9/#11）。
+- `@code` 与模板 C# 表达式（v0.6）：支持 `@namespace` + `@code` 组件、`@State` 字段包装、顶层/单层 `@foreach` 表达式/条件/helper、简单事件 lambda、`e => ...` 输入事件；**不支持模板嵌套 `@foreach`、块 lambda、多参数 lambda、`@if` 模式绑定变量、内联 `@{ ... }` 语句块、`State<T>`/`Computed`/`Inject` 源生成器语义**；详见 [docs/supported-subset.md](docs/supported-subset.md) 与 [docs/csharp-subset.md](docs/csharp-subset.md)。
+- `Wx.Request(url[, method, body])` 返回原始响应字符串，强类型 JSON/请求头/错误模型封装待补。
+- 图表为 M1：柱状/折线/饼图/环形（`<Chart>` → `awa-chart` + Canvas 2D 渲染器）；更多图表类型、缩放/拖拽、局部重绘与真机 iOS/Android/Skyline 验证待做（Issue #5/#6）。
+- 自定义组件为 M1：支持 props/事件/`usingComponents`/嵌套组件/自动发现；**不支持 slot/children、组件事件参数或 lambda、有状态浏览器预览、对象引用按活对象传递**（M2 待做）；详见 [docs/components.md](docs/components.md)。
 - WXML/WXSS 由微信重新排版，设计语言一致但非像素级还原。
 
 ## 许可

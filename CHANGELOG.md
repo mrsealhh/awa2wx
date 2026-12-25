@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.6.0 — 2026-12-26
+
+让真实 AwAUI 项目「可导入、可用 `@code`/模板 C# 写页面、可用 Canvas 图表与自定义组件」。
+
+### Added
+
+- **`awa2wx import <sourceDir> --out <targetDir> [--name n] [--force]`**：有界扫描 AwAUI 项目，生成可构建骨架 + `IMPORT_REPORT.md` + `import-manifest.json`；自动识别页面/样式/C# 逻辑、生成 `awa2wx.json`（`markup.imports`、组件绑定或 JS 占位）、逐页预检与构建尝试（失败原文如实上报）、gap → Issue 映射
+  - `@namespace` + `@code` 页面自动绑定为 C# 组件；`_Imports.awaui` 自动写入 `markup.imports`
+- **BCL + `out` 支持**：
+  - `DateTime`（构造/Now/UtcNow/Today/Parse/TryParse/属性/Add*/ToString 常用格式/运算）、`TimeSpan`、`StringBuilder`、`Regex`（实例/静态/Options/命名组）、`Convert`、`Stopwatch`
+  - `out var` / `out Type` / `out _`：`TryParse`（int/long/short/byte/sbyte/uint/ulong/double/float/decimal/bool/DateTime）与 `Dictionary.TryGetValue`；宿主表达式/条件内均可用
+  - `List.Insert/RemoveAll`、discard 赋值 `_ = expr`
+- **`.awaui` `@code` 组件编译**：
+  - `AwauiParser.ParseDocument` 捕获 `@code`/`@namespace`/`@using`（C# 字符串/注释/插值感知括号匹配，保留行号）；`MarkupCSharpSynthesizer` 生成带 `#line` 映射的 partial class 源
+  - `[State] _field` 自动生成 PascalCase 属性包装；嵌套 `record`/`class`/`enum` 扁平化 `Outer_Inner`
+  - `AwAUI.UI.Component` 最小 prelude stub、`OnMount`/`OnUnmount` 生命周期映射、`base.OnMount()` 安全降级、私有处理器可由 WXML 绑定、错误定位 `.awaui:line`
+- **模板 C# 表达式 lowering**（`@code` 页面自动启用；`"csharpTemplates": true` 可显式开启组件页）：
+  - 顶层 C# 表达式 / `@if` 条件 → `__tpl_*` / `__tpl_cond_*`
+  - 单层 `@foreach` → `__loop_N` 包装项：成员透传、每项 helper/条件/class/复杂 key 计算
+  - 事件：方法/lambda/async/输入 lambda（`AwAUI.InputEvent`）→ `__event`/`__evt_*` + `__bindings` 运行时注册
+  - 不支持项（嵌套循环、块 lambda、多参数 lambda、`@if` 模式绑定、内联 `@{...}`）报 `.awaui:line`
+- **`<Chart>` → `awa-chart` Canvas 2D 组件**：`Data/Height/Kind/ShowLegend/@ontap`；`awa2wx-canvas.js` 纯渲染器（bar/stacked/line/pie/donut + hitTest/tooltip）；DPR；浏览器预览 HTML `<canvas>` 同源绘制与点击命中
+- **自定义组件 M1**：`awa2wx.json.components` 或 `components/<Tag>.awaui` 自动发现；`components/<kebab>/<kebab>.{wxml,wxss,js,json}` + 页面/组件 `usingComponents`（含嵌套/传递依赖）；`__props` → `Component.properties` observer + `syncPage`；`TriggerEvent` → `triggerEvent`；`createComponent()` 生命周期；父页面事件 `e.detail` 适配；预览占位
+- **示例**：`samples/notes-mini`（纯 `@code` + 模板表达式 + BCL + `Wx` 存储持久化）、`samples/chart-mini`、`samples/component-mini`；`verify.ps1/sh` 覆盖 6 个示例
+- **DevTools 自动化**：新增 `notes` 场景
+- **文档**：`docs/components.md`、`docs/import.md`；README/AGENTS/配置/支持子集/架构/路线图刷新
+
+### Changed
+
+- `createPage` 生命周期扩展 `OnMount`/`OnUnmount` 映射；异步方法首个 `await` 前状态立即 flush；事件参数支持 `e.detail` 字符串/数字/布尔/对象（保留 input 的 `e.detail.value`）
+- 测试：78 个 xUnit（新增 BCL/out、@code 构建、模板 lowering、Chart 构建与预览、自定义组件、import 升级、Canvas 渲染器、discard/List 等）
+
 ## 0.5.0 — 2026-12-26
 
 补齐现代 C# 常用语法与运行时语义，修复编译器/运行时评审发现的问题，并完善脚手架与文档。

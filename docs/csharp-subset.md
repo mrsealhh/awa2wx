@@ -1,6 +1,6 @@
-# C# → JS 编译子集（v0.5，实验性）
+# C# → JS 编译子集（v0.6，实验性）
 
-awa2wx 从 v0.3 起提供基于 **Roslyn** 的受限 C# → JavaScript 编译器；v0.4 用它把真实 AwaLens 示例 (`samples/awalens-mini`) 整体切换到 C# 驱动；v0.5 补齐现代 C# 常用语法（`?.`、`switch` 表达式与模式、局部函数、方法组、record `with`、异常类型语义、`override`）与更强的运行时语义。目标不是把整个 .NET 运行时搬进小程序，而是让**页面状态、事件方法、纯业务逻辑**直接用 C# 编写、编译为 JS 后在小程序 WebView / 浏览器预览 / 微信开发者工具中运行。
+awa2wx 从 v0.3 起提供基于 **Roslyn** 的受限 C# → JavaScript 编译器；v0.4 用它把真实 AwaLens 示例 (`samples/awalens-mini`) 整体切换到 C# 驱动；v0.5 补齐现代 C# 常用语法（`?.`、`switch` 表达式与模式、局部函数、方法组、record `with`、异常类型语义、`override`）；v0.6 补齐常用 BCL（`DateTime`/`TimeSpan`/`StringBuilder`/`Regex`/`Convert`/`Stopwatch`）、`out var`/`TryParse`/`TryGetValue`、`[State]` 组件与模板表达式 lowering、组件 `TriggerEvent`/`createComponent` 运行时。目标不是把整个 .NET 运行时搬进小程序，而是让**页面状态、事件方法、纯业务逻辑**直接用 C# 编写、编译为 JS 后在小程序 WebView / 浏览器预览 / 微信开发者工具中运行。
 
 > 这是真正的源码级 C# → JS 转换：`samples/awalens-mini`（`OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs`）与 `samples/todo-mini`（`TodoPage.cs` + `TodoModels.cs`）**没有任何手写 JS behavior**。
 

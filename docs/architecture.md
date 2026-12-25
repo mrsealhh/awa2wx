@@ -41,16 +41,17 @@ src/Awa2Wx.Core/
   ProjectAudit.cs     .awaui 静态审计（元素/指令/事件/C# 依赖信号），供 CLI analyze 使用
   Import/             `awa2wx import`：ProjectImporter 扫描/筛选/骨架生成/构建尝试，ImportReport 写出 IMPORT_REPORT.md + import-manifest.json
   Scaffolding.cs      `awa2wx init` 最小 starter 模板
-  CSharp/             受限 C# → JS 编译器（Roslyn 前端 + 语句/表达式发射器）
+  CSharp/             受限 C# → JS 编译器（Roslyn 前端 + 发射器 + @code 合成 + AwAUI prelude stub）
+  Components.cs       自定义组件发现/命名/props 绑定（usingComponents）
   TemplateAssets.cs   读取内嵌模板资源
-  Templates/          preview 的 index.html / preview-boot.js / wxml-shim.js + csharp-runtime.js
-  Awa2WxCompiler.cs   配置校验、C# 编译、两阶段构建、多页面预览打包、报告生成
+  Templates/          csharp-runtime.js / wxml-shim.js / preview-boot.js / awa2wx-canvas.js / awa-chart.* / TemplateLowering.cs
+  Awa2WxCompiler.cs   配置校验、组件发现、模板 lowering、C# 编译、两阶段构建、多页面/组件/预览打包、报告生成
 
 src/Awa2Wx.Cli/
   Program.cs          awa2wx build / dev / serve / init / import / analyze；PackAsTool = awa2wx
   PreviewServer.cs    零依赖 TcpListener 静态预览服务器（127.0.0.1 only）
 
-tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS、端到端构建、import 导入测试（46 个）
+tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS、@code/模板 lowering、BCL/out、Chart、组件、import 导入与端到端构建测试（78 个）
 
 samples/awalens-mini/
   awa2wx.json

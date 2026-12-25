@@ -52,6 +52,16 @@ public sealed class ImportTests : IDisposable
             "    private int _count;\n" +
             "    public void Inc() => _count++;\n" +
             "}\n");
+        Write(src, "Pages/CodePage.awaui",
+            "@namespace Demo.Pages\n" +
+            "<div class=\"code\">\n" +
+            "  <text class=\"count\">@Counter</text>\n" +
+            "  <div class=\"btn\" @onclick=\"Inc\">+</div>\n" +
+            "</div>\n" +
+            "@code {\n" +
+            "    [State] int _counter = 2;\n" +
+            "    void Inc() => Counter++;\n" +
+            "}\n");
         Write(src, "HomePage.cs",
             "namespace Demo;\n\n" +
             "public class HomePage\n" +
@@ -110,12 +120,21 @@ public sealed class ImportTests : IDisposable
         Assert.NotNull(legacy.PreflightError);
         Assert.True(legacy.PlaceholderBehavior);
 
+        ImportedPage codePage = Assert.Single(result.Pages, p => p.Name == "codepage");
+        Assert.True(codePage.PreflightOk);
+        Assert.True(codePage.Active);
+        Assert.Equal("Demo.Pages.CodePage", codePage.ComponentClass);
+        Assert.False(codePage.PlaceholderBehavior);
+        Assert.Null(codePage.BehaviorPath);
+        Assert.True(result.BuildSucceeded, "build error: " + result.BuildError);
+
         Assert.Equal("styles/app.css", result.Styles.StyleSheet);
-        Assert.Equal(1, result.Features.CodeBlocks);
+        Assert.Equal(2, result.Features.CodeBlocks);
 
         string config = File.ReadAllText(Path.Combine(outDir, "awa2wx.json"));
         Assert.Contains("\"name\": \"demo-import\"", config);
         Assert.Contains("\"component\": \"Demo.HomePage\"", config);
+        Assert.Contains("\"component\": \"Demo.Pages.CodePage\"", config);
         Assert.Contains("\"behavior\": \"behavior/about.page.js\"", config);
         Assert.Contains("\"styleSheet\": \"styles/app.css\"", config);
         Assert.DoesNotContain("\"legacy\"", config);
@@ -203,6 +222,7 @@ public sealed class ImportTests : IDisposable
         Assert.Contains("LensStore", report);
 
         ImportedPage mainView = Assert.Single(result.Pages, p => p.SourcePath.EndsWith("MainView.awaui", StringComparison.Ordinal) || p.Name == "mainview");
+        // MainView still uses unsupported directives (@for etc.), so it stays inactive and gets a placeholder behavior.
         Assert.False(mainView.PreflightOk);
         Assert.False(mainView.Active);
         Assert.NotNull(mainView.PreflightError);

@@ -281,6 +281,19 @@ public static class ProjectImporter
         {
             string baseName = Path.GetFileNameWithoutExtension(SourceFull(sourceDir, page.SourcePath));
             string? component = FindComponentClass(detectedClasses, baseName);
+            // Pages with @code blocks compile as C# components when they declare @namespace (awa2wx v0.6+).
+            if (component == null && page.PreflightOk)
+            {
+                string targetMarkup = Path.Combine(targetDir, page.MarkupPath.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(targetMarkup))
+                {
+                    AwauiDocument doc = AwauiParser.ParseDocument(File.ReadAllText(targetMarkup, Encoding.UTF8));
+                    if (doc.CodeBlocks.Count > 0 && !string.IsNullOrWhiteSpace(doc.Namespace))
+                    {
+                        component = doc.Namespace!.Trim() + "." + baseName;
+                    }
+                }
+            }
             string? behavior = null;
             bool placeholderBehavior = false;
             if (component == null)
@@ -338,8 +351,9 @@ public static class ProjectImporter
 
         // 6. Generate awa2wx.json using the same conventions as Scaffolding.cs.
         List<ImportedPage> activePages = finalPages.Where(p => p.Active).ToList();
+        List<string> directiveFiles = components.Where(c => c.Kind == "directive").Select(c => c.TargetPath).ToList();
         Write(Path.Combine(targetDir, "awa2wx.json"),
-            BuildConfig(projectName, activePages, logicFiles, styleSheet));
+            BuildConfig(projectName, activePages, logicFiles, styleSheet, directiveFiles));
         emitted.Add(new ImportedFile { RelativePath = "awa2wx.json", SourcePath = string.Empty, Role = "project config", Bytes = new FileInfo(Path.Combine(targetDir, "awa2wx.json")).Length });
 
         // 7. Feature detection from imported markup/logic/styles.
@@ -625,10 +639,20 @@ public static class ProjectImporter
     {
         try
         {
-            List<MarkupNode> ast = AwauiParser.Parse(markup);
+            AwauiDocument document = AwauiParser.ParseDocument(markup);
+            if (document.CodeBlocks.Count > 0)
+            {
+                // @code pages are compiled as C# components (awa2wx v0.6+). They need @namespace to derive the class.
+                if (string.IsNullOrWhiteSpace(document.Namespace))
+                {
+                    return (false, "@code block has no @namespace; add @namespace or move logic to a C# component class.");
+                }
+                // C# template expressions are handled by template lowering; full validation happens in the build attempt.
+                return (true, null);
+            }
             var stats = new CompileStats();
             var warnings = new List<string>();
-            _ = new WxmlEmitter(stats, warnings).Emit(ast);
+            _ = new WxmlEmitter(stats, warnings).Emit(document.Nodes);
             return (true, null);
         }
         catch (CompileException ex)
@@ -690,7 +714,7 @@ public static class ProjectImporter
         return singleNonAppWxss;
     }
 
-    private static string BuildConfig(string name, List<ImportedPage> activePages, List<ImportedFile> logicFiles, string? styleSheet)
+    private static string BuildConfig(string name, List<ImportedPage> activePages, List<ImportedFile> logicFiles, string? styleSheet, List<string>? directiveFiles = null)
     {
         string n = JsonSerializer.Serialize(name);
         var sb = new StringBuilder();
@@ -705,6 +729,15 @@ public static class ProjectImporter
         sb.Append("    \"backgroundColor\": \"#f7f4ee\",\n");
         sb.Append("    \"backgroundTextStyle\": \"light\"\n");
         sb.Append("  },\n");
+        if (directiveFiles != null && directiveFiles.Count > 0)
+        {
+            sb.Append("  \"markup\": {\n    \"imports\": [\n");
+            for (int i = 0; i < directiveFiles.Count; i++)
+            {
+                sb.Append("      " + JsonSerializer.Serialize(directiveFiles[i]) + (i < directiveFiles.Count - 1 ? "," : string.Empty) + "\n");
+            }
+            sb.Append("    ]\n  },\n");
+        }
         if (logicFiles.Count > 0)
         {
             sb.Append("  \"csharp\": {\n    \"sources\": [\n");
@@ -847,9 +880,9 @@ public static class ProjectImporter
                 Title = "`@code` 块",
                 Count = f.CodeBlocks,
                 Issue = "Issue #10",
-                Roadmap = "v0.6 @code/模板表达式 Roslyn lowering",
-                Status = "manual",
-                Detail = "`.awaui` 中的 `@code` 当前解析器不支持；逻辑需手工迁移到 C# 组件（`logic/`）或 JS behavior。",
+                Roadmap = "v0.6 已支持 `@code` 组件（模板表达式 lowering）",
+                Status = "partial",
+                Detail = "v0.6 起带 `@namespace` 的 `@code` 页面可直接编译为 C# 组件；仍需人工处理外部 AwAUI 类型/控件/Platform 依赖与不支持的语法。",
             });
         }
         int template = f.TemplateCSharpExpressions + f.TemplateHelperCalls;
@@ -861,9 +894,9 @@ public static class ProjectImporter
                 Title = "模板 C# 表达式 / helper 调用",
                 Count = template,
                 Issue = "Issue #10",
-                Roadmap = "v0.6 模板表达式语义化",
-                Status = "manual",
-                Detail = $"模板 C# 风格表达式 {f.TemplateCSharpExpressions} 处、helper 调用 {f.TemplateHelperCalls} 处；当前仅支持 JS 兼容子集。",
+                Roadmap = "v0.6 已支持常见模板 C# 表达式/循环/事件 lambda",
+                Status = "partial",
+                Detail = $"模板 C# 风格表达式 {f.TemplateCSharpExpressions} 处、helper 调用 {f.TemplateHelperCalls} 处；v0.6 已支持常见表达式、`@if`、`@foreach` 包装与简单事件 lambda，嵌套循环/`@if` 模式绑定/内联 `@{{...}}` 语句块仍需手工改写。",
             });
         }
         int reactive = f.StateAttributes + f.StateGenericReferences + f.ComputedReferences + f.InjectMemberReferences + f.ComponentBaseClasses + f.StoreReferences;

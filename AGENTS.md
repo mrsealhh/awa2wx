@@ -1,0 +1,157 @@
+# AGENTS.md — awa2wx 项目入口（人类 + AI 协作者）
+
+> **先读这一页**。目标：用最短上下文让 Agent 能定位代码、做修改、跑验证、不破坏边界。
+> 仓库：`awa2wx`（AwAUI `.awaui` + C# → 微信小程序 WXML/WXSS/JS/JSON）。当前版本 `0.4.0`。
+
+## 1. 一句话与成功标准
+
+- 输入：一个项目目录，含 `awa2wx.json`、`.awaui`、可选 `app.css`/WXSS、JS behavior 或 **C# 组件**（`csharp.sources` + `component`）。
+- 输出：`miniprogram/`（标准小程序工程）、`preview/`（浏览器预览，同一份生成代码）、`REPORT.md`。
+- 成功标准：**本地可复现**（`scripts/verify.ps1|sh` 全绿）、**不支持的东西明确 `CompileException`**、**真实微信开发者工具可验证**，不是“AI 重写一份 JS”。
+
+## 2. 一键命令（改动前先跑基线）
+
+```powershell
+# 仓库根目录；Windows
+./scripts/verify.ps1                      # restore/build/test/pack + 3 示例 + Node 回归
+./scripts/dev.ps1 -Project samples/awalens-mini -Port 5173 -Open
+
+# Linux/macOS/Git Bash
+sh scripts/verify.sh
+
+# 仅跑单测
+dotnet test Awa2Wx.slnx -c Release
+
+# 构建单个示例
+dotnet run --project src/Awa2Wx.Cli -- build samples/awalens-mini --out artifacts/sample
+node samples/awalens-mini/verify.js artifacts/sample/miniprogram
+```
+
+可选真实验证（需微信开发者工具 + 测试 AppID + CLI token，见 `tools/devtools-verify/README.md`）：
+
+```powershell
+dotnet run --project src/Awa2Wx.Cli -- build samples/awalens-mini --out dist/awalens-mini --appid wx你的测试AppID
+cli.bat auto --project dist/awalens-mini/miniprogram --auto-port 9424 --token <token> --lang zh
+cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario awalens --out ../../artifacts/devtools
+# scenarios: basic | awalens | todo
+```
+
+> 开发者工具 CLI 会校验 AppID，`touristappid` 会报「不存在此 AppID」。CLI token / 密钥**不要**提交进仓库。
+
+## 3. 代码地图
+
+| 路径 | 职责 | 改动时优先看 |
+| --- | --- | --- |
+| `src/Awa2Wx.Core/Awa2WxCompiler.cs` | 构建编排：配置校验、C# 编译、WXML/WXSS/JS 写出、多页预览、报告 | `Build`、`GenerateComponentBehavior`、`EmitPreviewPage` |
+| `src/Awa2Wx.Core/AwauiParser.cs` | `.awaui` 子集 AST 解析 | 元素/属性/`@if`/`@foreach`/插值 |
+| `src/Awa2Wx.Core/WxmlEmitter.cs` | AST → WXML；`span` 降级、事件、`wx:key`、AppIcon | `EmitElement`、`EmitEvent`、`DeriveKey` |
+| `src/Awa2Wx.Core/Expr.cs` | 模板表达式黑名单 + 赋值检测 + 事件参数切分 | `Validate` |
+| `src/Awa2Wx.Core/CssTools.cs` | CSS 顶层规则解析、Token（纯自定义属性规则）、可达规则、keyframes | `Analyze`、`IsTokenRule` |
+| `src/Awa2Wx.Core/CSharp/CSharpTranspiler.cs` | Roslyn 编译、prelude（`Wx` 桩）、类型元数据 `__view`/`__methods`、诊断 | `PreludeSource`、`BuildMetadata` |
+| `src/Awa2Wx.Core/CSharp/CSharpEmitter.cs` | C# AST → JS（类/语句/表达式/LINQ/Task/Wx 映射） | `EmitClass`、`EmitInvocation`、`EmitObjectCreation`（性能快路径！） |
+| `src/Awa2Wx.Core/Templates/csharp-runtime.js` | C# JS 运行时：`List`/`Dictionary`/LINQ/`CsString`/Math/`Task`/`wx`/`createPage`/`syncPage` | `createPage`、`toPlain`、`wxApi` |
+| `src/Awa2Wx.Core/Templates/wxml-shim.js` | 浏览器预览版 WXML 解释器（`wx:if/for`、`{{}}`、`bindtap/bindinput`） | 仅预览用，非小程序运行时 |
+| `src/Awa2Wx.Core/Templates/preview-boot.js` | 预览启动（加载页面模块 + shim） | 占位符 `__PAGE_MODULE__` |
+| `src/Awa2Wx.Core/Scaffolding.cs` | `awa2wx init` starter 模板 | 修改 starter 后同步 `samples/hello-mini` 可重生成 |
+| `src/Awa2Wx.Core/IconLibrary.cs` | CSS mask 图标集（base64 SVG） | `Templates` 通过 `app.wxss` 输出 |
+| `src/Awa2Wx.Core/ProjectAudit.cs` | `awa2wx analyze` 审计 | — |
+| `src/Awa2Wx.Cli/Program.cs` | `init/build/dev/serve/analyze` 命令 | 命令参数 |
+| `src/Awa2Wx.Cli/PreviewServer.cs` | `TcpListener` 静态预览服务器（无管理员依赖） | 开发用途 |
+| `samples/awalens-mini/` | **旗舰示例**：C# 控制器 `logic/OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs`；无 JS behavior/runtime/data | 页面绑定范式 |
+| `samples/todo-mini/` | 最小 C# 组件示例（`TodoPage.cs` + `TodoModels.cs`） | C# 子集示例 |
+| `samples/hello-mini/` | 最小 JS starter（无 C#） | `awa2wx init` 产物 |
+| `tools/snapshot-to-cs/snapshot_to_csharp.py` | AwaLens 快照 JS/JSON → 强类型 C# 数据 | 重新生成 `SnapshotData.cs` |
+| `tools/devtools-verify/verify.mjs` | 可选 DevTools 模拟器自动化（`basic/awalens/todo`） | 依赖 `miniprogram-automator` |
+| `docs/csharp-subset.md` | **C# 子集支持范围、差异、限制（扩展 C# 前必读）** | — |
+| `docs/supported-subset.md` | `.awaui` 语法子集与 CSS 抽取规则 | — |
+| `docs/configuration.md` | `awa2wx.json` 配置规范 | — |
+| `docs/architecture.md` | 数据流、各层设计、扩展点 | — |
+| `docs/roadmap.md` | 已完成/下一步/非目标 | — |
+
+## 4. 核心架构（30 秒版）
+
+```
+awa2wx.json
+  ├─ .awaui ──AwauiParser──► CST/AST ──WxmlEmitter──► .wxml
+  ├─ styleSheet (app.css) ──CssTools──► app.wxss(Token) + page.wxss(可达规则+覆盖)
+  ├─ csharp.sources ──Roslyn──► CSharpEmitter ──► generated/csharp.js ──► runtime/awa2wx-runtime.js
+  │     元数据: Class.__view（public 可读成员→data） / Class.__methods（public 方法→事件包装）
+  ├─ page.component ──► 自动生成 pages/<name>/<name>.js:
+  │     const c = new __types["Ns.Component"](); Page(__rt.createPage(c));
+  │     事件调用 → invokeComponent() → Promise 完成后再 syncPage() → toPlain → 顶层 diff setData
+  ├─ page.behavior（JS 模式，与 component 二选一）→ 复制为 page.js
+  └─ preview/：modules.js(CommonJS loader) + templates.js(WXML) + preview.css + wxml-shim.js
+```
+
+关键点：
+- **值语义**：`toPlain()` 按 `Class.__view` 只序列化 public 可读成员；`internal`/`private` 成员（如 `DatasetView.Rows`）**不会进入 data**（保持 `setData` 负载小）。
+- **C# 运行时**通过 `__cs` 引用（`List/Dictionary/linq/math/String/s/Task/wx`），模板/生成 JS 可 `require` 相对路径：页面 JS `require("../../runtime/awa2wx-runtime.js")`、`require("../../generated/csharp.js")`。
+- **预编译数据**：`samples/awalens-mini/logic/SnapshotData.cs`（~175KB，1600+ 行对象图）由 `tools/snapshot-to-cs/snapshot_to_csharp.py` 生成；**不要手改**。
+- **性能坑（已修复，勿回退）**：`CSharpEmitter.EmitObjectCreation` 对已知类型/List/Dictionary 走**语法快路径**，不要为每个节点调用 `SemanticModel.GetTypeInfo`；否则 175KB 数据编译会从 ~1.4s 退化到 ~196s。
+
+## 5. 当前能力与明确边界
+
+**可用（v0.4.0）**
+- `.awaui`: `div/span/text/input/scroll-view/image/button`、`@if/else if/else`、`@foreach`、`@key`、`@expr`/`@(expr)`、`@onclick/@oninput/...`、`<AppIcon>`；模板表达式目前是 **JS 兼容子集**（单引号字符串、`.length` 等），不是 Roslyn 语义编译。
+- C# 子集：class/struct/record/static class/enum；字段/自动属性/计算属性/构造/方法；if/for/foreach/while/do/switch/try-catch/throw；字符串插值/格式化、lambda、LINQ 子集、`List<T>`/`Dictionary<K,V>`、`async/await`、`Task.Delay/FromResult/CompletedTask`、`Wx.*` 桥（`ShowToast/ShowLoading/HideLoading/SetStorage/GetStorage/RemoveStorage/SetClipboard/GetClipboard/VibrateShort/ShowModal`）。
+- 不支持（**必须明确抛 `CompileException`**）：`@code`/模板 C# 语义化、方法重载、泛型方法、`ref/out`、外部基类、`DateTime/Regex/JSON/StringBuilder`、`?.`、元组、`switch` 表达式、`wx.request` 等。
+
+**非目标（不要尝试）**
+- 把 .NET/NativeAOT 二进制或完整 AwAUI C# 引擎塞进小程序。
+- 用 WebView 套壳替代 WXML/WXSS 编译。
+- 追求与 AwAUI 像素级一致（渲染器不同）；自绘图表走独立 Canvas 2D 后端（Issue #5）。
+- 用“沉默降级”掩盖不支持语法（必须报错）。
+
+## 6. 改动指南（Recipe）
+
+**A. 新增 `.awaui` 标签/属性/事件**
+1. `WxmlEmitter.cs` 的 `TagMap`/`PassthroughAttrs`/`EventMap`/`EmitElement` 增加映射。
+2. 在 `tests/Awa2Wx.Tests/EmitterTests.cs` / `ParserTests.cs` 加测试；更新 `docs/supported-subset.md`。
+
+**B. 扩展 C# 语法 / 运行时**
+1. 先读 `docs/csharp-subset.md` 的边界；在 `CSharpEmitter.cs` 加发射分支（不支持构造用 `Unsupported(node, msg)`）。
+2. 需要的运行时 helper 加到 `src/Awa2Wx.Core/Templates/csharp-runtime.js`，并在文件末尾 `api` 导出。
+3. 测试：`tests/Awa2Wx.Tests/CSharpTranspilerTests.cs`（Node 执行编译产物，含与 .NET 同源一致性模式 `Same_csharp_logic_runs_in_dotnet_and_compiled_js_with_identical_results`）。
+4. 新增 `Wx` API：`CSharpTranspiler.PreludeSource` 增加桩方法 + `CSharpEmitter.EmitInvocation`（搜索 `Awa2Wx.Wx` / `__cs.wx`）映射 + `csharp-runtime.js` `wxApi` 增加真实 `wx.*`/降级实现 + 文档。
+
+**C. 新增示例**
+1. 新建 `samples/<name>/awa2wx.json`（C# 模式：`csharp.sources` + 页面 `component`，不要写 `behavior`）。
+2. 组件类约定：public 可读字段/属性 → 视图；public 实例方法 → 事件；`OnLoad/OnShow` 生命周期；页面事件可用直接 `@onclick="Method"` 或带参 `@onclick="Method(arg)"`。
+3. 添加 `samples/<name>/verify.js`（用 `global.Page = cfg => ...` 执行生成的 `pages/<name>/<name>.js`）并加入 `scripts/verify.ps1|sh` 与 CI artifact。
+4. 首次构建用 `awa2wx build samples/<name> --out artifacts/<name>`，不要提交 `dist/` / `artifacts/`。
+
+**D. 生成/更新 AwaLens 数据**
+```powershell
+python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snapshots.js samples/awalens-mini/logic/SnapshotData.cs
+```
+（`data/snapshots.js` 在 v0.4 已移除；原始快照可由 awa-lens 的 `AwaLens.Core` 示例数据导出，或参见 `tools/snapshot-to-cs/`。）
+
+## 7. 验证清单（提交前）
+
+- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（37 tests + 3 samples + Node）
+- [ ] 新增语言/语法特性有失败用例（验证不支持的报错）与成功用例
+- [ ] 涉及 UI 输出时检查 `artifacts/sample/REPORT.md` 包体变化，保持主包 < 2MB
+- [ ] 涉及模板/CSS/事件时更新对应 docs（`supported-subset.md` / `configuration.md` / `csharp-subset.md`）
+- [ ] 不在仓库/日志/文档写入 CLI token、AppSecret、个人 AppID 之外的敏感信息
+- [ ] 编码：UTF-8 无 BOM；C# 文件沿用 file-scoped namespace + nullable + 4 空格；JS/MD 2 空格
+
+## 8. Agent 工作约定
+
+- 每次先 `git status`，不要覆盖/删除用户未提交改动。
+- 小步修改 + 就地测试；尽量用 `dotnet run --project src/Awa2Wx.Cli` 直接验证。
+- 修改生成器后重跑 `scripts/verify.ps1`；不要只改 `artifacts/` 或 `dist/`。
+- Windows 下避免 `&&`（Windows PowerShell 5 不支持），用换行或 `;` 分隔命令。
+- 变更建议拆成“编译器逻辑 / 测试 / 文档 / 示例”可独立评审的提交。
+- 不确定的 C#/小程序差异（如 Skyline 样式支持）先记录到 Issue，不要假设已在真机验证。
+
+## 9. 文档索引
+
+- [README.md](README.md) 快速开始与示例
+- [docs/configuration.md](docs/configuration.md) `awa2wx.json` / 样式与组件契约
+- [docs/supported-subset.md](docs/supported-subset.md) `.awaui` 子集与 CSS 规则
+- [docs/csharp-subset.md](docs/csharp-subset.md) C# → JS 子集、差异、异步与 `Wx` 桥
+- [docs/architecture.md](docs/architecture.md) 架构与设计决策
+- [docs/roadmap.md](docs/roadmap.md) 路线图 / 当前版本 / 非目标
+- [CONTRIBUTING.md](CONTRIBUTING.md) 社区贡献指南
+- [tools/devtools-verify/README.md](tools/devtools-verify/README.md) 真实开发者工具验证
+- [samples/awalens-mini/README.md](samples/awalens-mini/README.md) 旗舰示例说明

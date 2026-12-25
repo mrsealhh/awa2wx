@@ -1,0 +1,28 @@
+# awa2wx
+
+> AwAUI `.awaui` + C# (restricted subset) -> WeChat Mini Program (WXML/WXSS/JS/JSON), with local preview and test harness. Goal: write C# once and compile it to run in WeChat Mini Program.
+
+## Entry points
+- AGENTS.md: https://github.com/mrsealhh/awa2wx/blob/main/AGENTS.md — primary guide for AI agents and contributors (architecture map, commands, recipes, pitfalls, boundaries)
+- README.md: https://github.com/mrsealhh/awa2wx/blob/main/README.md — concise overview and quick start
+- CONTRIBUTING.md: https://github.com/mrsealhh/awa2wx/blob/main/CONTRIBUTING.md
+
+## Docs
+- Configuration: https://github.com/mrsealhh/awa2wx/blob/main/docs/configuration.md
+- AwaUI markup subset: https://github.com/mrsealhh/awa2wx/blob/main/docs/supported-subset.md
+- C# -> JS subset: https://github.com/mrsealhh/awa2wx/blob/main/docs/csharp-subset.md
+- Architecture: https://github.com/mrsealhh/awa2wx/blob/main/docs/architecture.md
+- Roadmap: https://github.com/mrsealhh/awa2wx/blob/main/docs/roadmap.md
+
+## Key commands
+- Verify: ./scripts/verify.ps1 (Windows) or sh scripts/verify.sh
+- Build sample: dotnet run --project src/Awa2Wx.Cli -- build samples/awalens-mini --out artifacts/sample
+- Node regression: node samples/awalens-mini/verify.js artifacts/sample/miniprogram
+- Local preview: dotnet run --project src/Awa2Wx.Cli -- dev samples/awalens-mini --out dist/awalens-mini --port 5173 --open
+- DevTools automation (optional): tools/devtools-verify/verify.mjs --scenario awalens|todo|basic
+
+## Hard boundaries
+- Not a full .NET runtime in the mini program; restricted C# subset; unsupported syntax raises CompileException.
+- Do not hand-edit artifacts/ or dist/; edit sources/templates/samples.
+- C# emitter EmitObjectCreation has a syntax fast path for large object/collection initializers — keep it (prevents ~196s compile times).
+- Template expressions in `.awaui` are still a JS-compatible subset; C# compilation applies to `csharp.sources` / `component`.

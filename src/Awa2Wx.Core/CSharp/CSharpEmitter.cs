@@ -61,6 +61,7 @@ internal sealed class CSharpEmitter
             }
             _sb.AppendLine();
         }
+        EmitJsonMetadata();
         _sb.AppendLine("const __exports = {};");
         foreach (INamedTypeSymbol type in _ctx.SourceTypes)
         {
@@ -68,6 +69,223 @@ internal sealed class CSharpEmitter
         }
         _sb.AppendLine("module.exports = __exports;");
         return _sb.ToString();
+    }
+
+    private void EmitJsonMetadata()
+    {
+        foreach (INamedTypeSymbol type in _ctx.SourceTypes)
+        {
+            if (type.TypeKind == TypeKind.Enum || type.IsStatic) continue;
+            string jsName = _ctx.JsName(type);
+            var entries = new List<string>();
+            foreach ((string name, ITypeSymbol propType) in CollectJsonProps(type))
+            {
+                entries.Add($"{name}: {EmitJsonTypeDescriptor(propType, type.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() ?? _ctx.Trees[0].GetRoot(), strict: false)}");
+            }
+            _sb.Append(jsName).Append(".__json = { ").Append(string.Join(", ", entries)).AppendLine(" };");
+            _sb.AppendLine();
+        }
+    }
+
+    private List<(string Name, ITypeSymbol Type)> CollectJsonProps(INamedTypeSymbol type)
+    {
+        var chain = new List<INamedTypeSymbol>();
+        for (INamedTypeSymbol? t = type; t != null; t = t.BaseType)
+        {
+            if (!_ctx.SourceTypes.Contains(t, SymbolEqualityComparer.Default)) break;
+            chain.Insert(0, t);
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<(string Name, ITypeSymbol Type)>();
+        foreach (INamedTypeSymbol t in chain)
+        {
+            foreach (ISymbol member in t.GetMembers())
+            {
+                string? name = null;
+                ITypeSymbol? memberType = null;
+                if (member is IFieldSymbol field
+                    && field.DeclaredAccessibility == Accessibility.Public
+                    && !field.IsStatic && !field.IsConst && !field.IsReadOnly && !field.IsImplicitlyDeclared)
+                {
+                    name = field.Name;
+                    memberType = field.Type;
+                }
+                else if (member is IPropertySymbol property
+                    && property.DeclaredAccessibility == Accessibility.Public
+                    && !property.IsStatic && !property.IsIndexer
+                    && property.SetMethod != null
+                    && (property.SetMethod.DeclaredAccessibility == Accessibility.Public || property.SetMethod.IsInitOnly))
+                {
+                    name = property.Name;
+                    memberType = property.Type;
+                }
+                if (name == null || memberType == null || name.StartsWith("__", StringComparison.Ordinal)) continue;
+                if (seen.Add(name))
+                {
+                    result.Add((JsNames.Identifier(name), memberType));
+                }
+            }
+        }
+        return result;
+    }
+
+    private string EmitJsonTypeDescriptor(ITypeSymbol type, SyntaxNode context, bool strict)
+    {
+        if (type is INamedTypeSymbol nullable && nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            type = nullable.TypeArguments[0];
+        }
+        if (type is IArrayTypeSymbol array)
+        {
+            return $"{{ kind: \"array\", elem: {EmitJsonTypeDescriptor(array.ElementType, context, strict)} }}";
+        }
+        if (type is INamedTypeSymbol named)
+        {
+            if (named.TypeKind == TypeKind.Enum)
+            {
+                if (_ctx.IsSourceType(named)) return $"{{ kind: \"enum\", type: {_ctx.JsName(named)} }}";
+                return "\"enum\"";
+            }
+            switch (named.SpecialType)
+            {
+                case SpecialType.System_String:
+                case SpecialType.System_Char:
+                    return "\"string\"";
+                case SpecialType.System_Boolean:
+                    return "\"bool\"";
+                case SpecialType.System_SByte:
+                case SpecialType.System_Byte:
+                case SpecialType.System_Int16:
+                case SpecialType.System_UInt16:
+                case SpecialType.System_Int32:
+                case SpecialType.System_UInt32:
+                case SpecialType.System_Int64:
+                case SpecialType.System_UInt64:
+                    return "\"int\"";
+                case SpecialType.System_Single:
+                case SpecialType.System_Double:
+                case SpecialType.System_Decimal:
+                    return "\"number\"";
+                case SpecialType.System_Object:
+                    return "\"any\"";
+            }
+            if (_ctx.IsSourceType(named)) return _ctx.JsName(named);
+            string full = named.OriginalDefinition.ToDisplayString();
+            if (full == "System.Guid") return "\"guid\"";
+            if (full == "System.DateTime") return "\"datetime\"";
+            if (full == "System.Text.Json.JsonElement") return "\"jsonElement\"";
+            if (full is "System.Collections.Generic.List<T>" or "System.Collections.Generic.IEnumerable<T>"
+                or "System.Collections.Generic.ICollection<T>" or "System.Collections.Generic.IReadOnlyList<T>"
+                or "System.Collections.Generic.IReadOnlyCollection<T>")
+            {
+                return $"{{ kind: \"list\", elem: {EmitJsonTypeDescriptor(named.TypeArguments[0], context, strict)} }}";
+            }
+            if (full == "System.Collections.Generic.HashSet<T>")
+            {
+                return $"{{ kind: \"hashset\", elem: {EmitJsonTypeDescriptor(named.TypeArguments[0], context, strict)} }}";
+            }
+            if (full == "System.Collections.Generic.Dictionary<TKey, TValue>")
+            {
+                if (!strict && named.TypeArguments[0].SpecialType != SpecialType.System_String) return "\"any\"";
+                if (named.TypeArguments[0].SpecialType != SpecialType.System_String)
+                {
+                    throw new CompileException($"Unsupported JsonSerializer.Deserialize<T> dictionary key type '{named.TypeArguments[0].ToDisplayString()}' at line {GetLine(context)}; only Dictionary<string, T> is supported.");
+                }
+                return $"{{ kind: \"dict\", val: {EmitJsonTypeDescriptor(named.TypeArguments[1], context, strict)} }}";
+            }
+            if (!strict) return "\"any\"";
+            throw new CompileException($"Unsupported JsonSerializer.Deserialize<T> target type '{type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)}' at line {GetLine(context)}.");
+        }
+        if (!strict) return "\"any\"";
+        throw new CompileException($"Unsupported JsonSerializer.Deserialize<T> target type '{type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)}' at line {GetLine(context)}.");
+    }
+
+    private string EmitJsonSerializerInvocation(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        if (method.Name == "Deserialize")
+        {
+            if (!method.IsGenericMethod || method.TypeArguments.Length != 1)
+            {
+                throw new CompileException($"Unsupported BCL static method 'System.Text.Json.JsonSerializer.Deserialize(string, Type)' at line {GetLine(invocation)}; use JsonSerializer.Deserialize<T>(string) instead.");
+            }
+            string descriptor = EmitJsonTypeDescriptor(method.TypeArguments[0], invocation, strict: true);
+            string json = EmitExpression(args[0]);
+            string options = args.Count >= 2 ? EmitExpression(args[1]) : "undefined";
+            return $"__cs.json.deserialize({json}, {descriptor}, {options})";
+        }
+        if (method.Name == "Serialize")
+        {
+            if (method.Parameters.Length >= 2 && method.Parameters[1].Type.ToDisplayString() == "System.Type")
+            {
+                throw new CompileException($"Unsupported BCL static method 'System.Text.Json.JsonSerializer.Serialize(object, Type, JsonSerializerOptions)' at line {GetLine(invocation)}; use JsonSerializer.Serialize(value[, options]) instead.");
+            }
+            string value = EmitExpression(args[0]);
+            string options = args.Count >= 2 ? EmitExpression(args[1]) : "undefined";
+            return $"__cs.json.serialize({value}, {options})";
+        }
+        throw new CompileException($"Unsupported BCL static member 'System.Text.Json.JsonSerializer.{method.Name}' at line {GetLine(invocation)}.");
+    }
+
+    private string EmitEnumStaticInvocation(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        if (method.TypeArguments.Length == 0)
+        {
+            throw new CompileException($"Unsupported non-generic Enum.{method.Name} at line {GetLine(invocation)}; use Enum.{method.Name}<TEnum>(...).");
+        }
+        ITypeSymbol enumType = method.TypeArguments[0];
+        if (enumType is not INamedTypeSymbol namedEnum || namedEnum.TypeKind != TypeKind.Enum || !_ctx.IsSourceType(namedEnum))
+        {
+            throw new CompileException($"Unsupported enum type '{enumType.ToDisplayString()}' in Enum.{method.Name} at line {GetLine(invocation)}; only enums declared in the compiled sources are supported.");
+        }
+        string enumJs = _ctx.JsName(namedEnum);
+        string Arg(int i) => EmitExpression(args[i]);
+        switch (method.Name)
+        {
+            case "Parse":
+                if (args.Count < 1) throw Unsupported(invocation, "Enum.Parse requires a value.");
+                return args.Count >= 2
+                    ? $"__cs.enumParse({enumJs}, {Arg(0)}, {Arg(1)})"
+                    : $"__cs.enumParse({enumJs}, {Arg(0)})";
+            case "GetNames":
+                return $"__cs.enumNames({enumJs})";
+            case "GetValues":
+                return $"__cs.enumValues({enumJs})";
+            case "IsDefined":
+                if (args.Count < 1) throw Unsupported(invocation, "Enum.IsDefined requires a value.");
+                return $"__cs.enumIsDefined({enumJs}, {Arg(0)})";
+            case "GetName":
+                if (args.Count < 1) throw Unsupported(invocation, "Enum.GetName requires a value.");
+                return $"__cs.enumName({enumJs}, {Arg(0)})";
+            default:
+                throw new CompileException($"Unsupported BCL static member 'System.Enum.{method.Name}' at line {GetLine(invocation)}.");
+        }
+    }
+
+    private string EmitGuidStatic(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        switch (method.Name)
+        {
+            case "NewGuid":
+                return "__cs.Guid.NewGuid()";
+            case "Parse":
+                if (args.Count < 1) throw Unsupported(invocation, "Guid.Parse requires an input string.");
+                return $"__cs.Guid.Parse({EmitExpression(args[0])})";
+            default:
+                throw new CompileException($"Unsupported BCL static member 'System.Guid.{method.Name}' at line {GetLine(invocation)}.");
+        }
+    }
+
+    private string EmitJsonDocumentStatic(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        if (method.Name == "Parse")
+        {
+            if (args.Count < 1 || method.Parameters[0].Type.SpecialType != SpecialType.System_String)
+            {
+                throw new CompileException($"Unsupported JsonDocument.Parse overload at line {GetLine(invocation)}; only JsonDocument.Parse(string) is supported.");
+            }
+            return $"__cs.json.parseDocument({EmitExpression(args[0])})";
+        }
+        throw new CompileException($"Unsupported BCL static member 'System.Text.Json.JsonDocument.{method.Name}' at line {GetLine(invocation)}.");
     }
 
     private void Line(string text = "")
@@ -1154,6 +1372,8 @@ internal sealed class CSharpEmitter
         string? full = containing?.OriginalDefinition.ToDisplayString();
         if (full == "System.DateTime" && name is "Now" or "UtcNow" or "Today" or "MinValue" or "MaxValue") return "__cs.DateTime." + name;
         if (full == "System.TimeSpan" && name is "Zero" or "MinValue" or "MaxValue") return "__cs.TimeSpan." + name;
+        if (full == "System.Guid" && name == "Empty") return "__cs.Guid.Empty";
+        if (full == "System.Text.Json.JsonNamingPolicy" && name == "CamelCase") return "\"camel\"";
         return null;
     }
 
@@ -1200,6 +1420,7 @@ internal sealed class CSharpEmitter
         {
             "Year", "Month", "Day", "Hour", "Minute", "Second", "Millisecond", "DayOfWeek", "DayOfYear", "Date", "TimeOfDay", "Ticks", "Kind",
             "AddDays", "AddHours", "AddMinutes", "AddSeconds", "AddMilliseconds", "AddTicks", "AddMonths", "AddYears", "Add", "Subtract",
+            "ToUniversalTime", "ToLocalTime",
             "ToString", "ToShortDateString", "ToShortTimeString", "ToLongDateString", "ToLongTimeString", "CompareTo", "Equals",
         },
         ["System.TimeSpan"] = new(StringComparer.Ordinal)
@@ -1223,6 +1444,19 @@ internal sealed class CSharpEmitter
         ["System.Diagnostics.Stopwatch"] = new(StringComparer.Ordinal)
         {
             "ElapsedMilliseconds", "Elapsed", "ElapsedTicks", "IsRunning", "Start", "Stop", "Reset", "Restart",
+        },
+        ["System.Text.Json.JsonElement"] = new(StringComparer.Ordinal)
+        {
+            "ValueKind", "GetString", "GetInt32", "GetInt64", "GetDouble", "GetSingle", "GetDecimal", "GetBoolean",
+            "GetRawText", "GetProperty", "TryGetProperty", "EnumerateArray", "EnumerateObject", "GetArrayLength", "ToString",
+        },
+        ["System.Text.Json.JsonDocument"] = new(StringComparer.Ordinal)
+        {
+            "RootElement", "Dispose", "ToString",
+        },
+        ["System.Text.Json.JsonSerializerOptions"] = new(StringComparer.Ordinal)
+        {
+            "WriteIndented", "PropertyNamingPolicy", "PropertyNameCaseInsensitive",
         },
     };
 
@@ -1283,6 +1517,14 @@ internal sealed class CSharpEmitter
             if (method.Name == "FromResult") return $"Promise.resolve({ArgsText()})";
             if (method.Name == "WhenAll") return $"Promise.all([{ArgsText()}])";
         }
+        if (containing?.SpecialType == SpecialType.System_String && method.IsStatic && (method.Name is "Join" or "Concat"))
+        {
+            if (method.Name == "Join") return $"__cs.String.Join({ArgsText()})";
+            if (method.IsGenericMethod) return $"__cs.String.Join(\"\", {EmitExpression(args[0])})";
+            return $"__cs.String.Concat({ArgsText()})";
+        }
+        if (containingFull == "System.Text.Json.JsonSerializer") return EmitJsonSerializerInvocation(invocation, method, args);
+        if (containingFull == "System.Enum" && method.IsStatic) return EmitEnumStaticInvocation(invocation, method, args);
         if (method.IsGenericMethod && method.TypeArguments.Length > 0 && method.MethodKind != MethodKind.ReducedExtension)
         {
             // Explicit generic method calls are uncommon in the subset; keep a clear error.
@@ -1300,6 +1542,34 @@ internal sealed class CSharpEmitter
         }
         if (method.ReducedFrom != null)
         {
+            string? extensionOwner = method.ReducedFrom.ContainingType?.ToDisplayString();
+            if (extensionOwner == "System.Collections.Generic.CollectionExtensions" && method.Name == "GetValueOrDefault"
+                && invocation.Expression is MemberAccessExpressionSyntax collectionAccess)
+            {
+                string receiver = EmitExpression(collectionAccess.Expression);
+                List<ExpressionSyntax> getArgs = SplitArguments(invocation.ArgumentList);
+                if (getArgs.Count == 0) throw Unsupported(invocation, "GetValueOrDefault requires a key.");
+                string defaultValue = getArgs.Count >= 2 ? EmitExpression(getArgs[1]) : DefaultForType(method.ReturnType);
+                return $"{receiver}.GetValueOrDefault({EmitExpression(getArgs[0])}, {defaultValue})";
+            }
+            if (extensionOwner == "System.MemoryExtensions")
+            {
+                if (invocation.Expression is not MemberAccessExpressionSyntax spanAccess)
+                {
+                    throw Unsupported(invocation, "Unexpected MemoryExtensions invocation form.");
+                }
+                string spanSource = EmitExpression(spanAccess.Expression);
+                List<ExpressionSyntax> spanArgs = SplitArguments(invocation.ArgumentList);
+                if (method.Name == "Contains" && spanArgs.Count >= 1)
+                {
+                    return $"__cs.linq.contains({spanSource}, {EmitExpression(spanArgs[0])})";
+                }
+                if (method.Name == "Reverse")
+                {
+                    return method.ReturnsVoid ? $"__cs.reverseInPlace({spanSource})" : $"__cs.linq.reverse({spanSource})";
+                }
+                throw new CompileException($"Unsupported extension method 'MemoryExtensions.{method.Name}' at line {GetLine(invocation)}.");
+            }
             throw Unsupported(invocation, "User-defined extension methods are not supported yet.");
         }
 
@@ -1337,6 +1607,8 @@ internal sealed class CSharpEmitter
             if (containingFull == "System.DateTime") return EmitDateTimeStatic(invocation, method, args);
             if (containingFull == "System.TimeSpan") return EmitTimeSpanStatic(invocation, method, args);
             if (containingFull == "System.Text.RegularExpressions.Regex") return EmitRegexStatic(invocation, method, args);
+            if (containingFull == "System.Guid") return EmitGuidStatic(invocation, method, args);
+            if (containingFull == "System.Text.Json.JsonDocument") return EmitJsonDocumentStatic(invocation, method, args);
             if (containingFull == "System.Convert")
             {
                 if (!SupportedConvertMethods.Contains(method.Name))
@@ -1358,6 +1630,33 @@ internal sealed class CSharpEmitter
         }
 
         string? invokedReceiver = EmitInvocationReceiver(invocation);
+
+        // Enum ToString() -> enum member name (emitted enums are plain JS objects).
+        if (method.Name == "ToString" && args.Count == 0 && invocation.Expression is MemberAccessExpressionSyntax enumAccess
+            && _ctx.Model(enumAccess.Expression).GetTypeInfo(enumAccess.Expression).Type is INamedTypeSymbol enumRecv
+            && enumRecv.TypeKind == TypeKind.Enum && _ctx.IsSourceType(enumRecv))
+        {
+            return $"__cs.enumName({_ctx.JsName(enumRecv)}, {EmitExpression(enumAccess.Expression)})";
+        }
+
+        // Guid is stored as a canonical lowercase string; all operations go through __cs.Guid helpers.
+        if (containingFull == "System.Guid")
+        {
+            if (invokedReceiver == null) throw Unsupported(invocation, "Unsupported Guid receiver form.");
+            switch (method.Name)
+            {
+                case "ToString":
+                    return args.Count >= 1
+                        ? $"__cs.Guid.ToString({invokedReceiver}, {EmitExpression(args[0])})"
+                        : $"__cs.Guid.ToString({invokedReceiver})";
+                case "Equals":
+                    return $"__cs.Guid.Equals({invokedReceiver}, {EmitExpression(args[0])})";
+                case "CompareTo":
+                    return $"__cs.Guid.CompareTo({invokedReceiver}, {EmitExpression(args[0])})";
+                default:
+                    throw new CompileException($"Unsupported BCL member 'System.Guid.{method.Name}' at line {GetLine(invocation)}.");
+            }
+        }
 
         // Known BCL runtime classes: validate the member explicitly (unsupported members fail loudly).
         if (containingFull != null && SupportedBclInstanceMembers.TryGetValue(containingFull, out HashSet<string>? allowedBclMembers))
@@ -1431,8 +1730,8 @@ internal sealed class CSharpEmitter
             return $"this.{methodName}({ArgsText()})";
         }
 
-        // Instance BCL methods on List/Dictionary/array (runtime keeps C# PascalCase method names).
-        if (containing != null && (containing.Name is "List" or "Dictionary" or "ICollection" or "IList" or "IDictionary" or "IReadOnlyList" or "IReadOnlyCollection"))
+        // Instance BCL methods on List/Dictionary/HashSet/array (runtime keeps C# PascalCase method names).
+        if (containing != null && (containing.Name is "List" or "Dictionary" or "HashSet" or "ICollection" or "IList" or "IDictionary" or "IReadOnlyList" or "IReadOnlyCollection" or "ISet" or "IReadOnlySet"))
         {
             if (invokedReceiver != null)
             {
@@ -1458,6 +1757,12 @@ internal sealed class CSharpEmitter
                 return $"__cs.DateTime.DaysInMonth({EmitExpression(args[0])}, {EmitExpression(args[1])})";
             case "Compare":
                 return $"__cs.DateTime.Compare({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+            case "ParseExact":
+                if (args.Count < 2) throw Unsupported(invocation, "DateTime.ParseExact requires input and format.");
+                return $"__cs.DateTime.ParseExact({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+            case "SpecifyKind":
+                if (args.Count < 1) throw Unsupported(invocation, "DateTime.SpecifyKind requires a value.");
+                return $"__cs.DateTime.SpecifyKind({EmitExpression(args[0])})";
             default:
                 throw new CompileException($"Unsupported BCL static member 'System.DateTime.{method.Name}' at line {GetLine(invocation)}.");
         }
@@ -1545,6 +1850,41 @@ internal sealed class CSharpEmitter
         {
             return $"__cs.DateTime.TryParse({input}, {setter}, {defaultExpr})";
         }
+        if (method.IsStatic && owner == "System.DateTime" && method.Name == "TryParseExact")
+        {
+            if (argNodes.Count < 3)
+            {
+                throw new CompileException($"Unsupported DateTime.TryParseExact overload at line {GetLine(invocation)}.");
+            }
+            string format = EmitExpression(argNodes[1].Expression);
+            return $"__cs.DateTime.TryParseExact({input}, {format}, {setter}, {defaultExpr})";
+        }
+        if (method.IsStatic && owner == "System.Guid" && method.Name == "TryParse")
+        {
+            return $"__cs.Guid.TryParse({input}, {setter}, {defaultExpr})";
+        }
+        if (method.IsStatic && owner == "System.Enum" && method.Name == "TryParse")
+        {
+            if (method.TypeArguments.Length != 1 || method.TypeArguments[0] is not INamedTypeSymbol enumType || enumType.TypeKind != TypeKind.Enum || !_ctx.IsSourceType(enumType))
+            {
+                throw new CompileException($"Unsupported Enum.TryParse target type at line {GetLine(invocation)}; only enums declared in the compiled sources are supported.");
+            }
+            string ignoreCase = "false";
+            for (int i = 0; i < argNodes.Count; i++)
+            {
+                if (i == outIndex || i == 0) continue;
+                if (argNodes[i].RefKindKeyword != default) continue;
+                ignoreCase = EmitExpression(argNodes[i].Expression);
+                break;
+            }
+            return $"__cs.enumTryParse({_ctx.JsName(enumType)}, {input}, {ignoreCase}, {setter}, {defaultExpr})";
+        }
+        if (!method.IsStatic && owner == "System.Text.Json.JsonElement" && method.Name == "TryGetProperty"
+            && invocation.Expression is MemberAccessExpressionSyntax jsonAccess)
+        {
+            string element = EmitExpression(jsonAccess.Expression);
+            return $"__cs.json.tryGetProperty({element}, {input}, {setter}, {defaultExpr})";
+        }
         if (method.IsStatic && method.Name == "TryParse" && method.ContainingType != null)
         {
             SpecialType special = method.ContainingType.SpecialType;
@@ -1567,7 +1907,7 @@ internal sealed class CSharpEmitter
             string dict = EmitExpression(dictAccess.Expression);
             return $"__cs.tryGetValue({dict}, {input}, {setter}, {defaultExpr})";
         }
-        throw new CompileException($"Unsupported out/ref call '{owner}.{method.Name}' at line {GetLine(invocation)}. Only int/long/short/byte/double/float/decimal/bool/DateTime.TryParse and Dictionary.TryGetValue are supported.");
+        throw new CompileException($"Unsupported out/ref call '{owner}.{method.Name}' at line {GetLine(invocation)}. Only int/long/short/byte/double/float/decimal/bool/DateTime.TryParse, DateTime.TryParseExact, Guid.TryParse, Enum.TryParse, JsonElement.TryGetProperty and Dictionary.TryGetValue are supported.");
     }
 
     private (string Setter, string Default) BuildOutSlot(ExpressionSyntax outExpr, SemanticModel model, InvocationExpressionSyntax invocation, IMethodSymbol method)
@@ -1711,19 +2051,25 @@ internal sealed class CSharpEmitter
             throw Unsupported(invocation, "Unexpected LINQ invocation form.");
         }
         List<ExpressionSyntax> args = SplitArguments(invocation.ArgumentList);
+        if (method.Parameters.Any(p => p.Name == "comparer"))
+        {
+            throw new CompileException($"Unsupported LINQ method 'Enumerable.{method.Name}' with custom comparer at line {GetLine(invocation)}.");
+        }
+        string Extra() => args.Count > 0 ? ", " + string.Join(", ", args.Select(EmitExpression)) : string.Empty;
         switch (method.Name)
         {
             case "Where":
             case "Select":
+            case "SelectMany":
             case "Count":
             case "Any":
             case "All":
             case "First":
-            case "FirstOrDefault":
             case "Last":
-            case "LastOrDefault":
             case "Take":
             case "Skip":
+            case "SkipWhile":
+            case "TakeWhile":
             case "Sum":
             case "Min":
             case "Max":
@@ -1731,14 +2077,65 @@ internal sealed class CSharpEmitter
             case "ToList":
             case "ToArray":
             case "Distinct":
-                return $"__cs.linq.{char.ToLowerInvariant(method.Name[0])}{method.Name[1..]}({source}{(args.Count > 0 ? ", " + string.Join(", ", args.Select(EmitExpression)) : string.Empty)})";
+            case "ToDictionary":
+            case "Single":
+            case "ElementAt":
+            case "ElementAtOrDefault":
+            case "Contains":
+            case "Reverse":
+            case "Concat":
+            case "DefaultIfEmpty":
+            case "Cast":
+                return $"__cs.linq.{char.ToLowerInvariant(method.Name[0])}{method.Name[1..]}({source}{Extra()})";
+            case "GroupBy":
+                if (args.Count == 2 && method.Parameters.Length >= 2 && method.Parameters[1].Name == "resultSelector")
+                {
+                    return $"__cs.linq.groupBy({source}, {EmitExpression(args[0])}, undefined, {EmitExpression(args[1])})";
+                }
+                return $"__cs.linq.groupBy({source}{Extra()})";
+            case "FirstOrDefault":
+            case "LastOrDefault":
+            case "SingleOrDefault":
+                return EmitLinqOrDefault(method, invocation, source, args);
             case "OrderBy":
                 return $"__cs.linq.orderBy({source}, {string.Join(", ", args.Select(EmitExpression))}, true)";
             case "OrderByDescending":
                 return $"__cs.linq.orderBy({source}, {string.Join(", ", args.Select(EmitExpression))}, false)";
             default:
-                throw new CompileException($"Unsupported LINQ method 'Enumerable.{method.Name}' at line {GetLine(invocation)}. Supported: Where, Select, OrderBy, OrderByDescending, Count, Any, All, First, FirstOrDefault, Last, LastOrDefault, Take, Skip, Sum, Min, Max, Average, ToList, ToArray, Distinct.");
+                throw new CompileException($"Unsupported LINQ method 'Enumerable.{method.Name}' at line {GetLine(invocation)}. Supported: Where, Select, SelectMany, OrderBy, OrderByDescending, GroupBy, ToDictionary, Count, Any, All, First, FirstOrDefault, Last, LastOrDefault, Single, SingleOrDefault, Take, Skip, TakeWhile, SkipWhile, ElementAt, ElementAtOrDefault, Contains, Reverse, Concat, DefaultIfEmpty, Sum, Min, Max, Average, ToList, ToArray, Distinct, Cast.");
         }
+    }
+
+    private string EmitLinqOrDefault(IMethodSymbol method, InvocationExpressionSyntax invocation, string source, List<ExpressionSyntax> args)
+    {
+        string runtimeName = char.ToLowerInvariant(method.Name[0]) + method.Name[1..];
+        if (args.Count > 2) throw Unsupported(invocation, "Unexpected default-value overload arguments.");
+        string pred = "undefined";
+        string def = "undefined";
+        if (args.Count == 1)
+        {
+            if (IsDelegateArgument(args[0], method, 0)) pred = EmitExpression(args[0]);
+            else def = EmitExpression(args[0]);
+        }
+        else if (args.Count == 2)
+        {
+            pred = EmitExpression(args[0]);
+            def = EmitExpression(args[1]);
+        }
+        return $"__cs.linq.{runtimeName}({source}, {pred}, {def})";
+    }
+
+    private bool IsDelegateArgument(ExpressionSyntax arg, IMethodSymbol method, int index)
+    {
+        if (arg is LambdaExpressionSyntax or AnonymousMethodExpressionSyntax) return true;
+        ITypeSymbol? argType = _ctx.Model(arg).GetTypeInfo(arg).ConvertedType;
+        if (argType is INamedTypeSymbol nt && (nt.TypeKind == TypeKind.Delegate || nt.Name is "Func" or "Predicate" or "Action" or "Expression")) return true;
+        if (index < method.Parameters.Length)
+        {
+            ITypeSymbol paramType = method.Parameters[index].Type;
+            if (paramType is INamedTypeSymbol pt && (pt.TypeKind == TypeKind.Delegate || pt.Name is "Func" or "Predicate" or "Action" or "Expression")) return true;
+        }
+        return false;
     }
 
     private string EmitBinary(BinaryExpressionSyntax binary)
@@ -1750,7 +2147,7 @@ internal sealed class CSharpEmitter
 
         if (kind == SyntaxKind.AddExpression && IsStringType(leftType) || kind == SyntaxKind.AddExpression && IsStringType(rightType))
         {
-            return $"__cs.cat({EmitExpression(binary.Left)}, {EmitExpression(binary.Right)})";
+            return $"__cs.cat({EmitStringOperand(binary.Left)}, {EmitStringOperand(binary.Right)})";
         }
         if (kind == SyntaxKind.DivideExpression && IsIntegral(leftType) && IsIntegral(rightType))
         {
@@ -1959,6 +2356,16 @@ internal sealed class CSharpEmitter
         return $"({expr})";
     }
 
+    private string EmitStringOperand(ExpressionSyntax expr)
+    {
+        ITypeSymbol? type = _ctx.Model(expr).GetTypeInfo(expr).Type;
+        if (type is INamedTypeSymbol enumType && enumType.TypeKind == TypeKind.Enum && _ctx.IsSourceType(enumType))
+        {
+            return $"__cs.enumName({_ctx.JsName(enumType)}, {EmitExpression(expr)})";
+        }
+        return EmitExpression(expr);
+    }
+
     private string EmitInterpolated(InterpolatedStringExpressionSyntax interpolated)
     {
         var parts = new List<string>();
@@ -1978,7 +2385,7 @@ internal sealed class CSharpEmitter
                 }
                 else
                 {
-                    parts.Add(expr);
+                    parts.Add(EmitStringOperand(interpolation.Expression));
                 }
             }
         }
@@ -2031,12 +2438,16 @@ internal sealed class CSharpEmitter
         INamedTypeSymbol? named = null;
         bool isList = false;
         bool isDictionary = false;
+        bool isHashSet = false;
+        bool isJsonOptions = false;
         if (typeSyntax != null)
         {
             // Fast syntactic path avoids costly semantic queries inside huge data initializers.
             string text = Regex.Replace(typeSyntax.ToString(), @"\s+", string.Empty);
             if (text.StartsWith("List<", StringComparison.Ordinal) || text == "List") isList = true;
             else if (text.StartsWith("Dictionary<", StringComparison.Ordinal) || text == "Dictionary") isDictionary = true;
+            else if (text.StartsWith("HashSet<", StringComparison.Ordinal) || text == "HashSet") isHashSet = true;
+            else if (text is "JsonSerializerOptions" or "System.Text.Json.JsonSerializerOptions") isJsonOptions = true;
             else if (_ctx.SourceTypesBySimpleName.TryGetValue(text, out INamedTypeSymbol? known)) named = known;
             else
             {
@@ -2057,7 +2468,7 @@ internal sealed class CSharpEmitter
                 }
             }
         }
-        if (named == null && !isList && !isDictionary)
+        if (named == null && !isList && !isDictionary && !isHashSet && !isJsonOptions)
         {
             SemanticModel model = _ctx.Model(node);
             ITypeSymbol? type = typeSyntax != null
@@ -2069,9 +2480,70 @@ internal sealed class CSharpEmitter
             string fullName = named.OriginalDefinition.ToDisplayString();
             isList = fullName == "System.Collections.Generic.List<T>" || named.Name == "List";
             isDictionary = named.Name == "Dictionary";
-            if (isList || isDictionary) named = null;
+            isHashSet = fullName == "System.Collections.Generic.HashSet<T>" || named.Name == "HashSet";
+            isJsonOptions = fullName == "System.Text.Json.JsonSerializerOptions";
+            if (isList || isDictionary || isHashSet || isJsonOptions) named = null;
         }
         string full = named != null ? named.OriginalDefinition.ToDisplayString() : string.Empty;
+        if (isJsonOptions || full == "System.Text.Json.JsonSerializerOptions")
+        {
+            if (argumentList != null && argumentList.Arguments.Count > 0)
+            {
+                throw new CompileException($"Unsupported JsonSerializerOptions constructor arguments at line {GetLine(node)}.");
+            }
+            var optionProps = new List<string>();
+            if (initializer != null)
+            {
+                if (initializer.Kind() != SyntaxKind.ObjectInitializerExpression)
+                {
+                    throw Unsupported(initializer, "Unsupported JsonSerializerOptions initializer kind.");
+                }
+                foreach (ExpressionSyntax item in initializer.Expressions)
+                {
+                    if (item is not AssignmentExpressionSyntax assign || assign.Left is not IdentifierNameSyntax propName)
+                    {
+                        throw Unsupported(item, "Only simple property assignments are supported in JsonSerializerOptions initializers.");
+                    }
+                    string name = propName.Identifier.Text;
+                    if (name is not ("WriteIndented" or "PropertyNamingPolicy" or "PropertyNameCaseInsensitive"))
+                    {
+                        throw new CompileException($"Unsupported JsonSerializerOptions property '{name}' at line {GetLine(assign)}. Supported: WriteIndented, PropertyNamingPolicy (JsonNamingPolicy.CamelCase), PropertyNameCaseInsensitive.");
+                    }
+                    optionProps.Add($"{name}: {EmitExpression(assign.Right)}");
+                }
+            }
+            return $"__cs.json.options({{ {string.Join(", ", optionProps)} }})";
+        }
+        if (isHashSet || full == "System.Collections.Generic.HashSet<T>" || named?.Name == "HashSet")
+        {
+            if (initializer != null && initializer.Kind() != SyntaxKind.CollectionInitializerExpression)
+            {
+                throw Unsupported(initializer, "Unsupported HashSet initializer kind.");
+            }
+            var items = new List<string>();
+            if (argumentList != null && argumentList.Arguments.Count > 0)
+            {
+                if (argumentList.Arguments.Count != 1) throw Unsupported(argumentList, "Unsupported HashSet constructor arguments.");
+                if (initializer != null && initializer.Expressions.Count > 0) throw Unsupported(node, "Combining HashSet constructor arguments and collection initializer is not supported yet.");
+                string arg = EmitExpression(argumentList.Arguments[0].Expression);
+                return $"new __cs.HashSet(__cs.linq.toArray({arg}))";
+            }
+            if (initializer != null)
+            {
+                foreach (ExpressionSyntax item in initializer.Expressions)
+                {
+                    if (item is InitializerExpressionSyntax complex)
+                    {
+                        foreach (ExpressionSyntax inner in complex.Expressions) items.Add(EmitExpression(inner));
+                    }
+                    else
+                    {
+                        items.Add(EmitExpression(item));
+                    }
+                }
+            }
+            return $"new __cs.HashSet([{string.Join(", ", items)}])";
+        }
         if (isList || full == "System.Collections.Generic.List<T>" || named?.Name == "List")
         {
             if (initializer != null && initializer.Kind() != SyntaxKind.CollectionInitializerExpression)
@@ -2140,7 +2612,7 @@ internal sealed class CSharpEmitter
         }
         if (!_ctx.IsSourceType(named) && named.TypeKind == TypeKind.Class && named.SpecialType != SpecialType.System_Object)
         {
-            throw new CompileException($"Unsupported object creation 'new {named.ToDisplayString()}' at line {GetLine(node)}. The C# subset supports user classes, exceptions, List<T> and Dictionary<K,V>.");
+            throw new CompileException($"Unsupported object creation 'new {named.ToDisplayString()}' at line {GetLine(node)}. The C# subset supports user classes, exceptions, List<T>, Dictionary<K,V>, HashSet<T> and JsonSerializerOptions.");
         }
         string ctorType = named.TypeKind == TypeKind.Enum ? _ctx.JsName(named) : _ctx.JsName(named);
         string args = argumentList != null ? EmitArguments(argumentList) : string.Empty;
@@ -2431,6 +2903,7 @@ internal sealed class CSharpEmitter
             string defaultFull = namedDefault.OriginalDefinition.ToDisplayString();
             if (defaultFull == "System.DateTime") return "__cs.DateTime.MinValue";
             if (defaultFull == "System.TimeSpan") return "__cs.TimeSpan.Zero";
+            if (defaultFull == "System.Guid") return "__cs.Guid.Empty";
         }
         return type.SpecialType switch
         {

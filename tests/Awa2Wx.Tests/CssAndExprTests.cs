@@ -53,6 +53,21 @@ public sealed class CssAndExprTests
     }
 
     [Fact]
+    public void Maps_wxml_type_selectors_for_browser_preview_only()
+    {
+        string css = "view, text, span, input, scroll-view { box-sizing: border-box; }\n.phone view { display: flex; }\n.phone text { display: block; }\n.phone image { flex-shrink: 0; }\n.hero { background-image: url(hero.png); text-align: center; }\nscroll-view.scroll { overflow: auto; }";
+        string preview = CssTools.ToPreviewCss(css);
+        Assert.Contains("div, span, span, input, div {", preview);
+        Assert.Contains(".phone div { display: flex; }", preview);
+        Assert.Contains(".phone span { display: block; }", preview);
+        Assert.Contains(".phone img { flex-shrink: 0; }", preview);
+        Assert.Contains("background-image: url(hero.png)", preview);
+        Assert.Contains("text-align: center", preview);
+        Assert.Contains("div.scroll { overflow: auto; }", preview);
+        Assert.DoesNotContain("scroll-view", preview);
+    }
+
+    [Fact]
     public void Splits_event_args_at_top_level()
     {
         List<string> args = Expr.SplitArgs("s.id, fn(a, b), 'x, y'");

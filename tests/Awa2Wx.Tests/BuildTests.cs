@@ -254,6 +254,77 @@ public sealed class BuildTests : IDisposable
     }
 
     [Fact]
+    public void Copies_configured_assets_to_miniprogram_and_preview()
+    {
+        string projectDir = Path.Combine(_tempDir, "assets-proj");
+        Directory.CreateDirectory(Path.Combine(projectDir, "pages"));
+        Directory.CreateDirectory(Path.Combine(projectDir, "behavior"));
+        Directory.CreateDirectory(Path.Combine(projectDir, "assets", "icons"));
+        File.WriteAllText(Path.Combine(projectDir, "pages", "Home.awaui"), "<div class=\"root\"><image class=\"logo\" src=\"/assets/icons/pig.svg\" mode=\"aspectFit\" /></div>");
+        File.WriteAllText(Path.Combine(projectDir, "behavior", "home.page.js"), "Page({ data: {} });");
+        File.WriteAllText(Path.Combine(projectDir, "assets", "icons", "pig.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
+        File.WriteAllText(Path.Combine(projectDir, "awa2wx.json"), """
+            {
+              "name": "assets-test",
+              "assets": ["assets"],
+              "pages": [
+                { "name": "home", "markup": "pages/Home.awaui", "behavior": "behavior/home.page.js" }
+              ]
+            }
+            """);
+        string outDir = Path.Combine(_tempDir, "assets-out");
+        BuildResult result = Awa2WxCompiler.Build(projectDir, outDir);
+        Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "assets", "icons", "pig.svg")));
+        Assert.True(File.Exists(Path.Combine(result.PreviewDirectory!, "assets", "icons", "pig.svg")));
+        Assert.Contains("src=\"/assets/icons/pig.svg\"", File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "pages", "home", "home.wxml")));
+
+        File.WriteAllText(Path.Combine(projectDir, "awa2wx.json"), """
+            {
+              "name": "assets-test",
+              "assets": ["../outside"],
+              "pages": [
+                { "name": "home", "markup": "pages/Home.awaui", "behavior": "behavior/home.page.js" }
+              ]
+            }
+            """);
+        var ex = Assert.Throws<CompileException>(() => Awa2WxCompiler.Build(projectDir, Path.Combine(_tempDir, "assets-out2")));
+        Assert.Contains("escapes the project directory", ex.Message);
+    }
+
+    [Fact]
+    public void Builds_pigdesk_sample_with_assets_templates_and_preview_mappings()
+    {
+        string sample = Path.Combine(FindRepoRoot(), "samples", "pigdesk-mini");
+        string outDir = Path.Combine(_tempDir, "pigdesk-out");
+        BuildResult result = Awa2WxCompiler.Build(sample, outDir, "test-appid-not-real");
+
+        Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "pages", "desk", "desk.wxml")));
+        Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "pages", "desk", "desk.wxss")));
+        Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "assets", "desk.svg")));
+        Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "assets", "Dishes", "cover.svg")));
+        Assert.True(File.Exists(Path.Combine(result.PreviewDirectory!, "assets", "desk.svg")));
+        Assert.NotNull(result.CSharp);
+        Assert.Contains("PigDeskMini.DeskPage", result.CSharp!.TypeNames);
+        Assert.Contains("PigDeskMini.Spending", result.CSharp.TypeNames);
+        Assert.Contains("PigDeskMini.AnnualReport", result.CSharp.TypeNames);
+        PageBuildResult page = Assert.Single(result.Pages);
+        Assert.Equal("desk", page.Name);
+        Assert.True(page.Stats.TemplateExpressions > 100);
+        Assert.True(page.Stats.ForEachBlocks >= 10);
+        string wxml = File.ReadAllText(page.WxmlPath);
+        Assert.Contains("bindtap=\"HomeApply\"", wxml);
+        Assert.Contains("data-evt=\"OpenReceiptById\"", wxml);
+        Assert.DoesNotContain("@foreach", wxml);
+        Assert.DoesNotContain("@onclick", wxml);
+        Assert.True(result.MiniProgramBytes < 2 * 1024 * 1024);
+        string previewCss = File.ReadAllText(Path.Combine(result.PreviewDirectory!, "preview.css"));
+        Assert.Contains(".phone div {", previewCss);
+        Assert.DoesNotContain(".phone view {", previewCss);
+        string previewShim = File.ReadAllText(Path.Combine(result.PreviewDirectory!, "wxml-shim.js"));
+        Assert.Contains("domEl = document.createElement('img')", previewShim);
+    }
+
+    [Fact]
     public void Reports_invalid_page_names_and_duplicates()
     {
         string projectDir = Path.Combine(_tempDir, "proj");

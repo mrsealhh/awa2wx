@@ -45,6 +45,7 @@
 | `csharp` | 否 | C# → JS 编译配置：`sources`（相对路径数组）、`output`（模块输出路径，默认 `generated/csharp.js`）；详见 [csharp-subset.md](csharp-subset.md) |
 | `pages` | 是 | 至少 1 个页面；页面 `name` 必须匹配 `^[a-z][a-z0-9-]*$` 且不重复 |
 | `components` | 否 | 自定义组件配置数组（见下方「组件字段 `ComponentConfig`」）；未列出但页面中使用的大写标签会按 `components/<Tag>.awaui` 自动发现，详见 [components.md](components.md) |
+| `assets` | 否 | 静态资源文件/目录的相对路径数组（如 `["assets"]`），原样复制到 `miniprogram/` 与 `preview/` 下相同相对路径，供 `<image src="/assets/...">` 等引用；越界、不存在或覆盖生成文件会报错 |
 
 ### 组件字段 `ComponentConfig`
 

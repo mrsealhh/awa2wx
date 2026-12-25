@@ -200,7 +200,7 @@
 
   function isKnownPreviewTag(tag) {
     return tag === 'view' || tag === 'text' || tag === 'span' || tag === 'input' || tag === 'button'
-      || tag === 'image' || tag === 'scroll-view' || tag === 'block' || tag === 'awa-chart';
+      || tag === 'image' || tag === 'img' || tag === 'scroll-view' || tag === 'block' || tag === 'awa-chart';
   }
 
   // Fallback for custom components that have no preview definition/module: a labeled placeholder.
@@ -516,9 +516,16 @@
       return;
     }
 
-    var domTag = tag === 'view' || tag === 'scroll-view' ? 'div' : tag === 'text' ? 'span' : tag;
+    // HTML parsing turns WXML <image> into <img>, so accept both spellings here.
+    var isImage = tag === 'image' || tag === 'img';
+    var domTag = tag === 'view' || tag === 'scroll-view' ? 'div' : tag === 'text' ? 'span' : isImage ? 'img' : tag;
     var domEl;
     if (domTag === 'input') domEl = document.createElement('input');
+    else if (domTag === 'img') {
+      domEl = document.createElement('img');
+      domEl.alt = '';
+      domEl.style.objectFit = 'contain';
+    }
     else domEl = document.createElement(tag === 'app-icon' ? 'span' : domTag);
 
     var dataset = {};
@@ -548,6 +555,13 @@
         else domEl.setAttribute('value', value == null ? '' : String(value));
       } else if (name === 'src' || name === 'id' || name === 'placeholder' || name === 'type' || name === 'disabled') {
         domEl.setAttribute(name, interpText(raw, scope));
+      } else if (name === 'mode' && isImage) {
+        var fit = raw === 'aspectFill' ? 'cover' : raw === 'aspectFit' ? 'contain' : raw === 'scaleToFill' ? 'fill' : 'none';
+        domEl.style.objectFit = fit;
+      } else if (name === 'scroll-y') {
+        if (raw === 'true' || raw === '') domEl.style.overflowY = 'auto';
+      } else if (name === 'scroll-x') {
+        if (raw === 'true' || raw === '') domEl.style.overflowX = 'auto';
       } else {
         domEl.setAttribute(name, interpText(raw, scope));
       }

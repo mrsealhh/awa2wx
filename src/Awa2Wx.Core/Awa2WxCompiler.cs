@@ -535,6 +535,10 @@ public static class Awa2WxCompiler
             previewPath = previewDir;
         }
 
+        // Copy configured static assets last so generated files cannot be overwritten by accident.
+        string? assetPreviewRoot = previewEnabled && plans.Count > 0 ? previewDir : null;
+        CopyConfiguredAssets(project, projectDir, mpDir, assetPreviewRoot);
+
         long mpBytes = DirectorySize(mpDir);
         long previewBytes = previewPath != null ? DirectorySize(previewPath) : 0;
         string reportPath = Path.Combine(outDir, "REPORT.md");
@@ -935,6 +939,71 @@ public static class Awa2WxCompiler
             }
         }
         return usings.Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    private static void CopyConfiguredAssets(Awa2WxProject project, string projectDir, string miniProgramDir, string? previewDir)
+    {
+        if (project.Assets.Count == 0) return;
+        string root = Path.GetFullPath(projectDir);
+        string prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+        foreach (string raw in project.Assets)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                throw new CompileException("assets entries must not be empty.");
+            }
+            if (Path.IsPathRooted(raw))
+            {
+                throw new CompileException($"assets entry must be a relative path inside the project: '{raw}'.");
+            }
+            string full = Path.GetFullPath(Path.Combine(root, raw));
+            if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new CompileException($"assets entry escapes the project directory: '{raw}'.");
+            }
+            string relFromRoot = Path.GetRelativePath(root, full);
+            if (File.Exists(full))
+            {
+                CopyAssetFile(root, full, relFromRoot, miniProgramDir, previewDir);
+            }
+            else if (Directory.Exists(full))
+            {
+                string[] files = Directory.GetFiles(full, "*", SearchOption.AllDirectories);
+                Array.Sort(files, StringComparer.Ordinal);
+                foreach (string file in files)
+                {
+                    CopyAssetFile(root, file, Path.GetRelativePath(root, file), miniProgramDir, previewDir);
+                }
+            }
+            else
+            {
+                throw new CompileException($"assets entry not found: '{full}'.");
+            }
+        }
+    }
+
+    private static void CopyAssetFile(string projectRoot, string sourceFile, string relFromRoot, string miniProgramDir, string? previewDir)
+    {
+        string targetRel = relFromRoot.Replace('\\', '/');
+        if (targetRel.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(targetRel))
+        {
+            throw new CompileException($"assets file resolves outside the output: '{sourceFile}'.");
+        }
+        WriteCopiedAsset(sourceFile, Path.Combine(miniProgramDir, relFromRoot), targetRel);
+        if (previewDir != null)
+        {
+            WriteCopiedAsset(sourceFile, Path.Combine(previewDir, relFromRoot), targetRel);
+        }
+    }
+
+    private static void WriteCopiedAsset(string sourceFile, string targetFile, string displayRel)
+    {
+        if (File.Exists(targetFile))
+        {
+            throw new CompileException($"assets entry '{displayRel}' collides with a generated file; place static assets under a separate folder such as assets/.");
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(targetFile)!);
+        File.Copy(sourceFile, targetFile, overwrite: false);
     }
 
     private static string ResolveExisting(string projectDir, string relativePath, string label)

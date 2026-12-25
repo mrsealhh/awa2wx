@@ -21,6 +21,8 @@ public sealed class Awa2WxProject
     public CSharpConfig? CSharp { get; set; }
     /// <summary>Optional AwAUI markup settings (imports/global usings applied to captured <c>@code</c> blocks).</summary>
     public MarkupConfig? Markup { get; set; }
+    /// <summary>Optional static asset files/directories (relative to the project) copied verbatim into the mini program and preview roots (e.g. <c>assets</c> with SVG/PNG files).</summary>
+    public List<string> Assets { get; set; } = new();
 
     /// <summary>Absolute project directory (set by <see cref="Load"/>).</summary>
     public string Directory { get; private set; } = string.Empty;
@@ -54,6 +56,7 @@ public sealed class Awa2WxProject
         project.Window ??= new WindowConfig();
         project.Pages ??= new List<PageConfig>();
         project.Components ??= new List<ComponentConfig>();
+        project.Assets ??= new List<string>();
         return project;
     }
 }

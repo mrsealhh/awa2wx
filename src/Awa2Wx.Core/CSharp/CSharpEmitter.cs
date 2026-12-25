@@ -864,7 +864,9 @@ internal sealed class CSharpEmitter
                 {
                     CatchClauseSyntax c = tryStmt.Catches[0];
                     if (c.Filter != null) throw Unsupported(c, "Exception filters are not supported yet.");
-                    string exName = c.Declaration != null ? JsNames.Identifier(c.Declaration.Identifier.Text) : "$ex";
+                    string exName = c.Declaration != null && !string.IsNullOrWhiteSpace(c.Declaration.Identifier.Text)
+                        ? JsNames.Identifier(c.Declaration.Identifier.Text)
+                        : "$ex";
                     Line($"}} catch ({exName}) {{");
                     _indent++;
                     string? previousCatch = _currentCatchVariable;
@@ -1423,6 +1425,10 @@ internal sealed class CSharpEmitter
             "ToUniversalTime", "ToLocalTime",
             "ToString", "ToShortDateString", "ToShortTimeString", "ToLongDateString", "ToLongTimeString", "CompareTo", "Equals",
         },
+        ["System.Guid"] = new(StringComparer.Ordinal)
+        {
+            "ToString", "Equals", "CompareTo",
+        },
         ["System.TimeSpan"] = new(StringComparer.Ordinal)
         {
             "Days", "Hours", "Minutes", "Seconds", "Milliseconds", "Ticks", "TotalDays", "TotalHours", "TotalMinutes", "TotalSeconds", "TotalMilliseconds",
@@ -1510,6 +1516,10 @@ internal sealed class CSharpEmitter
             return args.Count == 1
                 ? $"__cs.emit(this, {emitName})"
                 : $"__cs.emit(this, {emitName}, {EmitExpression(args[1])})";
+        }
+        if (method.Name == "Invalidate" && containingFull == "AwAUI.UI.Component")
+        {
+            return "__cs.invalidate(this)";
         }
         if (containingFull == "System.Threading.Tasks.Task")
         {
@@ -1605,6 +1615,12 @@ internal sealed class CSharpEmitter
                 }
             }
             if (containingFull == "System.DateTime") return EmitDateTimeStatic(invocation, method, args);
+            if (containingFull == "System.Guid")
+            {
+                if (method.Name == "NewGuid" && args.Count == 0) return "__cs.Guid.NewGuid()";
+                if (method.Name == "Parse" && args.Count == 1) return $"__cs.Guid.Parse({EmitExpression(args[0])})";
+                throw new CompileException($"Unsupported BCL static member 'System.Guid.{method.Name}' at line {GetLine(invocation)}. Supported: NewGuid, Parse, TryParse, Empty.");
+            }
             if (containingFull == "System.TimeSpan") return EmitTimeSpanStatic(invocation, method, args);
             if (containingFull == "System.Text.RegularExpressions.Regex") return EmitRegexStatic(invocation, method, args);
             if (containingFull == "System.Guid") return EmitGuidStatic(invocation, method, args);
@@ -1668,6 +1684,12 @@ internal sealed class CSharpEmitter
             if (invokedReceiver == null) throw Unsupported(invocation, "Unsupported BCL instance receiver form.");
             if (method.Name == "ToString")
             {
+                if (containingFull == "System.Guid")
+                {
+                    return args.Count > 0
+                        ? $"__cs.Guid.ToString({invokedReceiver}, {EmitExpression(args[0])})"
+                        : $"__cs.Guid.ToString({invokedReceiver})";
+                }
                 if (containingFull is "System.DateTime" or "System.TimeSpan")
                 {
                     // Keep the format argument; drop IFormatProvider (not needed by the runtime).
@@ -1683,6 +1705,14 @@ internal sealed class CSharpEmitter
                     return $"{invokedReceiver}.ToString()";
                 }
                 return $"{invokedReceiver}.ToString({ArgsText()})";
+            }
+            if (containingFull == "System.Guid" && method.Name == "Equals" && args.Count == 1)
+            {
+                return $"__cs.Guid.Equals({invokedReceiver}, {EmitExpression(args[0])})";
+            }
+            if (containingFull == "System.Guid" && method.Name == "CompareTo" && args.Count == 1)
+            {
+                return $"__cs.Guid.Compare({invokedReceiver}, {EmitExpression(args[0])})";
             }
             return $"{invokedReceiver}.{JsNames.Identifier(method.Name)}({ArgsText()})";
         }
@@ -2444,6 +2474,12 @@ internal sealed class CSharpEmitter
         {
             // Fast syntactic path avoids costly semantic queries inside huge data initializers.
             string text = Regex.Replace(typeSyntax.ToString(), @"\s+", string.Empty);
+            if (text is "Guid" or "System.Guid")
+            {
+                if (argumentList == null || argumentList.Arguments.Count == 0) return "__cs.Guid.Empty";
+                if (argumentList.Arguments.Count == 1) return $"__cs.Guid.Parse({EmitExpression(argumentList.Arguments[0].Expression)})";
+                throw new CompileException($"Unsupported Guid constructor at line {GetLine(node)}.");
+            }
             if (text.StartsWith("List<", StringComparison.Ordinal) || text == "List") isList = true;
             else if (text.StartsWith("Dictionary<", StringComparison.Ordinal) || text == "Dictionary") isDictionary = true;
             else if (text.StartsWith("HashSet<", StringComparison.Ordinal) || text == "HashSet") isHashSet = true;
@@ -2605,6 +2641,11 @@ internal sealed class CSharpEmitter
             return $"new __cs.Dictionary([{string.Join(", ", entries)}])";
         }
         if (named == null) throw Unsupported(node, "Could not determine the constructed type.");
+        if (!_ctx.IsSourceType(named) && named.OriginalDefinition.ToDisplayString() == "System.Guid")
+        {
+            string gArgs = argumentList != null ? EmitArguments(argumentList) : string.Empty;
+            return gArgs.Length == 0 ? "__cs.Guid.Empty" : $"__cs.Guid.Parse({gArgs})";
+        }
         if (!_ctx.IsSourceType(named) && IsExceptionType(named))
         {
             string exArgs = argumentList != null ? EmitArguments(argumentList) : string.Empty;

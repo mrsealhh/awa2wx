@@ -265,6 +265,14 @@ public static class CssTools
     public static string ToPreviewCss(string wxss)
     {
         // WXSS uses the page type selector; the browser preview maps it to body.
-        return Regex.Replace(wxss, @"(?<![-\w.#])page(?=\s*[,{])", "body");
+        string preview = Regex.Replace(wxss, @"(?<![-\w.#])page(?=\s*[,{])", "body");
+        // The preview shim renders WXML components as standard HTML (view->div, text->span,
+        // image->img, scroll-view->div). Map component type selectors too so CSS that styles
+        // view/text/image (common in AwAUI-migrated stylesheets) applies to the preview DOM.
+        preview = Regex.Replace(preview, @"(?<![-\w.#])scroll-view(?=\s*[,{.:>])", "div");
+        preview = Regex.Replace(preview, @"(?<![-\w.#])view(?=\s*[,{.:>])", "div");
+        preview = Regex.Replace(preview, @"(?<![-\w.#])text(?=\s*[,{.:>])", "span");
+        preview = Regex.Replace(preview, @"(?<![-\w.#])image(?=\s*[,{.:>])", "img");
+        return preview;
     }
 }

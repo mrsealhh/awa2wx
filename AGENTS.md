@@ -70,6 +70,7 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 | `samples/notes-mini/` | `@code` C# 组件示例（`Notes.awaui` 内嵌 C# + 模板表达式） | 模板 lowering 回归 |
 | `samples/chart-mini/` | Canvas 2D 图表示例：`ChartPage.cs` + `ChartModels.cs` + `<Chart>`（柱状/折线/饼图）→ `awa-chart` 组件；`verify.js` 执行组件与渲染器 | `<Chart>` 属性/`awa2wx-canvas.js` 回归 |
 | `samples/component-mini/` | 自定义组件 M2 示例：`components/StatBadge.awaui`（含 `<slot>`）、`FilterChip.awaui`（自动发现）+ `pages/Home.awaui`（slot child、`() => OnPick('stat')`、`() => _ = RefreshAsync()`）+ `logic/HomePage.cs`（`partial`）；`verify.js` 覆盖静态 WXML、组件 `createComponent` 运行、事件包装与预览有状态 smoke | `usingComponents`/props/slot/事件 lambda/有状态预览回归 |
+| `samples/pigdesk-mini/` | **PigDesk（猪事办）手机版完整移植**：`pages/Desk.awaui` 单页五页签/弹层 + `logic/PigModels.cs`、`logic/DeskPage.cs` + 46 个 SVG 资源（`assets` 配置）；`verify.js` 回归选餐/记账/账本/计时/睡眠/养成/设置/持久化 | 模板 lowering/资产复制/定时刷新/`Guid`/本地时间回归 |
 | `samples/todo-mini/` | 最小 C# 组件示例（`TodoPage.cs` + `TodoModels.cs`） | C# 子集示例 |
 | `samples/hello-mini/` | 最小 JS starter（无 C#） | `awa2wx init` 产物 |
 | `tools/snapshot-to-cs/snapshot_to_csharp.py` | AwaLens 快照 JS/JSON → 强类型 C# 数据 | 重新生成 `SnapshotData.cs` |
@@ -148,7 +149,7 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 
 ## 7. 验证清单（提交前）
 
-- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（100 tests + 6 samples + Node 回归）
+- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（全部 tests + 7 samples + Node 回归）
 - [ ] 新增语言/语法特性有失败用例（验证不支持的报错）与成功用例
 - [ ] 涉及 UI 输出时检查 `artifacts/sample/REPORT.md` 包体变化，保持主包 < 2MB
 - [ ] 涉及模板/CSS/事件时更新对应 docs（`supported-subset.md` / `configuration.md` / `csharp-subset.md`）

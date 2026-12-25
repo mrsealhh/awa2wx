@@ -1,0 +1,32 @@
+{
+  "name": "pigdesk-mini",
+  "appId": "touristappid",
+  "preview": true,
+  "window": {
+    "navigationBarTitleText": "猪事办 · PigDesk",
+    "navigationBarBackgroundColor": "#203559",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#15233a",
+    "backgroundTextStyle": "light"
+  },
+  "assets": [
+    "assets"
+  ],
+  "csharp": {
+    "sources": [
+      "logic/PigModels.cs",
+      "logic/DeskPage.cs"
+    ],
+    "output": "generated/csharp.js"
+  },
+  "pages": [
+    {
+      "name": "desk",
+      "title": "猪事办 · PigDesk",
+      "markup": "pages/Desk.awaui",
+      "component": "PigDeskMini.DeskPage",
+      "csharpTemplates": true,
+      "pageWxss": "styles/desk.wxss"
+    }
+  ]
+}

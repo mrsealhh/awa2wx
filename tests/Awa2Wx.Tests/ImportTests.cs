@@ -62,6 +62,7 @@ public sealed class ImportTests : IDisposable
             "    [State] int _counter = 2;\n" +
             "    void Inc() => Counter++;\n" +
             "}\n");
+        Write(src, "_Imports.awaui", "@using System.Linq\n@using System.Collections.Generic\n");
         Write(src, "HomePage.cs",
             "namespace Demo;\n\n" +
             "public class HomePage\n" +
@@ -137,6 +138,8 @@ public sealed class ImportTests : IDisposable
         Assert.Contains("\"component\": \"Demo.Pages.CodePage\"", config);
         Assert.Contains("\"behavior\": \"behavior/about.page.js\"", config);
         Assert.Contains("\"styleSheet\": \"styles/app.css\"", config);
+        Assert.Contains("\"markup\"", config);
+        Assert.Contains("components/_Imports.awaui", config);
         Assert.DoesNotContain("\"legacy\"", config);
 
         string report = File.ReadAllText(Path.Combine(outDir, "IMPORT_REPORT.md"));

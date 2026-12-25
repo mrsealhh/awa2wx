@@ -55,7 +55,9 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 | `src/Awa2Wx.Core/Scaffolding.cs` | `awa2wx init` starter 模板（JS 模式与 `--csharp` 组件模式） | 修改 starter 后同步 `samples/hello-mini` 可重生成 |
 | `src/Awa2Wx.Core/IconLibrary.cs` | CSS mask 图标集（base64 SVG） | `Templates` 通过 `app.wxss` 输出 |
 | `src/Awa2Wx.Core/ProjectAudit.cs` | `awa2wx analyze` 审计 | — |
-| `src/Awa2Wx.Cli/Program.cs` | `init/build/dev/serve/analyze` 命令 | 命令参数 |
+| `src/Awa2Wx.Core/Import/ProjectImporter.cs` | `awa2wx import`：有界扫描、页面/样式/C# 筛选、组件绑定/JS 占位、骨架生成、构建尝试 | 筛选规则、页面预检、配置写出 |
+| `src/Awa2Wx.Core/Import/ImportReport.cs` | `IMPORT_REPORT.md` + `import-manifest.json` 模型与报告生成 | Gap → Issue 映射、blocker 明细 |
+| `src/Awa2Wx.Cli/Program.cs` | `init/build/dev/serve/import/analyze` 命令 | 命令参数 |
 | `src/Awa2Wx.Cli/PreviewServer.cs` | `TcpListener` 静态预览服务器（无管理员依赖） | 开发用途 |
 | `samples/awalens-mini/` | **旗舰示例**：C# 控制器 `logic/OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs`；无 JS behavior/runtime/data | 页面绑定范式 |
 | `samples/todo-mini/` | 最小 C# 组件示例（`TodoPage.cs` + `TodoModels.cs`） | C# 子集示例 |
@@ -65,6 +67,7 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 | `docs/csharp-subset.md` | **C# 子集支持范围、差异、限制（扩展 C# 前必读）** | — |
 | `docs/supported-subset.md` | `.awaui` 语法子集与 CSS 抽取规则 | — |
 | `docs/configuration.md` | `awa2wx.json` 配置规范 | — |
+| `docs/import.md` | `awa2wx import` 用法、自动化范围与 gap 映射 | — |
 | `docs/architecture.md` | 数据流、各层设计、扩展点 | — |
 | `docs/roadmap.md` | 已完成/下一步/非目标 | — |
 
@@ -95,6 +98,7 @@ awa2wx.json
 - `.awaui`: `div/span/text/input/scroll-view/image/button`、`@if/else if/else`、`@foreach`、`@key`、`@expr`/`@(expr)`、`@onclick/@oninput/...`、`<AppIcon>`；模板表达式目前是 **JS 兼容子集**（单引号字符串、`.length` 等），不是 Roslyn 语义编译。
 - C# 子集：class/struct/record/static class/enum；字段/自动属性/计算属性/构造/方法（含 C# 12 primary constructor）/继承与 `override`/局部函数/方法组；if/for/foreach/while/do/switch（自动 `break`）/try-catch/throw（异常构造映射 `Error`，`ex.Message`→`.message`，`throw;` 重抛）；`?.`/`?[]`、`switch` 表达式与模式匹配（常量/关系/属性/类型/声明/`var`/`not`/`and`/`or`/`_`）、record `with`、nullable `.HasValue/.Value`、字符串插值/格式化、lambda、LINQ 子集、`List<T>`（含 capacity 构造）/`Dictionary<K,V>`、`async/await`、`Task.Delay/FromResult/CompletedTask/WhenAll`、`Wx.*` 桥（`ShowToast/ShowLoading/HideLoading/SetStorage/GetStorage/RemoveStorage/SetClipboard/GetClipboard/VibrateShort/ShowModal/Request`）。
 - 生命周期：`OnLoad(options)`（query 参数传入）、`OnShow`、`OnReady`、`OnHide`、`OnUnload`；异步方法在首个 `await` 前写入的状态会立即 flush 到页面，resolve 后再 sync。
+- `awa2wx import`（v0.6）：从已有 AwAUI 项目生成可构建骨架 + `IMPORT_REPORT.md` + `import-manifest.json`，如实列出 `@code`/模板表达式/图表/`Platform` 等 blocker 与自动构建结果（见 `docs/import.md`）。
 - 不支持（**必须明确抛 `CompileException`**）：`@code`/模板 C# 语义化、方法重载、泛型方法/泛型类型、`ref/out`/`out var`、外部基类、`DateTime/Regex/JSON/StringBuilder`、元组、范围 `..`、`typeof`、`throw` 表达式、record 值相等/`ToString` 合成。
 
 **非目标（不要尝试）**
@@ -129,7 +133,7 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 
 ## 7. 验证清单（提交前）
 
-- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（42 tests + 3 samples + Node）
+- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（46 tests + 3 samples + Node）
 - [ ] 新增语言/语法特性有失败用例（验证不支持的报错）与成功用例
 - [ ] 涉及 UI 输出时检查 `artifacts/sample/REPORT.md` 包体变化，保持主包 < 2MB
 - [ ] 涉及模板/CSS/事件时更新对应 docs（`supported-subset.md` / `configuration.md` / `csharp-subset.md`）
@@ -149,6 +153,7 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 
 - [README.md](README.md) 快速开始与示例
 - [docs/configuration.md](docs/configuration.md) `awa2wx.json` / 样式与组件契约
+- [docs/import.md](docs/import.md) `awa2wx import` 导入已有 AwAUI 项目与差距报告
 - [docs/supported-subset.md](docs/supported-subset.md) `.awaui` 子集与 CSS 规则
 - [docs/csharp-subset.md](docs/csharp-subset.md) C# → JS 子集、差异、异步与 `Wx` 桥
 - [docs/architecture.md](docs/architecture.md) 架构与设计决策

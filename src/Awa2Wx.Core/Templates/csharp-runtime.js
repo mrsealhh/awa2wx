@@ -677,22 +677,65 @@
       return undefined;
     };
 
-    function lifecycle(upper, lower) {
-      config[lower] = function (options) {
-        var fn = typeof component[upper] === 'function' ? component[upper] : (typeof component[lower] === 'function' ? component[lower] : null);
-        if (fn) {
-          var args = lower === 'onLoad' ? [options === undefined ? {} : options] : (lower === 'onShow' ? [options === undefined ? {} : options] : []);
-          return invokeComponent(this, component, fn, args);
-        }
-        syncPage(this, component);
-        return undefined;
-      };
+    var awaMounted = false;
+    function findLifecycle(upper, lower) {
+      if (typeof component[upper] === 'function') return component[upper];
+      if (typeof component[lower] === 'function') return component[lower];
+      return null;
     }
-    lifecycle('OnLoad', 'onLoad');
-    lifecycle('OnShow', 'onShow');
-    lifecycle('OnReady', 'onReady');
-    lifecycle('OnHide', 'onHide');
-    lifecycle('OnUnload', 'onUnload');
+    config.onLoad = function (options) {
+      var page = this;
+      var args = [options === undefined ? {} : options];
+      var fn = findLifecycle('OnLoad', 'onLoad');
+      if (fn) return invokeComponent(page, component, fn, args);
+      if (typeof component.OnMount === 'function') {
+        awaMounted = true;
+        return invokeComponent(page, component, component.OnMount, []);
+      }
+      syncPage(page, component);
+      return undefined;
+    };
+    config.onShow = function (options) {
+      var page = this;
+      var fn = findLifecycle('OnShow', 'onShow');
+      if (fn) return invokeComponent(page, component, fn, [options === undefined ? {} : options]);
+      syncPage(page, component);
+      return undefined;
+    };
+    config.onReady = function () {
+      var page = this;
+      var results = [];
+      if (!awaMounted && typeof component.OnMount === 'function') {
+        awaMounted = true;
+        results.push(invokeComponent(page, component, component.OnMount, []));
+      }
+      var fn = findLifecycle('OnReady', 'onReady');
+      if (fn) results.push(invokeComponent(page, component, fn, []));
+      if (results.length === 0) {
+        syncPage(page, component);
+        return undefined;
+      }
+      return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));
+    };
+    config.onHide = function () {
+      var page = this;
+      var fn = findLifecycle('OnHide', 'onHide');
+      if (fn) return invokeComponent(page, component, fn, []);
+      syncPage(page, component);
+      return undefined;
+    };
+    config.onUnload = function () {
+      var page = this;
+      var results = [];
+      var fn = findLifecycle('OnUnload', 'onUnload');
+      if (fn) results.push(invokeComponent(page, component, fn, []));
+      if (typeof component.OnUnmount === 'function') results.push(invokeComponent(page, component, component.OnUnmount, []));
+      if (results.length === 0) {
+        syncPage(page, component);
+        return undefined;
+      }
+      return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));
+    };
     return config;
   }
 

@@ -62,7 +62,7 @@ public static class CSharpTranspiler
             trees.Add(tree);
         }
 
-        SyntaxTree preludeTree = CSharpSyntaxTree.ParseText(PreludeSource, parseOptions, PreludePath, Encoding.UTF8);
+        SyntaxTree preludeTree = CSharpSyntaxTree.ParseText(PreludeSource + "\n" + AwauiPrelude.Source, parseOptions, PreludePath, Encoding.UTF8);
         var compilationTrees = new List<SyntaxTree>(trees) { preludeTree };
         CSharpCompilation compilation = CSharpCompilation.Create(
             "Awa2WxUserCode",
@@ -100,14 +100,22 @@ public static class CSharpTranspiler
         // JS name allocation + conflict detection.
         foreach (INamedTypeSymbol type in ctx.SourceTypes)
         {
-            string jsName = JsNames.Identifier(type.Name);
+            string jsBase = type.Name;
+            if (type.ContainingType != null)
+            {
+                var parts = new List<string>();
+                for (INamedTypeSymbol? t = type; t != null; t = t.ContainingType) parts.Insert(0, t.Name);
+                jsBase = string.Join("_", parts);
+            }
+            string jsName = JsNames.Identifier(jsBase);
             if (ctx.JsNamesBySimple.TryGetValue(jsName, out INamedTypeSymbol? existing) && !SymbolEqualityComparer.Default.Equals(existing, type))
             {
-                throw new CompileException($"C# types '{existing.ToDisplayString()}' and '{type.ToDisplayString()}' share the simple name '{type.Name}'. Rename one of them (namespaces are flattened in JS).");
+                throw new CompileException($"C# types '{existing.ToDisplayString()}' and '{type.ToDisplayString()}' share the JS name '{jsBase}'. Rename one of them (namespaces are flattened in JS).");
             }
             ctx.JsNamesBySimple[jsName] = type;
             ctx.TypeJsNames[type] = jsName;
-            ctx.SourceTypesBySimpleName[type.Name] = type;
+            ctx.SourceTypesBySimpleName.TryAdd(type.Name, type);
+            if (type.ContainingType != null) ctx.SourceTypesBySimpleName.TryAdd(jsBase, type);
         }
 
         ValidateBaseTypes(ctx);
@@ -140,22 +148,7 @@ public static class CSharpTranspiler
         {
             SemanticModel model = ctx.Models[typeDecl.SyntaxTree];
             if (model.GetDeclaredSymbol(typeDecl) is not INamedTypeSymbol symbol) return;
-            if (symbol.ContainingType != null)
-            {
-                throw new CompileException($"Nested type '{symbol.ToDisplayString()}' is not supported yet (line {GetLine(typeDecl)}).");
-            }
-            if (symbol.TypeKind is TypeKind.Class or TypeKind.Struct or TypeKind.Enum)
-            {
-                if (!ctx.SourceTypes.Contains(symbol, SymbolEqualityComparer.Default)) ctx.SourceTypes.Add(symbol);
-            }
-            else if (symbol.TypeKind == TypeKind.Interface)
-            {
-                // Interfaces carry no runtime code in the current subset; ignore.
-            }
-            else
-            {
-                throw new CompileException($"Type kind '{symbol.TypeKind}' ('{symbol.Name}') is not supported yet.");
-            }
+            AddTypeSymbol(symbol, ctx);
             return;
         }
         if (member is DelegateDeclarationSyntax)
@@ -169,6 +162,25 @@ public static class CSharpTranspiler
         }
     }
 
+    private static void AddTypeSymbol(INamedTypeSymbol symbol, TranspileContext ctx)
+    {
+        if (symbol.TypeKind == TypeKind.Interface)
+        {
+            // Interfaces carry no runtime code in the current subset; ignore (including nested).
+            return;
+        }
+        if (symbol.TypeKind is not (TypeKind.Class or TypeKind.Struct or TypeKind.Enum))
+        {
+            throw new CompileException($"Type kind '{symbol.TypeKind}' ('{symbol.Name}') is not supported yet.");
+        }
+        // Emit nested types before their containing type so static initializers can reference them.
+        foreach (INamedTypeSymbol nested in symbol.GetTypeMembers())
+        {
+            AddTypeSymbol(nested, ctx);
+        }
+        if (!ctx.SourceTypes.Contains(symbol, SymbolEqualityComparer.Default)) ctx.SourceTypes.Add(symbol);
+    }
+
     private static void ValidateBaseTypes(TranspileContext ctx)
     {
         foreach (INamedTypeSymbol type in ctx.SourceTypes)
@@ -178,9 +190,11 @@ public static class CSharpTranspiler
             if (baseType == null) continue;
             string full = baseType.ToDisplayString();
             if (baseType.SpecialType == SpecialType.System_Object || full == "System.ValueType") continue;
+            // AwAUI compatibility base: semantics only, no JS extends (runtime maps lifecycle methods by name).
+            if (full is "AwAUI.UI.Component" or "AwaUI.UI.Component") continue;
             if (!ctx.SourceTypes.Contains(baseType, SymbolEqualityComparer.Default))
             {
-                throw new CompileException($"Type '{type.ToDisplayString()}' inherits external base type '{full}', which is not supported yet. Only classes defined in the compiled sources can be inherited.");
+                throw new CompileException($"Type '{type.ToDisplayString()}' inherits external base type '{full}', which is not supported yet. Only classes defined in the compiled sources (or AwAUI.UI.Component in @code) can be inherited.");
             }
         }
     }
@@ -248,11 +262,12 @@ public static class CSharpTranspiler
             if (!ctx.SourceTypes.Contains(t, SymbolEqualityComparer.Default)) break;
             foreach (IMethodSymbol method in t.GetMembers().OfType<IMethodSymbol>())
             {
-                if (method.MethodKind != MethodKind.Ordinary || method.DeclaredAccessibility != Accessibility.Public || method.IsStatic || method.IsGenericMethod || method.IsImplicitlyDeclared)
+                if (method.MethodKind != MethodKind.Ordinary || method.IsGenericMethod || method.IsImplicitlyDeclared)
                 {
                     continue;
                 }
                 if (method.Name is "ToString" or "Equals" or "GetHashCode" or "GetType" or "Finalize") continue;
+                if (method.Name.StartsWith("__", StringComparison.Ordinal)) continue;
                 if (method.Parameters.Any(p => p.RefKind != RefKind.None)) continue;
                 if (overriddenByDerived.Contains(method)) continue;
                 if (method.IsOverride)
@@ -267,7 +282,9 @@ public static class CSharpTranspiler
                 {
                     overloads[method.Name] = overloads.TryGetValue(method.Name, out int c) ? c + 1 : 1;
                 }
-                if (seen.Add(method.Name))
+                // All instance methods (including private @code handlers and protected lifecycle hooks)
+                // are addressable from WXML bindings / createPage wrappers; static methods are not page handlers.
+                if (!method.IsStatic && seen.Add(method.Name))
                 {
                     into.Add(new CSharpMethodMetadata(
                         JsNames.Identifier(method.Name),
@@ -333,8 +350,13 @@ public static class CSharpTranspiler
     private static string FormatDiagnostic(Microsoft.CodeAnalysis.Diagnostic diagnostic)
     {
         FileLinePositionSpan span = diagnostic.Location.GetMappedLineSpan();
-        string where = span.IsValid ? $"{span.Path}({span.StartLinePosition.Line + 1},{span.StartLinePosition.Character + 1})" : "unknown";
-        return $"{where}: {diagnostic.GetMessage()} [{diagnostic.Id}]";
+        bool hidden = !span.IsValid || span.StartLinePosition.Line < 0 || span.StartLinePosition.Line >= 0xFEEFEE;
+        if (hidden)
+        {
+            FileLinePositionSpan raw = diagnostic.Location.GetLineSpan();
+            return $"{raw.Path}({raw.StartLinePosition.Line + 1},{raw.StartLinePosition.Character + 1}): {diagnostic.GetMessage()} [{diagnostic.Id}]";
+        }
+        return $"{span.Path}({span.StartLinePosition.Line + 1},{span.StartLinePosition.Character + 1}): {diagnostic.GetMessage()} [{diagnostic.Id}]";
     }
 
     private static int GetLine(SyntaxNode node) => node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;

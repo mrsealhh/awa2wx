@@ -86,7 +86,35 @@ internal sealed class CSharpEmitter
 
     private static CompileException Unsupported(SyntaxNode node, string message)
     {
-        return new CompileException($"Unsupported C# construct ({node.Kind()}) at line {node.GetLocation().GetLineSpan().StartLinePosition.Line + 1}: {message}");
+        return new CompileException($"Unsupported C# construct ({node.Kind()}) at {Where(node)}: {message}");
+    }
+
+    private static bool TryGetMappedLocation(SyntaxNode node, out string path, out int line)
+    {
+        FileLinePositionSpan span = node.GetLocation().GetMappedLineSpan();
+        if (span.IsValid && span.StartLinePosition.Line >= 0 && span.StartLinePosition.Line < 0xFEEFEE)
+        {
+            path = span.Path ?? string.Empty;
+            line = span.StartLinePosition.Line + 1;
+            return true;
+        }
+        FileLinePositionSpan raw = node.GetLocation().GetLineSpan();
+        path = raw.Path ?? string.Empty;
+        line = raw.IsValid ? raw.StartLinePosition.Line + 1 : 0;
+        return raw.IsValid;
+    }
+
+    private static string Where(SyntaxNode node)
+    {
+        if (TryGetMappedLocation(node, out string path, out int line))
+        {
+            if (!string.IsNullOrEmpty(path) && path.EndsWith(".awaui", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"{path}:{line}";
+            }
+            return $"line {line}";
+        }
+        return "unknown location";
     }
 
     private void EmitType(INamedTypeSymbol type)
@@ -134,6 +162,8 @@ internal sealed class CSharpEmitter
                 case PropertyDeclarationSyntax:
                 case MethodDeclarationSyntax:
                 case ConstructorDeclarationSyntax:
+                case BaseTypeDeclarationSyntax:
+                case DelegateDeclarationSyntax:
                     break;
                 default:
                     throw Unsupported(member, $"Type member '{member.Kind()}' is not supported yet.");
@@ -998,7 +1028,7 @@ internal sealed class CSharpEmitter
         return JsNames.Identifier(symbol.Name);
     }
 
-    private static int GetLine(SyntaxNode node) => node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+    private static int GetLine(SyntaxNode node) => TryGetMappedLocation(node, out _, out int line) ? line : 0;
 
     private string EmitMemberAccess(MemberAccessExpressionSyntax member)
     {
@@ -1214,6 +1244,15 @@ internal sealed class CSharpEmitter
             return argsTextCache;
         }
         string? containingFull = containing?.ToDisplayString();
+
+        // Calls into external stub bases (e.g. AwAUI.UI.Component.OnMount) are no-ops in JS:
+        // the runtime maps lifecycle method names directly on the component.
+        if (invocation.Expression is MemberAccessExpressionSyntax baseAccess
+            && baseAccess.Expression is BaseExpressionSyntax
+            && (containing == null || !_ctx.IsSourceType(containing)))
+        {
+            return "undefined";
+        }
 
         if (containingFull == "System.Threading.Tasks.Task")
         {

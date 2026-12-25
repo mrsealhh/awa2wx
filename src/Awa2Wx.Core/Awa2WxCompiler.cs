@@ -55,20 +55,53 @@ public static class Awa2WxCompiler
         }
         bool previewEnabled = previewOverride ?? project.Preview;
 
-        // Optional C# sources -> JS module (restricted C# subset, see docs/csharp-subset.md).
-        CSharpCompileResult? csharpResult = null;
-        string? csharpModuleRel = null;
-        const string csharpRuntimeRel = "runtime/awa2wx-runtime.js";
-        string? csharpRuntimeSource = null;
-        if (project.CSharp != null && project.CSharp.Sources.Count > 0)
+        // Pre-read all markup documents so @code blocks can be synthesized before C# compilation.
+        var markupDocs = new Dictionary<string, AwauiDocument>(StringComparer.Ordinal);
+        var markupPaths = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (PageConfig page in project.Pages)
         {
-            string outputRel = NormalizeModulePath(project.CSharp.Output, "csharp.output");
-            var csharpSources = new List<CSharpSourceFile>();
+            string markupFile = ResolveExisting(projectDir, page.Markup, $"page '{page.Name}' markup");
+            markupPaths[page.Name] = markupFile;
+            markupDocs[page.Name] = AwauiParser.ParseDocument(File.ReadAllText(markupFile, Encoding.UTF8));
+        }
+
+        // C# sources -> JS module: project csharp.sources + @code blocks captured from .awaui files.
+        var csharpSources = new List<CSharpSourceFile>();
+        if (project.CSharp != null)
+        {
             foreach (string sourceRel in project.CSharp.Sources)
             {
                 string full = ResolveExisting(projectDir, sourceRel, "csharp source");
                 csharpSources.Add(new CSharpSourceFile(sourceRel, File.ReadAllText(full, Encoding.UTF8)));
             }
+        }
+        List<string> projectUsings = CollectMarkupUsings(project, projectDir, markupPaths);
+        foreach (PageConfig page in project.Pages)
+        {
+            AwauiDocument doc = markupDocs[page.Name];
+            if (doc.CodeBlocks.Count == 0) continue;
+            if (string.IsNullOrWhiteSpace(page.Component))
+            {
+                if (!string.IsNullOrWhiteSpace(page.Behavior))
+                {
+                    throw new CompileException($"Page '{page.Name}' markup contains @code blocks but configures a JS 'behavior'. Remove @code, or configure 'component' instead of 'behavior'.");
+                }
+                if (string.IsNullOrWhiteSpace(doc.Namespace))
+                {
+                    throw new CompileException($"Page '{page.Name}' markup contains @code blocks without @namespace. Add '@namespace Your.Namespace' to the markup or set 'component' in awa2wx.json.");
+                }
+                page.Component = doc.Namespace!.Trim() + "." + Path.GetFileNameWithoutExtension(page.Markup);
+            }
+            csharpSources.AddRange(MarkupCSharpSynthesizer.Synthesize(doc, page.Component!, page.Markup, projectUsings));
+        }
+
+        CSharpCompileResult? csharpResult = null;
+        string? csharpModuleRel = null;
+        const string csharpRuntimeRel = "runtime/awa2wx-runtime.js";
+        string? csharpRuntimeSource = null;
+        if (csharpSources.Count > 0)
+        {
+            string outputRel = NormalizeModulePath(project.CSharp?.Output ?? "generated/csharp.js", "csharp.output");
             string runtimeRequire = ComputeRequirePath(outputRel, csharpRuntimeRel);
             csharpResult = CSharpTranspiler.Compile(csharpSources, new CSharpTranspileOptions { RuntimeRequire = runtimeRequire });
             csharpModuleRel = outputRel;
@@ -117,14 +150,12 @@ public static class Awa2WxCompiler
         string? globalStyleSource = null;
         foreach (PageConfig page in project.Pages)
         {
-            string markupPath = ResolveExisting(projectDir, page.Markup, $"page '{page.Name}' markup");
             string? runtimePath = string.IsNullOrWhiteSpace(page.Runtime) ? null : ResolveExisting(projectDir, page.Runtime, $"page '{page.Name}' runtime");
             string? styleSheetPath = page.StyleSheet == null ? null : ResolveExisting(projectDir, page.StyleSheet, $"page '{page.Name}' styleSheet");
             string? pageWxssPath = page.PageWxss == null ? null : ResolveExisting(projectDir, page.PageWxss, $"page '{page.Name}' pageWxss");
             string? dataPath = page.Data == null ? null : ResolveExisting(projectDir, page.Data, $"page '{page.Name}' data");
 
-            string markup = File.ReadAllText(markupPath, Encoding.UTF8);
-            List<MarkupNode> ast = AwauiParser.Parse(markup);
+            List<MarkupNode> ast = markupDocs[page.Name].Nodes;
             var stats = new CompileStats();
             foreach (string extra in page.ExtraClasses)
             {
@@ -383,6 +414,50 @@ public static class Awa2WxCompiler
             "Page(__rt.createPage(__component));\n";
     }
 
+    private static List<string> CollectMarkupUsings(Awa2WxProject project, string projectDir, Dictionary<string, string> markupPaths)
+    {
+        var usings = new List<string>();
+        void Add(string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) usings.Add(value!.Trim());
+        }
+        if (project.CSharp != null)
+        {
+            foreach (string u in project.CSharp.Usings) Add(u);
+        }
+        var importedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (project.Markup != null)
+        {
+            foreach (string importRel in project.Markup.Imports)
+            {
+                string full = ResolveExisting(projectDir, importRel, "markup import");
+                if (!importedFiles.Add(full)) continue;
+                foreach (string u in AwauiParser.ParseDocument(File.ReadAllText(full, Encoding.UTF8)).Usings) Add(u);
+            }
+        }
+        // Auto-discover AwAUI-style _Imports.awaui next to a page or in its parent folders.
+        string rootFull = Path.GetFullPath(projectDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        foreach (string markupPath in markupPaths.Values)
+        {
+            DirectoryInfo? dir = new FileInfo(markupPath).Directory;
+            while (dir != null)
+            {
+                string candidate = Path.Combine(dir.FullName, "_Imports.awaui");
+                if (File.Exists(candidate) && importedFiles.Add(candidate))
+                {
+                    foreach (string u in AwauiParser.ParseDocument(File.ReadAllText(candidate, Encoding.UTF8)).Usings) Add(u);
+                    break;
+                }
+                if (string.Equals(dir.FullName.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), rootFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+                dir = dir.Parent;
+            }
+        }
+        return usings.Distinct(StringComparer.Ordinal).ToList();
+    }
+
     private static string ResolveExisting(string projectDir, string relativePath, string label)
     {
         if (string.IsNullOrWhiteSpace(relativePath))
@@ -632,7 +707,9 @@ public static class Awa2WxCompiler
         sb.AppendLine($"- Browser preview: {(result.PreviewDirectory != null ? $"`{result.PreviewDirectory}` ({result.PreviewBytes / 1024.0:0.0} KB)" : "disabled")}");
         if (result.CSharp != null)
         {
-            sb.AppendLine($"- C# -> JS: {project.CSharp!.Sources.Count} source file(s), {result.CSharp.Types.Count} type(s) -> `{result.CSharpModulePath}` ({Encoding.UTF8.GetByteCount(result.CSharp.Code)} B); runtime `runtime/awa2wx-runtime.js`");
+            int csharpSourceCount = project.CSharp?.Sources.Count ?? 0;
+            string markupNote = csharpSourceCount == 0 ? " + @code blocks from markup" : " (+ @code blocks from markup)";
+            sb.AppendLine($"- C# -> JS: {csharpSourceCount} source file(s){markupNote}, {result.CSharp.Types.Count} type(s) -> `{result.CSharpModulePath}` ({Encoding.UTF8.GetByteCount(result.CSharp.Code)} B); runtime `runtime/awa2wx-runtime.js`");
             sb.AppendLine("- C# types: " + string.Join(", ", result.CSharp.Types.Select(t => $"`{t.FullName}` ({t.Kind})")));
         }
         sb.AppendLine();

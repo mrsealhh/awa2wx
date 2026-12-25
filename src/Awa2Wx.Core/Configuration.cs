@@ -17,6 +17,8 @@ public sealed class Awa2WxProject
     public List<PageConfig> Pages { get; set; } = new();
     /// <summary>Optional C# sources to compile to a JS module (experimental restricted transpiler).</summary>
     public CSharpConfig? CSharp { get; set; }
+    /// <summary>Optional AwAUI markup settings (imports/global usings applied to captured <c>@code</c> blocks).</summary>
+    public MarkupConfig? Markup { get; set; }
 
     /// <summary>Absolute project directory (set by <see cref="Load"/>).</summary>
     public string Directory { get; private set; } = string.Empty;
@@ -91,4 +93,12 @@ public sealed class CSharpConfig
     public List<string> Sources { get; set; } = new();
     /// <summary>Generated module path relative to the miniprogram root. Default: generated/csharp.js.</summary>
     public string Output { get; set; } = "generated/csharp.js";
+    /// <summary>Extra namespace imports added to every synthesized <c>@code</c> source.</summary>
+    public List<string> Usings { get; set; } = new();
+}
+
+public sealed class MarkupConfig
+{
+    /// <summary>AwAUI <c>_Imports.awaui</c>-style files whose <c>@using</c> directives apply to captured <c>@code</c> blocks.</summary>
+    public List<string> Imports { get; set; } = new();
 }

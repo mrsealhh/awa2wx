@@ -11,6 +11,8 @@
 - `<Chart Data="..." Height="220" Kind="bar|line|pie|donut" ShowLegend="true" @ontap="OnTap" />` -> generated `awa-chart` Canvas 2D component + `runtime/awa2wx-canvas.js` + browser preview canvas.
 - Custom components M2: `components/<Tag>.awaui` auto-discovery or `awa2wx.json.components`, `components/<kebab>/*` output + `usingComponents`, props/`TriggerEvent`/`createComponent` lifecycle, slot/children (default + named), component event lambdas (`__evt_cN`), stateful browser preview (preview instances persist across parent setData).
 - `awa2wx.json.assets`: static asset files/directories copied verbatim into miniprogram and preview roots.
+- Config DX: `schema/awa2wx.schema.json` (draft 2020-12, supports `"$schema"`); unknown top-level/nested config keys emit path + did-you-mean `ConfigWarning`s (shown in `BuildResult.ConfigWarnings`, `REPORT.md`, CLI) unless `--strict` / `Load(dir, strict: true)` / `Build(..., strict: true)` turns them into `CompileException`.
+- CLI machine-readable output: `awa2wx analyze --json` (version/summary/files[]: elements, ifs, foreaches, events/eventsByType, codeBlocks, tags/customTags/classNames, csharpExpressions/helperCalls, migrationEstimate/Notes) and `awa2wx inspect <projectDir> [--json]` (resolved config summary).
 - `awa2wx import <sourceDir> --out <targetDir>` scaffolds an awa2wx project + `IMPORT_REPORT.md` + `import-manifest.json` with honest gap mapping.
 
 ## Entry points
@@ -28,8 +30,10 @@
 - Roadmap: https://github.com/mrsealhh/awa2wx/blob/main/docs/roadmap.md
 
 ## Key commands
-- Verify everything (105 tests + 7 samples + Node regressions): `./scripts/verify.ps1` (Windows) or `sh scripts/verify.sh`
-- Build sample: `dotnet run --project src/Awa2Wx.Cli -- build samples/notes-mini --out artifacts/notes`
+- Verify everything (111 tests + 7 samples + Node regressions): `./scripts/verify.ps1` (Windows) or `sh scripts/verify.sh`
+- Build sample: `dotnet run --project src/Awa2Wx.Cli -- build samples/notes-mini --out artifacts/notes` (`--strict` rejects config warnings)
+- Analyze markup: `dotnet run --project src/Awa2Wx.Cli -- analyze --json page.awaui`
+- Inspect config: `dotnet run --project src/Awa2Wx.Cli -- inspect samples/awalens-mini --json`
 - Import project: `dotnet run --project src/Awa2Wx.Cli -- import path/to/AwAUIProject --out dist/imported`
 - Local preview: `dotnet run --project src/Awa2Wx.Cli -- dev samples/notes-mini --out dist/notes --port 5173 --open`
 - DevTools automation (optional; local AppID + CLI token required, never committed): `tools/devtools-verify/verify.mjs --scenario awalens|todo|notes|basic`

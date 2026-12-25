@@ -16,6 +16,7 @@
 - **Canvas 2D 图表**：`<Chart Data="..." Height="220" Kind="bar|line|pie|donut" @ontap="OnTap" />` 输出 `<awa-chart>` 组件（`components/awa-chart/` + `runtime/awa2wx-canvas.js`），支持柱状/折线/饼图/环形、图例、DPR、选中 tooltip 与 `usingComponents` 自动接入；预览器同样用 `<canvas>` 绘制。
 - **自定义组件（v0.7 M2）**：`components/<Tag>.awaui`（或 `awa2wx.json` 的 `components`）编译为 `components/<kebab>/<kebab>.{wxml,wxss,js,json}`；页面 `<StatBadge Label="Apple" Count="@Apples" @onpick="OnPick" />` → `<stat-badge label="Apple" count="{{Apples}}" bind:pick="OnPick">`，自动写入 `usingComponents`；C# 属性经 `__props` 生成小程序 `properties`，`TriggerEvent("pick", payload)` → `triggerEvent`，`createComponent()` 映射生命周期/事件。**M2 新增**：组件 `<slot>` / `<slot name="x">` + 父级 children（保留父级作用域，命名 slot 自动 `multipleSlots`）；组件事件零参 lambda / 带参调用（`@onpick="() => OnPick('stat')"`、`() => _ = AsyncCall()`）降为 `__evt_cN()` 包装；浏览器预览真实渲染组件 WXML（props/slots/嵌套组件/生命周期/`triggerEvent`，实例状态跨父级 `setData` 持久化）；外部组件可配 `csharpTemplates`（见 [docs/components.md](docs/components.md)）。
 - **页面自动绑定**：配置 `component` 后，C# 的 `public` 可读成员 → 视图 data，`public` 方法 → 事件方法，自动 `setData` diff，无需手写 JS behavior。
+- **配置与 CLI DX**：`schema/awa2wx.schema.json`（draft 2020-12，支持 `"$schema"` 编辑器校验）；未知字段给出带 JSON 路径与拼写建议的警告（`BuildResult.ConfigWarnings`、`REPORT.md`、`--strict` 严格模式）；`analyze --json` 与 `inspect --json` 提供机器可读输出。
 - **真实示例**：`samples/awalens-mini` 与 `samples/todo-mini` **均无手写 JS behavior**，已在微信开发者工具模拟器验证 0 异常。
 
 ## 快速开始
@@ -46,8 +47,12 @@ dotnet run --project src/Awa2Wx.Cli -- dev my-app --port 5174 --open
 # 托管已有构建产物（零依赖静态服务器）
 dotnet run --project src/Awa2Wx.Cli -- serve dist/awalens-mini --port 5173
 
-# 静态审计任意 .awaui（迁移工作量评估）
+# 静态审计任意 .awaui（迁移工作量评估；--json 输出机器可读结构）
 dotnet run --project src/Awa2Wx.Cli -- analyze path/to/MainView.awaui
+dotnet run --project src/Awa2Wx.Cli -- analyze --json path/to/MainView.awaui
+
+# 查看解析后的项目配置摘要（--json 供 AI/工具使用）
+dotnet run --project src/Awa2Wx.Cli -- inspect my-app --json
 
 # 从已有 AwAUI 项目生成 awa2wx 骨架 + 差距报告（IMPORT_REPORT.md）
 dotnet run --project src/Awa2Wx.Cli -- import path/to/AwAUIProject --out my-imported-app
@@ -68,11 +73,12 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | --- | --- |
 | `scripts/verify.ps1 \| sh` | 本地/CI 共用一键验证 |
 | `awa2wx init <dir> [--name <n>] [--csharp]` | 生成最小可运行 starter（JS 或 C# 组件模式） |
-| `awa2wx build <projectDir> [--out <dir>] [--appid <id>] [--no-preview]` | 编译产出 `miniprogram/` + `preview/` + `REPORT.md` |
-| `awa2wx dev <projectDir> [--port 5173] [--open]` | 构建并启动本地预览服务器 |
+| `awa2wx build <projectDir> [--out <dir>] [--appid <id>] [--no-preview] [--strict]` | 编译产出 `miniprogram/` + `preview/` + `REPORT.md`；`--strict` 把配置警告视为错误 |
+| `awa2wx dev <projectDir> [--port 5173] [--open] [--strict]` | 构建并启动本地预览服务器 |
 | `awa2wx serve <buildOutDir> [--port 5173] [--open]` | 托管已有预览 |
 | `awa2wx import <sourceDir> --out <targetDir> [--name <n>] [--force]` | 扫描已有 AwAUI 项目，生成骨架 + `IMPORT_REPORT.md` + `import-manifest.json`（如实记录 blocker 与构建状态） |
-| `awa2wx analyze <file.awaui...>` | 输出元素/指令/事件/迁移成本审计 |
+| `awa2wx analyze [--json] <file.awaui...>` | 输出元素/指令/事件/迁移成本审计；`--json` 输出含 `summary` 与逐文件统计的结构化结果 |
+| `awa2wx inspect <projectDir> [--json]` | 打印解析后的 `awa2wx.json` 摘要（页面/组件/C#/资源/配置警告） |
 
 ## 示例
 
@@ -94,7 +100,7 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | --- | --- |
 | **AI / Agent 协作入口** | **[AGENTS.md](AGENTS.md)** |
 | 导入已有 AwAUI 项目（`awa2wx import`） | [docs/import.md](docs/import.md) |
-| 配置 `awa2wx.json` | [docs/configuration.md](docs/configuration.md) |
+| 配置 `awa2wx.json`（含 [JSON Schema](schema/awa2wx.schema.json)、配置警告与 `--strict`） | [docs/configuration.md](docs/configuration.md) |
 | 自定义组件（配置/自动发现/props/事件/slot/有状态预览/限制） | [docs/components.md](docs/components.md) |
 | `.awaui` 支持语法 | [docs/supported-subset.md](docs/supported-subset.md) |
 | C# → JS 支持范围与差异 | [docs/csharp-subset.md](docs/csharp-subset.md) |

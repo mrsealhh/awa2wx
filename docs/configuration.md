@@ -2,6 +2,20 @@
 
 每个被编译的目录需要一个 `awa2wx.json`，所有文件路径都相对于该目录，**必须是项目目录内的相对路径**（绝对路径或 `..` 越界会被拒绝）。
 
+## JSON Schema 与编辑器校验
+
+仓库提供 [schema/awa2wx.schema.json](../schema/awa2wx.schema.json)（JSON Schema draft 2020-12），覆盖 `awa2wx.json` 全部字段及嵌套对象（`window` / `pages` / `components` / `csharp` / `markup` / `assets`），附带类型、默认值、命名 `pattern` 与枚举约束。
+
+在配置中加入 `$schema` 即可在 VS Code 等支持 JSON Schema 的编辑器中获得补全、悬浮说明与校验（编译器忽略 `$schema`，不会产生警告）：
+
+```json
+{
+  "$schema": "./schema/awa2wx.schema.json"
+}
+```
+
+> 相对路径按项目目录调整；也可以填仓库内 schema 的 URL 或本地绝对路径。
+
 ```json
 {
   "name": "awalens-mini",
@@ -38,14 +52,25 @@
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
-| `name` | 是 | 项目名；用于默认输出目录 `dist/<name>` 与 `project.config.json` 的 `projectname`。仅允许字母、数字、`.`、`_`、`-` |
+| `$schema` | 否 | JSON Schema 引用（编辑器补全/校验用）；编译器忽略，不产生警告 |
+| `name` | 是 | 项目名；用于默认输出目录 `dist/<name>` 与 `project.config.json` 的 `projectname`。仅允许字母、数字、`.`、`_`、`-`（Schema `pattern`: `^[A-Za-z0-9][A-Za-z0-9._-]*$`） |
 | `appId` | 否 | 写入 `project.config.json`；默认 `touristappid`。CLI 可用 `--appid` 覆盖；微信开发者工具 CLI 需要有效测试 AppID |
 | `preview` | 否 | 是否生成浏览器预览，默认 `true`；CLI `--no-preview` 可覆盖 |
 | `window` | 否 | 写入 `app.json` 的 `window` 配置；缺省值见 `WindowConfig` |
-| `csharp` | 否 | C# → JS 编译配置：`sources`（相对路径数组）、`output`（模块输出路径，默认 `generated/csharp.js`）；详见 [csharp-subset.md](csharp-subset.md) |
+| `csharp` | 否 | C# → JS 编译配置：`sources`、`output`、`usings`（见下表）；详见 [csharp-subset.md](csharp-subset.md) |
+| `markup` | 否 | AwAUI 标记设置：`imports`（见下表） |
 | `pages` | 是 | 至少 1 个页面；页面 `name` 必须匹配 `^[a-z][a-z0-9-]*$` 且不重复 |
 | `components` | 否 | 自定义组件配置数组（见下方「组件字段 `ComponentConfig`」）；未列出但页面中使用的大写标签会按 `components/<Tag>.awaui` 自动发现，详见 [components.md](components.md) |
 | `assets` | 否 | 静态资源文件/目录的相对路径数组（如 `["assets"]`），原样复制到 `miniprogram/` 与 `preview/` 下相同相对路径，供 `<image src="/assets/...">` 等引用；越界、不存在或覆盖生成文件会报错 |
+
+### `csharp` / `markup` 字段
+
+| 对象 | 字段 | 说明 |
+| --- | --- | --- |
+| `csharp` | `sources` | C# 源文件相对路径数组；`csharp` 存在但 `sources` 为空时会产生配置警告 |
+| `csharp` | `output` | 生成模块相对 `miniprogram/` 的路径，默认 `generated/csharp.js`，必须以 `.js` 结尾 |
+| `csharp` | `usings` | 追加到所有 `@code` 合成源的 `using` 命名空间数组 |
+| `markup` | `imports` | `_Imports.awaui` 风格文件数组，其 `@using` 应用到捕获的 `@code` 块 |
 
 ### 组件字段 `ComponentConfig`
 
@@ -137,14 +162,23 @@ JS 模式仍可用，但 v0.4 起推荐使用 C# `component` 模式。awa2wx **�
 
 预览器会用内置 CommonJS loader 把页面 JS、data/runtime 以及 C# 模式的 `generated/csharp.js`、`runtime/awa2wx-runtime.js` 一起打包进 `preview/modules.js`。
 
+## 配置诊断与严格模式
+
+- **未知字段默认只是警告**：顶层、`window`、`pages[i]`、`components[i]`、`csharp`、`markup` 中出现未识别字段时，加载/构建继续，但会记录带 JSON 路径与近似拼写建议的警告，例如 `pages[0].markupx: Unknown property 'markupx'. Did you mean 'markup'?`。`$schema` 是已知字段，静默接受。
+- **语义警告**：配置了 `csharp` 但 `csharp.sources` 为空数组时给出 `csharp.sources` 警告（非严格模式下不阻止构建）。
+- **警告展示**：`BuildResult.ConfigWarnings`（`ConfigWarning.Path` / `Message`）；`REPORT.md` 在存在警告时输出 `## Config warnings` 章节；CLI `build`/`dev` 在控制台打印 `config warning: ...`。
+- **严格模式**：`awa2wx build/dev ... --strict`，或核心 API `Awa2WxProject.Load(dir, strict: true)` / `Awa2WxCompiler.Build(..., strict: true)`，把所有配置警告汇总为 `CompileException`（列出每条路径与信息），在写盘前失败。不加 `--strict` 时旧配置与未知字段保持向后兼容。
+
 ## CLI
 
 ```text
 awa2wx init <dir> [--name <project-name>] [--csharp]
-awa2wx build <projectDir> [--out <dir>] [--appid <wx...|touristappid>] [--no-preview]
-awa2wx dev <projectDir> [--out <dir>] [--appid <...>] [--port 5173] [--open]
+awa2wx build <projectDir> [--out <dir>] [--appid <wx...|touristappid>] [--no-preview] [--strict]
+awa2wx dev <projectDir> [--out <dir>] [--appid <...>] [--port 5173] [--open] [--strict]
 awa2wx serve <buildOutputDir> [--port 5173] [--open]
-awa2wx analyze <file.awaui> [more.awaui ...]
+awa2wx import <sourceDir> --out <targetDir> [--name <project-name>] [--force]
+awa2wx analyze [--json] <file.awaui> [more.awaui ...]
+awa2wx inspect <projectDir> [--json]
 awa2wx version | help
 ```
 
@@ -152,4 +186,7 @@ awa2wx version | help
 - 生成时只清理输出目录里的 `miniprogram/` 与 `preview/`，保留输出目录中的其他文件（如 `screenshots/`）。
 - 多页面工程的预览输出为 `preview/<page>/index.html` 加索引页 `preview/index.html`；单页工程仍在 `preview/index.html`。
 - `dev` = `build`（强制生成预览）+ `serve`；`serve` 使用零依赖 `TcpListener` 静态服务器（仅监听 `127.0.0.1`，开发用途）。
+- `--strict`（`build`/`dev`）把配置警告（未知字段、空 `csharp.sources` 等）当作错误并返回非零退出码。
+- `analyze --json` 输出 `{ version, summary, files[] }`：每个文件含 `path / lines / elements / ifs / foreaches / fors / events / eventsByType / codeBlocks / keys / interpolations / csharpExpressions / helperCalls / lambdas / storeReferences / lensTextReferences / tags / customTags / classNames / migrationEstimate / migrationNotes`；`summary` 为跨文件汇总（含 `files`、累计计数与聚合 `tags / eventsByType / customTags / classNames`）。不加 `--json` 时保持原人类可读输出。
+- `inspect <projectDir> [--json]` 只解析 `awa2wx.json` 并打印解析后的项目摘要（`name / appId / window / pages / components / csharp / markup / assets / warnings`），不编译；`--json` 便于 AI/工具读取。
 - 构建失败返回非零退出码；用户输入错误抛 `CompileException` 并在 stderr 输出清晰原因。

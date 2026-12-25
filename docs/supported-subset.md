@@ -90,7 +90,7 @@ __event: function (e) {
 
 ## 7. CSS 抽取（`styleSheet`）
 
-- 全局 Token：`:root` 与 `.lens-root` → `page, .lens-root`；`.lens-root.dark` 原样保留。写入 `app.wxss`。
+- 全局 Token：**所有只包含 `--*` 自定义属性声明的顶层规则**都会写入 `app.wxss`；`:root` 会改写成 `page`，其他选择器（`.lens-root`、`.lens-root.dark`、`.root.dark` 等）原样保留。
 - 页内共享规则：按生成 WXML 中的 class + `extraClasses` 过滤顶层规则；只保留至少一个选择器命中的规则；跳过 `::-webkit-*`、`:root`、`html/body` 开头的选择器；忽略 `@media`、`@container`、`@supports` 等嵌套块；跳过 `@import`、`@theme`。
 - 被保留规则中 `animation` / `animation-name` 引用的 `@keyframes` 会被复制。
 - `pageWxss` 中的手写覆盖（移动端布局、`mp-*` 类、`sticky`、表格滚动等）原样追加在抽取规则之后。
@@ -98,10 +98,11 @@ __event: function (e) {
 
 ## 8. 预览器（`preview/`）
 
+- 单页工程输出 `preview/index.html`；多页工程输出 `preview/<page>/index.html` 与索引页 `preview/index.html`。
 - 由 `wxml-shim.js` 在浏览器里解释生成的 WXML 子集：`wx:if/elif/else`、`wx:for`（`wx:for-item` / `wx:for-index`）、`{{expr}}`、`bindtap` / `bindinput`、`data-*`、`<block>`。
-- 通过内置 CommonJS loader 运行生成的 `page.js + data.js + runtime.js`；`Page()` / `setData()` 由 shim 提供，重新渲染 DOM 并保留输入框焦点。
-- 地址栏参数可注入初始状态：`?sample=saas`、`?tab=table`、`?dark=1`（参数本身由示例 behavior 解释，shim 只负责派发对应的 Page 方法）。
-- 预览只覆盖第一页面；它不是小程序运行时，不保证覆盖所有 WXML/WXSS 行为。
+- 通过内置 CommonJS loader 运行生成的 `page.js + data.js + runtime.js`（data/runtime 可缺省）；`Page()` / `setData()` 由 shim 提供，重新渲染 DOM 并保留输入框焦点。
+- 地址栏参数可注入初始状态：`?sample=saas`、`?tab=table`、`?dark=1`（参数本身由页面 behavior 解释，shim 只负责派发对应的 Page 方法）。
+- `awa2wx dev` / `awa2wx serve` 可启动零依赖本地服务器托管预览；它不是小程序运行时，不保证覆盖所有 WXML/WXSS 行为。
 
 ## 9. 编译期诊断
 

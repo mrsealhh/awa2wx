@@ -1,0 +1,16 @@
+@* awa2wx starter: edit this .awaui file, or add pages in awa2wx.json. *@
+<div class="@(dark ? 'root dark' : 'root')">
+    <div class="hello">
+        <text class="eyebrow">awa2wx starter</text>
+        <div class="title">@(dark ? '你好，暗色模式' : '你好，小程序')</div>
+        <text class="desc">点击了 @count 次 · 这个页面由 pages/Hello.awaui 编译为 WXML / WXSS / JS。</text>
+        <div class="actions">
+            <div class="btn btn-primary" @onclick="Add">点我 +1</div>
+            <div class="btn" @onclick="ToggleTheme">切换主题</div>
+        </div>
+        @if (count >= 3)
+        {
+            <div class="note">已经点了 @count 次：状态通过 Page.setData 更新，WXML 用 wx:if 条件渲染。</div>
+        }
+    </div>
+</div>

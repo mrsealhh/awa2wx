@@ -8,11 +8,13 @@
 
 [![CI](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml/badge.svg)](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml)
 
-## 当前状态：v0.1.0（实验性）
+## 当前状态：v0.2.0（实验性）
 
 已通过真实验证：
 
-- **27 个单元测试**（解析器 / WXML 生成 / 表达式校验 / CSS 抽取 / 端到端构建）
+- **29 个单元测试**（解析器 / WXML 生成 / 表达式校验 / CSS 抽取 / 端到端构建 / scaffold / 多页面）
+- **一条命令本地复现**：`./scripts/verify.ps1`（或 `sh scripts/verify.sh`）完成 restore → build → test → pack → 构建两个示例 → Node 逻辑回归
+- **开箱即用的起点**：`awa2wx init my-app` 生成最小可运行项目；`awa2wx dev my-app --open` 构建并本地预览；`awa2wx serve dist --port 5173` 托管已有产物
 - **AwaLens 示例**端到端构建：179 个元素、8 个 `@foreach`、10 个 `@if`、10 个事件、29 个 `<AppIcon>`；小程序源码包约 **187.8 KB**（主包上限 2 MB）
 - **微信开发者工具 `2.02.2611301` 真实模拟器**：`cli preview` 编译成功（CLI 统计 176.6 KB）；自动化点击 Tab、输入「华东」搜索（匹配 174 行）、切换 SaaS 示例与深色主题均通过，控制台 **0 日志 / 0 异常**
 - 模拟器已验证 CSS 变量 / 深色 Token、CSS mask 图标、`position: sticky`、`scroll-view` 横向表格、受控 `input + setData`、`wx:if/wx:elif/wx:else`、`wx:for`
@@ -35,10 +37,20 @@
 - 微信开发者工具（真实模拟器 / 真机预览，可选）
 
 ```powershell
-# 1. 构建示例小程序项目（生成 miniprogram/ + preview/ + REPORT.md）
+# 一键验证（build + test + pack + 构建两个示例 + Node 回归）
+./scripts/verify.ps1          # 或：sh scripts/verify.sh
+
+# 生成示例小程序项目（生成 miniprogram/ + preview/ + REPORT.md）
 dotnet run --project src/Awa2Wx.Cli -- build samples/awalens-mini --out dist/awalens-mini
 
-# 2. 逻辑回归 + 生成代码静态检查
+# 本地预览（自动构建并托管 http://127.0.0.1:5173/）
+./scripts/dev.ps1 -Project samples/awalens-mini -Port 5173 -Open
+
+# 新建自己的最小项目（等价于仓库内置的 samples/hello-mini）
+dotnet run --project src/Awa2Wx.Cli -- init my-app
+dotnet run --project src/Awa2Wx.Cli -- dev my-app --port 5174 --open
+
+# 逻辑回归 + 生成代码静态检查
 node samples/awalens-mini/verify.js dist/awalens-mini/miniprogram
 ```
 
@@ -67,11 +79,11 @@ cli.bat preview --project dist/awalens-mini/miniprogram --token <token>
 
 ```powershell
 dotnet pack Awa2Wx.slnx -c Release -o artifacts/packages
-dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.1.0
+dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.2.0
 awa2wx build samples/awalens-mini --out dist/awalens-mini
 ```
 
-Release 页面同样会提供 `Awa2Wx.Cli.0.1.0.nupkg` 和 `Awa2Wx.Core.0.1.0.nupkg`，下载到同一目录后以上述 `--add-source` 方式安装即可。
+Release 页面同样会提供 `Awa2Wx.Cli.0.2.0.nupkg` 和 `Awa2Wx.Core.0.2.0.nupkg`，下载到同一目录后以上述 `--add-source` 方式安装即可。
 
 ### 分析现有 `.awaui`
 
@@ -124,8 +136,10 @@ awa2wx analyze path/to/MainView.awaui
 | `<AppIcon Name="..." Class="..." />` | ✅ 降级为 CSS mask 图标（内置 40+ 线性图标，源自 Lucide 造型） |
 | CSS：从 AwAUI 风格样式表抽取 `:root` Token + 可达共享规则 + 引用到的 `@keyframes` | ✅ |
 | `@code` / lambda / `Store.*` 等 C# 逻辑 | ❌ 编译期明确报错；行为写在 JS behavior |
-| 自定义组件（除 AppIcon）、Canvas/Charts、多页预览 | ❌ 计划中 |
-| 真机（iOS / Android / Skyline）| ⏳ 尚未验证 |
+| 多页面输出 + 每页独立浏览器预览 | ✅（`preview/<page>/index.html` + 索引页） |
+| `runtime` 配置 | 可选；`awa2wx init` 生成的最小项目无需 runtime/data |
+| 自定义组件（除 AppIcon）、Canvas/Charts | ❌ 计划中 |
+| 真机（iOS / Android / Skyline）| ⏳ 尚未验证（模拟器已通过） |
 
 完整语法与诊断规则见 [docs/supported-subset.md](docs/supported-subset.md)。
 
@@ -150,12 +164,16 @@ miniprogram/（WXML/WXSS/JS/JSON）+ preview/index.html + REPORT.md
 
 ```
 awa2wx/
-├─ src/Awa2Wx.Core/       核心库：解析器、WXML 生成、CSS 抽取、图标库、构建编排、预览生成
-├─ src/Awa2Wx.Cli/        `awa2wx` 命令行与 .NET Tool 打包
-├─ tests/Awa2Wx.Tests/    xUnit 单元 / 端到端测试
-├─ samples/awalens-mini/  基于 AwaLens 的真实示例项目 + 逻辑回归脚本
-├─ docs/                  配置、语法子集、架构、路线图、截图
-└─ .github/workflows/ci.yml
+├─ src/Awa2Wx.Core/           核心库：解析器、WXML 生成、CSS 抽取、图标库、构建编排、脚手架、预览生成
+├─ src/Awa2Wx.Cli/            `awa2wx` 命令行（build / dev / serve / init / analyze）与 .NET Tool 打包
+├─ tests/Awa2Wx.Tests/        xUnit 单元 / 端到端测试（29 个）
+├─ samples/awalens-mini/      基于 AwaLens 的真实示例项目 + 逻辑回归脚本
+├─ samples/hello-mini/        `awa2wx init` 生成的最小 starter（无 runtime / data）
+├─ scripts/                   一键验证 + 本地预览脚本（pwsh / sh）
+├─ tools/devtools-verify/     可选的微信开发者工具自动化验证（miniprogram-automator）
+├─ docs/                      配置、语法子集、架构、路线图、截图
+├─ CONTRIBUTING.md            本地复现、代码地图、贡献方向
+└─ .github/                   CI、Issue / PR 模板
 ```
 
 ## 已知边界
@@ -165,14 +183,19 @@ awa2wx/
 - **自绘能力另立后端**：Charts / DrawingSurface / DataGrid 高频交互需要 Canvas 2D 或 WXWebAssembly 方案。
 - **多页预览仅首屏页面**：小程序工程本身支持多页输出，预览器 v0.1 只预览第一页面。
 
-## 参与演进
+## 社区与参与演进
 
-欢迎以 Issue / PR 参与。路线图见 [docs/roadmap.md](docs/roadmap.md)；提交前请确认：
+awa2wx 要走通生态，需要更多真实页面、组件映射和真机反馈一起进来。可以从这些入口开始：
+
+- 阅读 [CONTRIBUTING.md](CONTRIBUTING.md)：本地复现命令、代码地图、贡献原则与 Good First Issues
+- 提交 [Bug Report](.github/ISSUE_TEMPLATE/bug_report.yml) / [Feature Proposal](.github/ISSUE_TEMPLATE/feature_request.yml)，或直接认领 Issue
+- 真实验证：`tools/devtools-verify/` 提供了可选的微信开发者工具模拟器自动化脚本（见其 [README](tools/devtools-verify/README.md)）
+- 路线图：[docs/roadmap.md](docs/roadmap.md)
+
+提交前请确认：
 
 ```powershell
-dotnet test Awa2Wx.slnx
-dotnet run --project src/Awa2Wx.Cli -- build samples/awalens-mini --out dist/awalens-mini
-node samples/awalens-mini/verify.js dist/awalens-mini/miniprogram
+./scripts/verify.ps1          # 或 sh scripts/verify.sh
 ```
 
 ## 许可与致谢

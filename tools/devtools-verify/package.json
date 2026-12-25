@@ -1,0 +1,14 @@
+{
+  "name": "awa2wx-devtools-verify",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Optional WeChat DevTools simulator verification helper for awa2wx",
+  "scripts": {
+    "verify:basic": "node verify.mjs --scenario basic",
+    "verify:awalens": "node verify.mjs --scenario awalens --out ../../artifacts/devtools"
+  },
+  "dependencies": {
+    "miniprogram-automator": "^0.13.0"
+  }
+}

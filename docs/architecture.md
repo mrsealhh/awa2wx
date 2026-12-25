@@ -13,15 +13,16 @@ awa2wx.json（项目配置）
   ├─ styleSheet  app.css ──► CssTools.Analyze ──► TokensCss + SharedCss + Keyframes
   ├─ pageWxss    *.wxss  ──► 追加在 SharedCss 之后 ──► page.wxss
   ├─ behavior    *.js    ──► 原样复制为 page.js（附加生成头注释）
-  ├─ data        *.js    ──► 复制为 pages/<name>/data.js
-  └─ runtime     *.js    ──► 复制为 runtime/<文件名>
+  ├─ data        *.js    ──► 可选，复制为 pages/<name>/data.js
+  └─ runtime     *.js    ──► 可选，复制为 runtime/<文件名>
         │
         ▼
 Phase 1  全部页面在内存完成解析/生成（失败不留半成品）
 Phase 2  写 miniprogram/：app.json / app.js / app.wxss / project.config.json / sitemap.json
                        + pages/<name>/* + runtime/*
-Phase 3  写 preview/（第一页面）：index.html / preview.css / modules.js / templates.js /
-                                wxml-shim.js / preview-boot.js
+Phase 3  写 preview/：单页 → index.html；多页 → <page>/index.html × N + 索引页
+                    每个预览包含 index.html / preview.css / modules.js / templates.js /
+                    wxml-shim.js / preview-boot.js
 Phase 4  写 REPORT.md + 返回 BuildResult
 ```
 
@@ -38,12 +39,14 @@ src/Awa2Wx.Core/
   CssTools.cs         顶层 CSS 规则解析、Token/共享规则/keyframes 抽取、page→body 预览转换
   IconLibrary.cs      CSS mask 图标集合（base64 SVG，40+ 图标）
   ProjectAudit.cs     .awaui 静态审计（元素/指令/事件/C# 依赖信号），供 CLI analyze 使用
+  Scaffolding.cs      `awa2wx init` 最小 starter 模板
   TemplateAssets.cs   读取内嵌预览模板资源
   Templates/          preview 的内嵌 index.html / preview-boot.js / wxml-shim.js
-  Awa2WxCompiler.cs   配置校验、两阶段构建、预览打包、报告生成
+  Awa2WxCompiler.cs   配置校验、两阶段构建、多页面预览打包、报告生成
 
 src/Awa2Wx.Cli/
-  Program.cs          awa2wx build / analyze / version / help；PackAsTool = awa2wx
+  Program.cs          awa2wx build / dev / serve / init / analyze；PackAsTool = awa2wx
+  PreviewServer.cs    零依赖 TcpListener 静态预览服务器（127.0.0.1 only）
 
 tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、端到端构建测试（27 个）
 
@@ -87,7 +90,7 @@ samples/awalens-mini/
 ### 3.5 CSS 抽取
 
 - `CssTools` 逐字符扫描顶层规则（处理字符串、括号、注释），不依赖第三方 CSS 解析器；它只关心顶层 `规则 { ... }` 与 at-rule 块，不支持嵌套选择器展开（v0.1 限制）。
-- Token 规则（`:root` / `.lens-root` / `.lens-root.dark`）单独抽取；共享规则按 class 命中过滤；`@keyframes` 按动画名引用保留。
+- Token 规则（所有声明都是 CSS 自定义属性的顶层规则，如 `:root` / `.lens-root` / `.root.dark`）单独抽取到 `app.wxss`，`:root` 改写为 `page`；共享规则按 class 命中过滤；`@keyframes` 按动画名引用保留。
 - 为什么不直接复制整份 `app.css`：AwAUI 样式表包含 Tailwind 指令、桌面布局、hover/scrollbar、媒体查询等，直接给 WXSS 会引入无关体积与行为差异；按可达 class 抽取让设计系统可复用且体积可控。
 
 ### 3.6 预览器

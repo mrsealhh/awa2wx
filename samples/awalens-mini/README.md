@@ -3,7 +3,7 @@
 这是 awa2wx 的参考示例项目，源自 [AwaLens](https://github.com/mrsealhh/awa-lens) 的移动端小程序路线验证（分支 `spike/awaui-miniprogram-demo`）。它演示了：
 
 - 真实 `.awaui` 页面（`pages/Overview.awaui`，从 `MainView.awaui` 的 Overview 改编为移动端）→ WXML
-- 真实 `styles/app.css` → 抽取 `:root` / `.lens-root.dark` Token + 113 条可达共享规则 + 引用的 `@keyframes`
+- 真实 `styles/app.css` → 抽取 `:root` / `.lens-root.dark` Token + 115 条可达共享规则 + 引用的 `@keyframes`
 - 移动端 WXSS 覆盖（`styles/overview.wxss`）与 `mp-*` 组件样式
 - 手写页面行为（`behavior/overview.page.js`）与轻量运行时（`runtime/awaui-mp-runtime.js`）
 - 4 个真实示例集（电商订单 / SaaS 订阅 / 城市气温 / 门店流水）的字段画像、自动洞察、质量评分与表格快照（`data/snapshots.js`，由 `AwaLens.Core` 生成）

@@ -13,19 +13,25 @@
 - [x] 微信开发者工具真实模拟器验证（CLI preview 编译 + automator 交互，0 异常）
 - [x] GitHub Actions CI、GitHub Release v0.1.0
 
-## v0.2 — 工程化与多页
+## v0.2 — 工程化与多页（当前版本）
 
 主题：让工具适用于真实项目，而不是单个演示页。
 
+- [x] `awa2wx init` 最小 starter + 仓库内置 `samples/hello-mini`（无 runtime/data 也能跑）
+- [x] `awa2wx dev` / `awa2wx serve` 零依赖本地预览服务器
+- [x] 多页面独立预览（`preview/<page>/index.html` + 索引页）
+- [x] 通用 CSS Token 抽取（所有仅含自定义属性的顶层规则，不再写死 AwAUI 类名）
+- [x] `runtime` 配置可选
+- [x] `scripts/verify.ps1` / `scripts/verify.sh` 本地与 CI 共用一键复现；`scripts/dev.ps1`
+- [x] DevTools 自动化脚本（`tools/devtools-verify/`，可选依赖 `miniprogram-automator`）
+- [x] GitHub Action 产出 `.nupkg` + 示例构建 artifact
+- [x] 社区基础设施：`CONTRIBUTING.md`、Issue / PR 模板、初始 Good First Issues
 - [ ] `awa2wx.json` JSON Schema（`$schema` 支持）+ 配置校验诊断
 - [ ] 行列级诊断（`file:line:col`）、警告分级、`--strict` 模式
 - [ ] 更多标签/属性：`textarea`、`form`、`label`、`swiper`、`picker`、`rich-text`、条件 class 简写
 - [ ] 自定义组件 v0：`usingComponents` 映射 + 模板 partial（`<FilterBar />` 形式保留为小程序组件）
-- [ ] 多页面独立预览 + 路由切换预览；每页自动截图
 - [ ] 多 `styleSheet` 合并/去重；`rpx` 单位转换选项
 - [ ] 从 `data.js` / runtime 自动推导动态 class（弱化 `extraClasses`）
-- [ ] DevTools 自动化脚本（可选依赖 `miniprogram-automator`）：模拟器截图、console 异常断言
-- [ ] GitHub Action 一键构建并产出小程序产物 artifact
 - [ ] NuGet.org 正式发布 `Awa2Wx.Core` / `Awa2Wx.Cli`
 
 ## v0.3 — 受限 C# 前端（Roslyn）

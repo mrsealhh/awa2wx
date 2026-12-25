@@ -30,6 +30,8 @@
 }
 ```
 
+> v0.2 起 `runtime` 与 `data` 均为可选：`awa2wx init` 生成的最小项目只有 `markup / styleSheet / pageWxss / behavior` 也能直接构建和预览。
+
 ## 顶层字段
 
 | 字段 | 必填 | 说明 |
@@ -51,12 +53,12 @@
 | `extraClasses` | 否 | 运行期动态生成、但 WXML 静态扫描不到的 class（如 `insight-card tone-positive`），用于让 CSS 抽取保留对应规则 |
 | `pageWxss` | 否 | 追加到共享规则之后的 WXSS（移动端布局覆盖、`mp-*` 等自有类） |
 | `behavior` | 是 | 页面逻辑 JS（`Page({...})`），原样复制为 `pages/<name>/<name>.js` |
-| `runtime` | 是 | 运行时 JS，复制为 `runtime/<文件名>`；所有页面可共用 |
+| `runtime` | 否 | 运行时 JS，复制为 `runtime/<文件名>`；所有页面可共用 |
 | `data` | 否 | 数据模块，复制为 `pages/<name>/data.js` |
 
 ### 样式抽取规则
 
-1. `styleSheet` 中 `:root` 与 `.lens-root` 的声明块合并生成 `app.wxss` 里的全局 Token（`:root` → `page`）；`.lens-root.dark` 原样保留。
+1. `styleSheet` 中**所有只包含 CSS 自定义属性（`--*`）声明的顶层规则**都会进入 `app.wxss` 作为全局 Token：`:root` 会改写为 `page`，其他选择器（如 `.lens-root`、`.lens-root.dark`、`.root.dark`、`.theme[data-theme="dark"]`）原样保留。
 2. 对每个页面，只保留选择器中包含「WXML 使用到的 class ∪ `extraClasses`」的顶层规则；同时过滤掉 `::-webkit-*`、`@media`、`@import`、`@theme` 等小程序不需要/不支持的顶层块。
 3. 规则中 `animation` 引用到的 `@keyframes` 会被一并保留。
 4. `pageWxss` 位于共享规则之后，可覆盖桌面样式，实现移动端布局。
@@ -81,11 +83,16 @@ awa2wx v0.1 **不解释 JavaScript**，只按约定复制文件；约定如下�
 ## CLI
 
 ```text
+awa2wx init <dir> [--name <project-name>]
 awa2wx build <projectDir> [--out <dir>] [--appid <wx...|touristappid>] [--no-preview]
+awa2wx dev <projectDir> [--out <dir>] [--appid <...>] [--port 5173] [--open]
+awa2wx serve <buildOutputDir> [--port 5173] [--open]
 awa2wx analyze <file.awaui> [more.awaui ...]
 awa2wx version | help
 ```
 
 - `--out` 默认 `./dist/<project name>`；不能与项目目录相同。
 - 生成时只清理输出目录里的 `miniprogram/` 与 `preview/`，保留输出目录中的其他文件（如 `screenshots/`）。
+- 多页面工程的预览输出为 `preview/<page>/index.html` 加索引页 `preview/index.html`；单页工程仍在 `preview/index.html`。
+- `dev` = `build`（强制生成预览）+ `serve`；`serve` 使用零依赖 `TcpListener` 静态服务器（仅监听 `127.0.0.1`，开发用途）。
 - 构建失败返回非零退出码；用户输入错误抛 `CompileException` 并在 stderr 输出清晰原因。

@@ -21,26 +21,24 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Restore
-        run: dotnet restore Awa2Wx.slnx
+      - name: Verify (build + test + pack + samples + node regression)
+        run: bash scripts/verify.sh
 
-      - name: Build
-        run: dotnet build Awa2Wx.slnx -c Release --no-restore
-
-      - name: Test
-        run: dotnet test Awa2Wx.slnx -c Release --no-build --verbosity normal
-
-      - name: Pack
-        run: dotnet pack Awa2Wx.slnx -c Release --no-build -o artifacts/packages
-
-      - name: Build sample mini program
-        run: dotnet run --project src/Awa2Wx.Cli -c Release --no-build -- build samples/awalens-mini --out artifacts/sample
-
-      - name: Verify generated sample
-        run: node samples/awalens-mini/verify.js artifacts/sample/miniprogram
+      - name: Check optional DevTools verifier syntax
+        run: node --check tools/devtools-verify/verify.mjs
 
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:
           name: nupkgs
           path: artifacts/packages/*.nupkg
+
+      - name: Upload sample build
+        uses: actions/upload-artifact@v4
+        with:
+          name: sample-build
+          path: |
+            artifacts/sample/miniprogram
+            artifacts/sample/preview
+            artifacts/sample/REPORT.md
+            artifacts/hello/miniprogram

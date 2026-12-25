@@ -1,0 +1,25 @@
+#!/usr/bin/env sh
+set -eu
+CONFIG="${CONFIGURATION:-Release}"
+SKIP_PACK="${SKIP_PACK:-0}"
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+cd "$ROOT"
+
+echo "==> dotnet restore"
+dotnet restore Awa2Wx.slnx
+echo "==> dotnet build ($CONFIG)"
+dotnet build Awa2Wx.slnx -c "$CONFIG" --no-restore
+echo "==> dotnet test ($CONFIG)"
+dotnet test Awa2Wx.slnx -c "$CONFIG" --no-build
+if [ "$SKIP_PACK" != "1" ]; then
+  echo "==> dotnet pack ($CONFIG)"
+  dotnet pack Awa2Wx.slnx -c "$CONFIG" --no-build -o artifacts/packages
+fi
+echo "==> build samples/awalens-mini"
+dotnet run --project src/Awa2Wx.Cli -c "$CONFIG" --no-build -- build samples/awalens-mini --out artifacts/sample
+echo "==> build samples/hello-mini"
+dotnet run --project src/Awa2Wx.Cli -c "$CONFIG" --no-build -- build samples/hello-mini --out artifacts/hello
+echo "==> node regression"
+node samples/awalens-mini/verify.js artifacts/sample/miniprogram
+node samples/hello-mini/verify.js artifacts/hello/miniprogram
+echo "All checks passed. Sample preview: artifacts/sample/preview/index.html"

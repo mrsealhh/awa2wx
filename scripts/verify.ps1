@@ -1,0 +1,39 @@
+param(
+    [string]$Configuration = "Release",
+    [switch]$SkipPack
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+Push-Location $root
+try {
+    Write-Host "==> dotnet restore"
+    dotnet restore Awa2Wx.slnx
+
+    Write-Host "==> dotnet build ($Configuration)"
+    dotnet build Awa2Wx.slnx -c $Configuration --no-restore
+
+    Write-Host "==> dotnet test ($Configuration)"
+    dotnet test Awa2Wx.slnx -c $Configuration --no-build
+
+    if (-not $SkipPack) {
+        Write-Host "==> dotnet pack ($Configuration)"
+        dotnet pack Awa2Wx.slnx -c $Configuration --no-build -o artifacts/packages
+    }
+
+    Write-Host "==> build samples/awalens-mini"
+    dotnet run --project src/Awa2Wx.Cli -c $Configuration --no-build -- build samples/awalens-mini --out artifacts/sample
+
+    Write-Host "==> build samples/hello-mini"
+    dotnet run --project src/Awa2Wx.Cli -c $Configuration --no-build -- build samples/hello-mini --out artifacts/hello
+
+    Write-Host "==> node regression"
+    node samples/awalens-mini/verify.js artifacts/sample/miniprogram
+    node samples/hello-mini/verify.js artifacts/hello/miniprogram
+
+    Write-Host "All checks passed. Sample preview: artifacts/sample/preview/index.html"
+    Write-Host "Local preview server: dotnet run --project src/Awa2Wx.Cli -c $Configuration --no-build -- serve artifacts/sample --port 5173"
+}
+finally {
+    Pop-Location
+}

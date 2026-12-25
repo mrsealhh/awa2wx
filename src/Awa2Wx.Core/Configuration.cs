@@ -75,7 +75,7 @@ public sealed class PageConfig
     public string? PageWxss { get; set; }
     /// <summary>Page behavior JS file (Page({...})); copied to pages/&lt;name&gt;/&lt;name&gt;.js.</summary>
     public string Behavior { get; set; } = string.Empty;
-    /// <summary>Runtime JS file; copied to runtime/&lt;fileName&gt;. Behavior requires it via ../../runtime/&lt;fileName&gt;.</summary>
+    /// <summary>Optional runtime JS file; copied to runtime/&lt;fileName&gt; so behavior can require it via ../../runtime/&lt;fileName&gt;.</summary>
     public string Runtime { get; set; } = string.Empty;
     /// <summary>Optional data module; copied to pages/&lt;name&gt;/data.js.</summary>
     public string? Data { get; set; }

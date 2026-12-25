@@ -9,6 +9,8 @@ namespace Awa2Wx.Cli;
 
 internal static class Program
 {
+    private const int DefaultPort = 5173;
+
     private static int Main(string[] args)
     {
         try
@@ -23,12 +25,18 @@ internal static class Program
                 Console.WriteLine("awa2wx " + Awa2WxCompiler.Version);
                 return 0;
             }
-            if (args[0] == "build") return RunBuild(args.Skip(1).ToArray());
-            if (args[0] == "analyze") return RunAnalyze(args.Skip(1).ToArray());
-
-            Console.Error.WriteLine($"awa2wx: unknown command '{args[0]}'.");
-            PrintHelp();
-            return 2;
+            switch (args[0])
+            {
+                case "build": return RunBuild(args.Skip(1).ToArray());
+                case "dev": return RunDev(args.Skip(1).ToArray());
+                case "serve": return RunServe(args.Skip(1).ToArray());
+                case "init": return RunInit(args.Skip(1).ToArray());
+                case "analyze": return RunAnalyze(args.Skip(1).ToArray());
+                default:
+                    Console.Error.WriteLine($"awa2wx: unknown command '{args[0]}'.");
+                    PrintHelp();
+                    return 2;
+            }
         }
         catch (CompileException ex)
         {
@@ -77,7 +85,106 @@ internal static class Program
                     return 2;
             }
         }
+        BuildResult result = BuildAndPrint(projectDir, outDir, appId, preview);
+        return 0;
+    }
 
+    private static int RunDev(string[] args)
+    {
+        if (args.Length == 0 || args[0].StartsWith("-", StringComparison.Ordinal))
+        {
+            Console.Error.WriteLine("Usage: awa2wx dev <projectDir> [--out <dir>] [--appid <...>] [--port 5173] [--open]");
+            return 2;
+        }
+        string projectDir = args[0];
+        string? outDir = null;
+        string? appId = null;
+        int port = DefaultPort;
+        bool open = false;
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--out":
+                case "-o":
+                    if (i + 1 >= args.Length) { Console.Error.WriteLine("--out needs a directory."); return 2; }
+                    outDir = args[++i];
+                    break;
+                case "--appid":
+                    if (i + 1 >= args.Length) { Console.Error.WriteLine("--appid needs a value."); return 2; }
+                    appId = args[++i];
+                    break;
+                case "--port":
+                case "-p":
+                    if (i + 1 >= args.Length || !int.TryParse(args[++i], out port)) { Console.Error.WriteLine("--port needs a number."); return 2; }
+                    break;
+                case "--open":
+                    open = true;
+                    break;
+                default:
+                    Console.Error.WriteLine($"Unknown dev option: {args[i]}");
+                    return 2;
+            }
+        }
+        BuildResult result = BuildAndPrint(projectDir, outDir, appId, preview: true);
+        PreviewServer.Serve(result.OutputDirectory, port, open);
+        return 0;
+    }
+
+    private static int RunServe(string[] args)
+    {
+        if (args.Length == 0 || args[0].StartsWith("-", StringComparison.Ordinal))
+        {
+            Console.Error.WriteLine("Usage: awa2wx serve <buildOutputDir> [--port 5173] [--open]");
+            return 2;
+        }
+        string dir = args[0];
+        int port = DefaultPort;
+        bool open = false;
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--port":
+                case "-p":
+                    if (i + 1 >= args.Length || !int.TryParse(args[++i], out port)) { Console.Error.WriteLine("--port needs a number."); return 2; }
+                    break;
+                case "--open":
+                    open = true;
+                    break;
+                default:
+                    Console.Error.WriteLine($"Unknown serve option: {args[i]}");
+                    return 2;
+            }
+        }
+        PreviewServer.Serve(dir, port, open);
+        return 0;
+    }
+
+    private static int RunInit(string[] args)
+    {
+        if (args.Length == 0 || args[0].StartsWith("-", StringComparison.Ordinal))
+        {
+            Console.Error.WriteLine("Usage: awa2wx init <dir> [--name <project-name>]");
+            return 2;
+        }
+        string dir = args[0];
+        string? name = null;
+        for (int i = 1; i < args.Length; i++)
+        {
+            if (args[i] == "--name" && i + 1 < args.Length) name = args[++i];
+            else { Console.Error.WriteLine($"Unknown init option: {args[i]}"); return 2; }
+        }
+        string created = Awa2WxScaffold.Create(dir, name);
+        Console.WriteLine($"awa2wx starter created at: {created}");
+        Console.WriteLine("Next steps:");
+        Console.WriteLine($"  awa2wx dev \"{created}\" --port {DefaultPort} --open");
+        Console.WriteLine($"  awa2wx build \"{created}\" --out \"{Path.Combine(created, "dist")}\" --appid wx你的测试AppID");
+        return 0;
+    }
+
+    private static BuildResult BuildAndPrint(string projectDir, string? outDir, string? appId, bool? preview)
+    {
         BuildResult result = Awa2WxCompiler.Build(projectDir, outDir, appId, preview);
         Console.WriteLine($"awa2wx {Awa2WxCompiler.Version} build OK");
         foreach (PageBuildResult page in result.Pages)
@@ -92,7 +199,7 @@ internal static class Program
             Console.WriteLine($"  preview: {Path.Combine(result.PreviewDirectory, "index.html")}");
         }
         Console.WriteLine($"  report: {result.ReportPath}");
-        return 0;
+        return result;
     }
 
     private static int RunAnalyze(string[] args)
@@ -126,16 +233,25 @@ internal static class Program
             "awa2wx " + Awa2WxCompiler.Version + " — AwaUI .awaui markup subset -> WeChat Mini Program compiler\n" +
             "\n" +
             "Usage:\n" +
+            "  awa2wx init <dir> [--name <project-name>]\n" +
+            "      Create a minimal buildable starter project.\n" +
+            "\n" +
             "  awa2wx build <projectDir> [--out <dir>] [--appid <wx...|touristappid>] [--no-preview]\n" +
-            "      Compile awa2wx.json project into miniprogram/ + preview/ + REPORT.md.\n" +
+            "      Compile awa2wx.json into miniprogram/ + preview/ + REPORT.md.\n" +
             "      Default output: ./dist/<project name>.\n" +
+            "\n" +
+            "  awa2wx dev <projectDir> [--out <dir>] [--appid <...>] [--port 5173] [--open]\n" +
+            "      Build (with preview) and serve the browser preview locally.\n" +
+            "\n" +
+            "  awa2wx serve <buildOutputDir> [--port 5173] [--open]\n" +
+            "      Serve an already built output directory (preview/ or any folder with index.html).\n" +
             "\n" +
             "  awa2wx analyze <file.awaui> [more.awaui ...]\n" +
             "      Print markup audit stats (elements, directives, events, C# dependency signals).\n" +
             "\n" +
             "  awa2wx version | help\n" +
             "\n" +
-            "Project config: awa2wx.json in the project directory (see docs/configuration.md).\n" +
-            "Generate with a real test AppID when calling WeChat DevTools CLI: --appid wx...");
+            "Config: awa2wx.json in the project directory (see docs/configuration.md).\n" +
+            "Use --appid wx... when calling WeChat DevTools CLI with a real test AppID.");
     }
 }

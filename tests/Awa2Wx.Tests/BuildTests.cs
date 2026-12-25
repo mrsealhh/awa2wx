@@ -81,6 +81,67 @@ public sealed class BuildTests : IDisposable
     }
 
     [Fact]
+    public void Scaffold_creates_a_buildable_starter_without_runtime()
+    {
+        string projectDir = Path.Combine(_tempDir, "starter");
+        string created = Awa2WxScaffold.Create(projectDir);
+        Assert.Equal(Path.GetFullPath(projectDir), created);
+        Assert.True(File.Exists(Path.Combine(projectDir, "awa2wx.json")));
+        Assert.True(File.Exists(Path.Combine(projectDir, "pages", "Hello.awaui")));
+        Assert.True(File.Exists(Path.Combine(projectDir, "behavior", "hello.page.js")));
+
+        string outDir = Path.Combine(_tempDir, "starter-out");
+        BuildResult result = Awa2WxCompiler.Build(projectDir, outDir);
+        Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "pages", "hello", "hello.wxml")));
+        Assert.False(Directory.Exists(Path.Combine(result.MiniProgramDirectory, "runtime")), "starter has no runtime");
+        Assert.True(result.PreviewDirectory != null && File.Exists(Path.Combine(result.PreviewDirectory!, "index.html")));
+
+        string wxml = File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "pages", "hello", "hello.wxml"));
+        Assert.Contains("bindtap=\"Add\"", wxml);
+        Assert.Contains("bindtap=\"ToggleTheme\"", wxml);
+        Assert.Contains("wx:if=\"{{count >= 3}}\"", wxml);
+        string appWxss = File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "app.wxss"));
+        Assert.Contains("--paper: #f7f4ee", appWxss);
+        Assert.Contains(".root.dark", appWxss);
+        Assert.Contains(".btn-primary", File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "pages", "hello", "hello.wxss")));
+    }
+
+    [Fact]
+    public void Builds_multiple_pages_with_per_page_previews()
+    {
+        string projectDir = Path.Combine(_tempDir, "multi");
+        Directory.CreateDirectory(projectDir);
+        File.WriteAllText(Path.Combine(projectDir, "a.awaui"), "<div class=\"page\"><text @onclick=\"Go\">A @name</text></div>");
+        File.WriteAllText(Path.Combine(projectDir, "b.awaui"), "<div class=\"page\"><text>B @name</text></div>");
+        File.WriteAllText(Path.Combine(projectDir, "a.js"), "Page({ data: { name: 'a' } });");
+        File.WriteAllText(Path.Combine(projectDir, "b.js"), "Page({ data: { name: 'b' } });");
+        File.WriteAllText(Path.Combine(projectDir, "awa2wx.json"), """
+            {
+              "name": "multi-demo",
+              "preview": true,
+              "pages": [
+                { "name": "a", "title": "Page A", "markup": "a.awaui", "behavior": "a.js" },
+                { "name": "b", "title": "Page B", "markup": "b.awaui", "behavior": "b.js" }
+              ]
+            }
+            """);
+        BuildResult result = Awa2WxCompiler.Build(projectDir, Path.Combine(_tempDir, "multi-out"));
+        Assert.Equal(2, result.Pages.Count);
+        string appJson = File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "app.json"));
+        Assert.Contains("pages/a/a", appJson);
+        Assert.Contains("pages/b/b", appJson);
+        Assert.NotNull(result.PreviewDirectory);
+        Assert.True(File.Exists(Path.Combine(result.PreviewDirectory!, "index.html")));
+        Assert.True(File.Exists(Path.Combine(result.PreviewDirectory!, "a", "index.html")));
+        Assert.True(File.Exists(Path.Combine(result.PreviewDirectory!, "b", "index.html")));
+        string landing = File.ReadAllText(Path.Combine(result.PreviewDirectory!, "index.html"));
+        Assert.Contains("./a/index.html", landing);
+        Assert.Contains("./b/index.html", landing);
+        string boot = File.ReadAllText(Path.Combine(result.PreviewDirectory!, "b", "preview-boot.js"));
+        Assert.Contains("pages/b/b.js", boot);
+    }
+
+    [Fact]
     public void Rejects_output_directory_equal_to_project_directory()
     {
         string sample = Path.Combine(FindRepoRoot(), "samples", "awalens-mini");

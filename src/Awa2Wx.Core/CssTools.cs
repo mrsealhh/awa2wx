@@ -87,7 +87,7 @@ public static class CssTools
         foreach (CssRule rule in rules)
         {
             var selectors = SplitSelectors(rule.Selector);
-            bool isTokenRule = selectors.Any(IsTokenSelector);
+            bool isTokenRule = IsTokenRule(rule.Body);
             if (isTokenRule)
             {
                 tokenRules++;
@@ -95,8 +95,9 @@ public static class CssTools
                 foreach (string sel in selectors)
                 {
                     string s = sel.Trim();
+                    if (s.Length == 0 || s == "*" || s.Contains("::-webkit", StringComparison.Ordinal)) continue;
                     if (s == ":root") transformed.Add("page");
-                    else if (s == ".lens-root" || s == ".lens-root.dark") transformed.Add(s);
+                    else if (!s.StartsWith("html", StringComparison.Ordinal) && !s.StartsWith("body", StringComparison.Ordinal)) transformed.Add(s);
                 }
                 if (transformed.Count > 0)
                 {
@@ -163,10 +164,23 @@ public static class CssTools
         };
     }
 
-    private static bool IsTokenSelector(string selector)
+    /// <summary>
+    /// A token rule is a top-level rule whose declarations are all CSS custom properties
+    /// (e.g. <c>:root { --paper: ... }</c> or <c>.theme.dark { --paper: ... }</c>).
+    /// These blocks are global design tokens and are emitted into app.wxss.
+    /// </summary>
+    private static bool IsTokenRule(string body)
     {
-        string s = selector.Trim();
-        return s == ":root" || s == ".lens-root" || s == ".lens-root.dark";
+        bool any = false;
+        foreach (string declaration in body.Split(';'))
+        {
+            string trimmed = declaration.Trim();
+            if (trimmed.Length == 0) continue;
+            any = true;
+            if (!trimmed.StartsWith("--", StringComparison.Ordinal)) return false;
+            if (trimmed.IndexOf(':') < 0) return false;
+        }
+        return any;
     }
 
     private static List<string> SplitSelectors(string selectorList)

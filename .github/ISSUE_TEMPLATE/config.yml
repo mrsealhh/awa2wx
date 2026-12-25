@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: awa-lens 原始路线验证 Demo
+    url: https://github.com/mrsealhh/awa-lens/tree/spike/awaui-miniprogram-demo
+    about: 早期验证脚手架与浏览器/DevTools 截图

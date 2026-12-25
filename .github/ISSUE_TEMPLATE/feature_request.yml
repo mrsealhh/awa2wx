@@ -1,0 +1,39 @@
+name: Feature / ecosystem proposal
+description: Propose a compiler feature, component mapping, Canvas bridge, or community work
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题
+      description: 现在哪里做不到？希望覆盖什么场景？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      description: 语法/配置/生成结果示例，或参考的框架/实现
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 所属方向
+      options:
+        - 语法解析 / 表达式
+        - WXML / 组件映射
+        - CSS / 设计 Token
+        - 预览器 / 本地开发工具
+        - Canvas / Charts / 高频交互
+        - DevTools / 真机验证与 CI
+        - 示例 / 文档 / 社区
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: 边界确认
+      options:
+        - label: 我知道 awa2wx 不做完整 C# 运行时 / NativeAOT 移植，也不追求与 AwAUI 像素级一致
+          required: true

@@ -1,0 +1,13 @@
+.hello {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 56px 22px 40px;
+}
+
+.eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--amber-ink);
+}

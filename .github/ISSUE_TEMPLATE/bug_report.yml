@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in awa2wx build output, CLI, preview, or sample is broken
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量提供最小复现；**不要粘贴 CLI token、AppSecret 或其他凭据**。
+  - type: textarea
+    id: what
+    attributes:
+      label: 问题描述
+      description: 发生了什么？期望是什么？
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤 / 最小项目
+      description: 命令、`awa2wx.json`、相关 `.awaui` / behavior 片段（可脱敏）
+      placeholder: |
+        awa2wx build <project> --out dist
+        ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: awa2wx 版本 / commit
+      placeholder: v0.1.0 or commit hash
+    validations:
+      required: true
+  - type: input
+    id: dotnet
+    attributes:
+      label: .NET SDK / OS
+      placeholder: "dotnet 10.0.x, Windows 11"
+  - type: dropdown
+    id: where
+    attributes:
+      label: 出现环节
+      options:
+        - CLI build / analyze
+        - WXML/WXSS/JS 生成结果
+        - 浏览器 preview
+        - 微信开发者工具模拟器
+        - 微信真机
+        - 文档 / 示例
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 截图
+      description: 构建输出、REPORT.md、preview 报错或开发者工具截图
+      render: text

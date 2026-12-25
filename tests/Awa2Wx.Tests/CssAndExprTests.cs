@@ -11,6 +11,7 @@ public sealed class CssAndExprTests
         @theme inline { --color-primary: red; }
         :root, .lens-root { --paper: #f7f4ee; --ink: #1b1a17; }
         .lens-root.dark { --paper: #141413; }
+        .theme.dark { --paper: #101010; }
         .lens-root { display: flex; width: 100%; }
         .card { padding: 12px; background: var(--paper); animation: rise 0.2s ease; }
         .unused { color: red; }
@@ -29,6 +30,7 @@ public sealed class CssAndExprTests
         Assert.Contains(".lens-root {", result.TokensCss);
         Assert.Contains(".lens-root.dark {", result.TokensCss);
         Assert.Contains("--paper: #141413", result.TokensCss);
+        Assert.Contains(".theme.dark {", result.TokensCss);
         Assert.Contains(".card {", result.SharedCss);
         Assert.Contains("var(--paper)", result.SharedCss);
         Assert.Contains("@keyframes rise", result.SharedCss);

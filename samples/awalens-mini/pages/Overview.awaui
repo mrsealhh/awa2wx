@@ -1,0 +1,286 @@
+@namespace AwaLens.MiniPages
+
+@* Mobile overview page adapted from AwaLens MainView.awaui (MIT License).
+   Expressions target the JS-compatible subset accepted by awa2wx v0.1 (see docs/supported-subset.md). *@
+<div class="@(dark ? 'lens-root mp-root dark' : 'lens-root mp-root')">
+
+    <div class="mp-header">
+        <div class="mp-brand">
+            <div class="brand-mark mp-brand-mark">
+                <AppIcon Name="lens" Class="ic brand-ico" />
+                <span class="brand-spark"></span>
+            </div>
+            <div class="mp-brand-copy">
+                <div class="mp-brand-line">
+                    <text class="brand-name">AwaLens</text>
+                    <span class="brand-dot">.</span>
+                </div>
+                <text class="mp-brand-sub">数据透视台 · MINI PROGRAM SPIKE</text>
+            </div>
+        </div>
+        <div class="mp-header-actions">
+            <span class="mp-platform">小程序 PoC</span>
+            <div class="icon-btn mp-theme-btn" role="button" tabindex="0" aria-label="切换主题" @onclick="ToggleTheme">
+                <AppIcon Name="@(dark ? 'sun' : 'moon')" Class="ic" />
+            </div>
+        </div>
+    </div>
+
+    <div class="mp-content">
+        <div class="mp-samples">
+            @foreach (var s in samples)
+            {
+                <div @key="s.id" class="@s.chipClass" style="--dot: @s.accent" role="button" tabindex="0" @onclick="SelectSample(s.id)">
+                    <span class="mp-chip-dot"></span>
+                    <text class="mp-chip-name">@s.name</text>
+                </div>
+            }
+        </div>
+
+        @if (tab == 'overview')
+        {
+            <div class="mp-tab-panel">
+                <div class="mp-hero">
+                    <div class="eyebrow"><span class="eyebrow-line"></span><text>OVERVIEW · 数据体检报告</text></div>
+                    <div class="page-title mp-page-title">@active.name</div>
+                    <div class="page-desc mp-page-desc">@active.description</div>
+                    <div class="hero-facts mp-facts">
+                        <span class="fact-chip"><AppIcon Name="table" Class="ic-xs" /><text>@active.rowsText</text></span>
+                        <span class="fact-chip"><AppIcon Name="layers" Class="ic-xs" /><text>@active.colsText</text></span>
+                        <span class="fact-chip"><AppIcon Name="database" Class="ic-xs" /><text>约 @active.sizeText</text></span>
+                        @if (active.parseWarnings > 0)
+                        {
+                            <span class="fact-chip fact-chip-warn"><AppIcon Name="alert" Class="ic-xs" /><text>@active.parseWarningsText</text></span>
+                        }
+                    </div>
+
+                    <div class="quality-card mp-quality">
+                        <div class="@active.ringClass">
+                            <div class="ring-center">
+                                <text class="ring-num">@active.qualityScore</text>
+                                <text class="ring-max">/100</text>
+                            </div>
+                        </div>
+                        <div class="quality-copy mp-quality-copy">
+                            <div class="quality-title">数据质量 · @active.qualityLabel</div>
+                            <div class="quality-sub">@active.qualitySummary</div>
+                            <div class="quality-foot">@active.qualityFoot</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="section-row">
+                    <div class="section-title">
+                        <AppIcon Name="sparkles" Class="sec-ico" />
+                        <text>自动洞察</text>
+                        <span class="section-badge">@active.insights.length</span>
+                    </div>
+                    <text class="section-note">确定性规则引擎</text>
+                </div>
+
+                <div class="mp-insights">
+                    @foreach (var ins in active.insights)
+                    {
+                        <div @key="ins.id" class="@ins.toneClass">
+                            <div class="insight-top">
+                                <span class="@ins.iconClass"><AppIcon Name="@ins.icon" Class="ic" /></span>
+                                <span class="@ins.tagClass">@ins.tag</span>
+                            </div>
+                            <div class="insight-title">@ins.title</div>
+                            <div class="insight-detail">@ins.detail</div>
+                        </div>
+                    }
+                </div>
+
+                <div class="section-row section-row-gap">
+                    <div class="section-title">
+                        <AppIcon Name="table" Class="sec-ico" />
+                        <text>字段画像</text>
+                        <span class="section-badge">@active.profiles.length</span>
+                    </div>
+                    <text class="section-note">@profileCountText</text>
+                </div>
+
+                <div class="mp-profiles">
+                    @foreach (var p in profiles)
+                    {
+                        <div @key="p.index" class="profile-card mp-profile">
+                            <div class="profile-head">
+                                <div class="profile-name-wrap">
+                                    <span class="profile-name">@p.name</span>
+                                    <span class="@p.kindClass">@p.kindLabel</span>
+                                </div>
+                                <span class="mp-profile-index">#@p.index</span>
+                            </div>
+                            <div class="histo mp-histo">
+                                @foreach (var b in p.bars)
+                                {
+                                    <span class="histo-bar" style="@b.style"></span>
+                                }
+                            </div>
+                            <div class="profile-stats mp-stats">
+                                @if (p.rangeText.length > 0)
+                                {
+                                    <div class="stat-line"><text class="stat-k">范围</text><text class="stat-v">@p.rangeText</text></div>
+                                }
+                                @if (p.statsText.length > 0)
+                                {
+                                    <div class="stat-line"><text class="stat-k">@p.statsKey</text><text class="stat-v">@p.statsText</text></div>
+                                }
+                                <div class="stat-line"><text class="stat-k">唯一值</text><text class="stat-v">@p.uniqueText</text></div>
+                                <div class="stat-line"><text class="stat-k">缺失</text><text class="@(p.missingOk ? 'stat-v stat-ok' : 'stat-v stat-warn')">@p.missingText</text></div>
+                            </div>
+                            @if (p.flags.length > 0)
+                            {
+                                <div class="flag-row">
+                                    @foreach (var fl in p.flags)
+                                    {
+                                        <span class="flag-chip">@fl</span>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+
+                @if (canShowMore || canCollapse)
+                {
+                    <div class="profile-more mp-profile-more">
+                        <text class="profile-more-info mp-more-info">@profileCountText</text>
+                        @if (canShowMore)
+                        {
+                            <div class="btn btn-outline btn-sm" role="button" tabindex="0" @onclick="ShowMoreProfiles">
+                                <AppIcon Name="plus" Class="ic-xs" /><text>@showMoreText</text>
+                            </div>
+                        }
+                        @if (canCollapse)
+                        {
+                            <div class="btn btn-ghost btn-sm" role="button" tabindex="0" @onclick="CollapseProfiles">
+                                <text>收起</text>
+                            </div>
+                        }
+                    </div>
+                }
+
+                <div class="mp-footnote">
+                    <AppIcon Name="shield" Class="ic-xs" />
+                    <text>本地优先 · 数据来自 AwaLens.Core 示例集 · 页面由 .awaui 编译生成</text>
+                </div>
+            </div>
+        }
+        else if (tab == 'table')
+        {
+            <div class="mp-tab-panel">
+                <div class="mp-search-wrap">
+                    <AppIcon Name="search" Class="ic-xs mp-search-ico" />
+                    <input class="mp-search" id="mp-search-input" value="@search" placeholder="全列搜索，例如：华东 / 2025 / 退货" @oninput="OnSearchInput" />
+                    @if (search.length > 0)
+                    {
+                        <div class="mp-search-clear" role="button" tabindex="0" aria-label="清空搜索" @onclick="ClearSearch">
+                            <AppIcon Name="x" Class="ic-xs" />
+                        </div>
+                    }
+                </div>
+
+                <div class="mp-table-meta">
+                    <text>@tableSummary</text>
+                    <text>@tableHint</text>
+                </div>
+
+                @if (table.rows.length == 0)
+                {
+                    <div class="mp-empty">
+                        <span class="empty-mark"><AppIcon Name="search" Class="ic" /></span>
+                        <div class="mp-empty-title">没有匹配的行</div>
+                        <div class="mp-empty-desc">换个关键词试试；当前快照每份数据最多载入前 @snapshotRows 行。</div>
+                    </div>
+                }
+                else
+                {
+                    <scroll-view scroll-x="true" class="mp-table-scroll">
+                        <div class="mp-table">
+                            <div class="mp-tr mp-thead">
+                                <text class="mp-th mp-idx">#</text>
+                                @foreach (var c in table.columns)
+                                {
+                                    <text class="@c.cls">@c.name</text>
+                                }
+                            </div>
+                            @foreach (var row in table.rows)
+                            {
+                                <div class="mp-tr">
+                                    <text class="mp-td mp-idx">@row.index</text>
+                                    @foreach (var cell in row.cells)
+                                    {
+                                        <text class="@cell.cls">@cell.text</text>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </scroll-view>
+                }
+                <div class="mp-footnote">
+                    <AppIcon Name="info" Class="ic-xs" />
+                    <text>桌面端支持全量翻页与排序；小程序 PoC 用快照前 @snapshotRows 行验证列表渲染与搜索。</text>
+                </div>
+            </div>
+        }
+        else if (tab == 'pivot')
+        {
+            <div class="mp-tab-panel">
+                <div class="mp-placeholder">
+                    <span class="mp-ph-icon"><AppIcon Name="pivot" Class="ic" /></span>
+                    <div class="mp-ph-title">透视分析 · 待接入 Canvas / 独立渲染</div>
+                    <div class="mp-ph-desc">桌面的透视热力矩阵与柱状、折线、环形图由 AwAUI 自绘。小程序端 WXML 不能直接复用 DisplayList，需要单独实现 JS 渲染或 Canvas 2D 桥。</div>
+                    <div class="mp-ph-list">
+                        <div class="mp-ph-item"><AppIcon Name="check" Class="ic-xs" /><text>列维度 Top N 矩阵可用 view + WXSS 重写</text></div>
+                        <div class="mp-ph-item"><AppIcon Name="check" Class="ic-xs" /><text>图表需要接入 canvas 2d 渲染后端</text></div>
+                        <div class="mp-ph-item"><AppIcon Name="check" Class="ic-xs" /><text>筛选器可复用 FilterBar 的 .awaui 子集</text></div>
+                    </div>
+                </div>
+                <div class="mp-footnote">
+                    <AppIcon Name="info" Class="ic-xs" />
+                    <text>当前 PoC 范围：Overview 完整可用 + Table 快照搜索；Pivot / Trend 明确列为边界。</text>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="mp-tab-panel">
+                <div class="mp-placeholder">
+                    <span class="mp-ph-icon"><AppIcon Name="trend-up" Class="ic" /></span>
+                    <div class="mp-ph-title">趋势对比 · 待接入图表后端</div>
+                    <div class="mp-ph-desc">趋势页包含多指标折线、时段叠加、缩放平移、形态重合度和相关系数，依赖 Canvas 绘制与高频交互。小程序中建议用 Canvas 2D + WXS 手势，或 WXWebAssembly 复用纯计算部分。</div>
+                    <div class="mp-ph-list">
+                        <div class="mp-ph-item"><AppIcon Name="check" Class="ic-xs" /><text>统计计算可放 WXWebAssembly 或 JS</text></div>
+                        <div class="mp-ph-item"><AppIcon Name="check" Class="ic-xs" /><text>折线、缩放、tooltip 需要 Canvas 后端</text></div>
+                        <div class="mp-ph-item"><AppIcon Name="check" Class="ic-xs" /><text>不适合用 WXML + setData 每帧重绘</text></div>
+                    </div>
+                </div>
+                <div class="mp-footnote">
+                    <AppIcon Name="info" Class="ic-xs" />
+                    <text>对应 AwAUI 的 Charts / DrawingSurface 能力，是本次路线验证暴露出的最大工作量项。</text>
+                </div>
+            </div>
+        }
+    </div>
+
+    <div class="mp-tabbar">
+        <div class="@(tab == 'overview' ? 'mp-tab active' : 'mp-tab')" role="tab" @onclick="SwitchTab('overview')">
+            <AppIcon Name="grid" Class="mp-tab-ico" />
+            <text class="mp-tab-label">总览</text>
+        </div>
+        <div class="@(tab == 'table' ? 'mp-tab active' : 'mp-tab')" role="tab" @onclick="SwitchTab('table')">
+            <AppIcon Name="table" Class="mp-tab-ico" />
+            <text class="mp-tab-label">数据表</text>
+        </div>
+        <div class="@(tab == 'pivot' ? 'mp-tab active' : 'mp-tab')" role="tab" @onclick="SwitchTab('pivot')">
+            <AppIcon Name="pivot" Class="mp-tab-ico" />
+            <text class="mp-tab-label">透视</text>
+        </div>
+        <div class="@(tab == 'trend' ? 'mp-tab active' : 'mp-tab')" role="tab" @onclick="SwitchTab('trend')">
+            <AppIcon Name="trend-up" Class="mp-tab-ico" />
+            <text class="mp-tab-label">趋势</text>
+        </div>
+    </div>
+</div>

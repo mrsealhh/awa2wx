@@ -1,0 +1,91 @@
+# 配置参考：`awa2wx.json`
+
+每个被编译的目录需要一个 `awa2wx.json`，所有文件路径都相对于该目录，**必须是项目目录内的相对路径**（绝对路径或 `..` 越界会被拒绝）。
+
+```json
+{
+  "name": "awalens-mini",
+  "appId": "touristappid",
+  "preview": true,
+  "window": {
+    "navigationBarTitleText": "AwaLens · 数据透视台",
+    "navigationBarBackgroundColor": "#f7f4ee",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f7f4ee",
+    "backgroundTextStyle": "light"
+  },
+  "pages": [
+    {
+      "name": "overview",
+      "title": "AwaLens · 数据概览",
+      "markup": "pages/Overview.awaui",
+      "styleSheet": "styles/app.css",
+      "extraClasses": ["insight-card", "tone-positive", "kind-chip", "ring-wrap", "warn"],
+      "pageWxss": "styles/overview.wxss",
+      "behavior": "behavior/overview.page.js",
+      "runtime": "runtime/awaui-mp-runtime.js",
+      "data": "data/snapshots.js"
+    }
+  ]
+}
+```
+
+## 顶层字段
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `name` | 是 | 项目名；用于默认输出目录 `dist/<name>` 与 `project.config.json` 的 `projectname`。仅允许字母、数字、`.`、`_`、`-` |
+| `appId` | 否 | 写入 `project.config.json`；默认 `touristappid`。CLI 可用 `--appid` 覆盖；微信开发者工具 CLI 需要有效测试 AppID |
+| `preview` | 否 | 是否生成浏览器预览，默认 `true`；CLI `--no-preview` 可覆盖 |
+| `window` | 否 | 写入 `app.json` 的 `window` 配置；缺省值见 `WindowConfig` |
+| `pages` | 是 | 至少 1 个页面；页面 `name` 必须匹配 `^[a-z][a-z0-9-]*$` 且不重复 |
+
+## 页面字段 `PageConfig`
+
+| 字段 | 必填 | 输出/作用 |
+| --- | --- | --- |
+| `name` | 是 | 路由 `pages/<name>/<name>` |
+| `title` | 否 | 页面 `.json` 的 `navigationBarTitleText`；默认用 `name` |
+| `markup` | 是 | `.awaui` 源文件 → 生成 `<name>.wxml` |
+| `styleSheet` | 否 | AwAUI 风格样式表（如 `app.css`）；用于抽取 `:root` / `.lens-root.dark` Token 与按可达 class 过滤共享规则 |
+| `extraClasses` | 否 | 运行期动态生成、但 WXML 静态扫描不到的 class（如 `insight-card tone-positive`），用于让 CSS 抽取保留对应规则 |
+| `pageWxss` | 否 | 追加到共享规则之后的 WXSS（移动端布局覆盖、`mp-*` 等自有类） |
+| `behavior` | 是 | 页面逻辑 JS（`Page({...})`），原样复制为 `pages/<name>/<name>.js` |
+| `runtime` | 是 | 运行时 JS，复制为 `runtime/<文件名>`；所有页面可共用 |
+| `data` | 否 | 数据模块，复制为 `pages/<name>/data.js` |
+
+### 样式抽取规则
+
+1. `styleSheet` 中 `:root` 与 `.lens-root` 的声明块合并生成 `app.wxss` 里的全局 Token（`:root` → `page`）；`.lens-root.dark` 原样保留。
+2. 对每个页面，只保留选择器中包含「WXML 使用到的 class ∪ `extraClasses`」的顶层规则；同时过滤掉 `::-webkit-*`、`@media`、`@import`、`@theme` 等小程序不需要/不支持的顶层块。
+3. 规则中 `animation` 引用到的 `@keyframes` 会被一并保留。
+4. `pageWxss` 位于共享规则之后，可覆盖桌面样式，实现移动端布局。
+5. 取第一个配置了 `styleSheet` 的页面作为全局 Token 来源；多页面共享同一设计系统时保持简单。
+
+> 为什么需要 `extraClasses`？WXML 里像 `class="@ins.toneClass"` 这样的动态 class 无法在编译期从模板直接看到；把运行期会出现的 class 列在 `extraClasses` 中，抽取器才能保留 `.insight-card.tone-positive` 等规则。未来版本会从 data/runtime 自动推导。
+
+## `behavior / runtime / data` 契约
+
+awa2wx v0.1 **不解释 JavaScript**，只按约定复制文件；约定如下：
+
+- `pages/<name>/<name>.js`（来自 `behavior`）：
+  - 调用全局 `Page({...})`；事件方法名与 `.awaui` 中 `@onclick="Method"` 对应；
+  - 对于 `@onclick="Method(arg)"`，编译器输出 `bindtap="__event" data-evt="Method" data-arg0="{{arg}}"`，behavior 中实现 `__event(e)` 做派发（示例见 `samples/awalens-mini/behavior/overview.page.js`）；
+  - `@oninput` 等直接绑定为 `bindinput="Handler"`，`Handler(e)` 从 `e.detail.value` 取值；
+  - 通过 `require('./data.js')` 读取数据模块；通过 `require('../../runtime/<runtime 文件名>')` 读取运行时。
+- `runtime/<文件名>`（来自 `runtime`）：纯 CommonJS 模块，封装视图数据构建、差量策略等；所有页面共用（同名文件内容必须一致）。
+- `pages/<name>/data.js`（来自 `data`）：纯 CommonJS 模块，建议用 `module.exports = {...}` 导出可序列化数据。
+
+预览器会把以上三个模块用内置 CommonJS loader 打包进 `preview/modules.js`，与小程序的 `require` 语义保持一致（仅限这三个模块；额外依赖模块暂不支持预览）。
+
+## CLI
+
+```text
+awa2wx build <projectDir> [--out <dir>] [--appid <wx...|touristappid>] [--no-preview]
+awa2wx analyze <file.awaui> [more.awaui ...]
+awa2wx version | help
+```
+
+- `--out` 默认 `./dist/<project name>`；不能与项目目录相同。
+- 生成时只清理输出目录里的 `miniprogram/` 与 `preview/`，保留输出目录中的其他文件（如 `screenshots/`）。
+- 构建失败返回非零退出码；用户输入错误抛 `CompileException` 并在 stderr 输出清晰原因。

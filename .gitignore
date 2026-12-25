@@ -1,0 +1,13 @@
+bin/
+obj/
+artifacts/
+dist/
+TestResults/
+.vs/
+.idea/
+*.user
+*.suo
+*.nupkg
+node_modules/
+.DS_Store
+*.log

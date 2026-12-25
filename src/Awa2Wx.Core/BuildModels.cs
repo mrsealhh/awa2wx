@@ -1,0 +1,29 @@
+using System.Collections.Generic;
+
+namespace Awa2Wx.Core;
+
+public sealed class BuildResult
+{
+    public string OutputDirectory { get; init; } = string.Empty;
+    public string MiniProgramDirectory { get; init; } = string.Empty;
+    public string? PreviewDirectory { get; init; }
+    public string ReportPath { get; init; } = string.Empty;
+    public string AppId { get; init; } = string.Empty;
+    public long MiniProgramBytes { get; init; }
+    public long PreviewBytes { get; init; }
+    public List<PageBuildResult> Pages { get; init; } = new();
+}
+
+public sealed class PageBuildResult
+{
+    public string Name { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string WxmlPath { get; init; } = string.Empty;
+    public string WxssPath { get; init; } = string.Empty;
+    public string JsPath { get; init; } = string.Empty;
+    public int WxmlBytes { get; init; }
+    public int WxssBytes { get; init; }
+    public int JsBytes { get; init; }
+    public CompileStats Stats { get; init; } = new();
+    public CssAnalysis? Css { get; init; }
+}

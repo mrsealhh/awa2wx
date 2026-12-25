@@ -1,0 +1,82 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+
+namespace Awa2Wx.Core;
+
+/// <summary>Root configuration loaded from <c>awa2wx.json</c> in a project directory.</summary>
+public sealed class Awa2WxProject
+{
+    public const string ConfigFileName = "awa2wx.json";
+
+    public string Name { get; set; } = "awa2wx-app";
+    public string AppId { get; set; } = "touristappid";
+    public WindowConfig Window { get; set; } = new();
+    public bool Preview { get; set; } = true;
+    public List<PageConfig> Pages { get; set; } = new();
+
+    /// <summary>Absolute project directory (set by <see cref="Load"/>).</summary>
+    public string Directory { get; private set; } = string.Empty;
+
+    public static Awa2WxProject Load(string projectDirectory)
+    {
+        string dir = Path.GetFullPath(projectDirectory);
+        string configPath = Path.Combine(dir, ConfigFileName);
+        if (!File.Exists(configPath))
+        {
+            throw new CompileException($"Cannot find {ConfigFileName} in '{dir}'.");
+        }
+        string json = File.ReadAllText(configPath);
+        var options = new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true,
+            ReadCommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
+        };
+        Awa2WxProject? project;
+        try
+        {
+            project = JsonSerializer.Deserialize<Awa2WxProject>(json, options);
+        }
+        catch (JsonException ex)
+        {
+            throw new CompileException($"Invalid {ConfigFileName}: {ex.Message}");
+        }
+        if (project == null) throw new CompileException($"{ConfigFileName} is empty.");
+        project.Directory = dir;
+        project.Window ??= new WindowConfig();
+        project.Pages ??= new List<PageConfig>();
+        return project;
+    }
+}
+
+public sealed class WindowConfig
+{
+    public string NavigationBarTitleText { get; set; } = "awa2wx app";
+    public string NavigationBarBackgroundColor { get; set; } = "#f7f4ee";
+    public string NavigationBarTextStyle { get; set; } = "black";
+    public string BackgroundColor { get; set; } = "#f7f4ee";
+    public string BackgroundTextStyle { get; set; } = "light";
+}
+
+public sealed class PageConfig
+{
+    /// <summary>Page route segment; generated as pages/&lt;name&gt;/&lt;name&gt;.*</summary>
+    public string Name { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    /// <summary>Path to an .awaui markup file, relative to the project directory.</summary>
+    public string Markup { get; set; } = string.Empty;
+    /// <summary>Optional AwAUI-style stylesheet (e.g. app.css) used as the design token / shared rule source.</summary>
+    public string? StyleSheet { get; set; }
+    /// <summary>Additional class names produced dynamically at runtime (so matching rules from StyleSheet are kept).</summary>
+    public List<string> ExtraClasses { get; set; } = new();
+    /// <summary>Optional WXSS file appended after extracted shared rules (mobile layout overrides).</summary>
+    public string? PageWxss { get; set; }
+    /// <summary>Page behavior JS file (Page({...})); copied to pages/&lt;name&gt;/&lt;name&gt;.js.</summary>
+    public string Behavior { get; set; } = string.Empty;
+    /// <summary>Runtime JS file; copied to runtime/&lt;fileName&gt;. Behavior requires it via ../../runtime/&lt;fileName&gt;.</summary>
+    public string Runtime { get; set; } = string.Empty;
+    /// <summary>Optional data module; copied to pages/&lt;name&gt;/data.js.</summary>
+    public string? Data { get; set; }
+}

@@ -1,0 +1,58 @@
+using System;
+using System.Collections.Generic;
+
+namespace Awa2Wx.Core;
+
+public abstract record MarkupNode;
+
+public sealed record MarkupElement(
+    string Tag,
+    List<MarkupAttr> Attrs,
+    List<MarkupNode> Children,
+    int Line) : MarkupNode;
+
+public sealed record MarkupAttr(string Name, string Value, bool HasValue);
+
+public sealed record MarkupText(string Raw, int Line) : MarkupNode;
+
+public sealed record MarkupIf(List<MarkupBranch> Branches, int Line) : MarkupNode;
+
+public sealed record MarkupBranch(string? Condition, List<MarkupNode> Children, int Line);
+
+public sealed record MarkupForEach(string VarName, string CollectionExpr, List<MarkupNode> Children, int Line) : MarkupNode;
+
+public sealed class CompileException : Exception
+{
+    public CompileException(string message) : base(message)
+    {
+    }
+}
+
+public sealed class Diagnostic
+{
+    public Diagnostic(string severity, string code, string message)
+    {
+        Severity = severity;
+        Code = code;
+        Message = message;
+    }
+
+    public string Severity { get; }
+    public string Code { get; }
+    public string Message { get; }
+
+    public override string ToString() => $"[{Severity}] {Code}: {Message}";
+}
+
+public sealed class CompileStats
+{
+    public int Elements { get; set; }
+    public int TextNodes { get; set; }
+    public int IfBlocks { get; set; }
+    public int ForEachBlocks { get; set; }
+    public int Events { get; set; }
+    public int AppIcons { get; set; }
+    public int DroppedA11yAttrs { get; set; }
+    public HashSet<string> UsedClasses { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> EventHandlers { get; } = new(StringComparer.Ordinal);
+}

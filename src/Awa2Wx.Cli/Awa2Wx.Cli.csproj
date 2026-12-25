@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Awa2Wx.Cli</RootNamespace>
+    <AssemblyName>awa2wx</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Version>0.1.0</Version>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>awa2wx</ToolCommandName>
+    <PackageId>Awa2Wx.Cli</PackageId>
+    <Description>CLI compiler: AwaUI .awaui markup subset to WeChat Mini Program (WXML/WXSS/JS).</Description>
+    <Authors>mrsealhh</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/mrsealhh/awa2wx</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Awa2Wx.Core\Awa2Wx.Core.csproj" />
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" Link="README.md" Condition="Exists('..\..\README.md')" />
+  </ItemGroup>
+</Project>

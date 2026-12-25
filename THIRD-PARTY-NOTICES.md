@@ -1,0 +1,16 @@
+# Third-party notices / 第三方组件说明
+
+`awa2wx` 自身代码以 MIT License 发布（见 `LICENSE`）。以下内容来自第三方或以第三方为参考：
+
+| 组件 / 内容 | 来源 | 许可 | 用途 |
+| --- | --- | --- | --- |
+| **AwaLens** 示例数据、样式表与页面结构 | <https://github.com/mrsealhh/awa-lens> | MIT | `samples/awalens-mini/` 中的 `styles/app.css`、改编的 `pages/Overview.awaui`、`data/snapshots.js`（由 AwaLens.Core 示例集生成）与界面设计语言 |
+| **AwAUI** | <https://github.com/AwAUI/AwAUI> | 遵循 AwAUI 官方仓库许可 | `.awaui` 语法、设计 Token 命名与组件写法来源；本项目不包含 AwAUI 运行时 |
+| **Lucide** 图标造型参考 | <https://lucide.dev> | ISC License | `src/Awa2Wx.Core/IconLibrary.cs` 中 CSS mask 图标路径的造型参考（手写 SVG 路径，未打包图标字体或图标资源包） |
+| **xUnit** / `xunit.runner.visualstudio` / `Microsoft.NET.Test.Sdk` | NuGet | Apache-2.0 / MIT | 仅开发/测试期使用 |
+| **miniprogram-automator**（未随仓库分发） | 微信官方 npm 包 | 遵循官方许可 | 路线验证阶段在本地连接开发者工具自动化端口进行模拟器点击/输入测试 |
+| **微信开发者工具** | 腾讯 | 腾讯软件许可 | 真实验证环境（模拟器） |
+
+Lucide ISC 许可要点：允许为任何目的使用、复制、修改和/或分发本软件，前提是在所有副本中保留版权声明与本许可声明；软件按“原样”提供，不附带任何明示或暗示担保。完整条款见 <https://github.com/lucide-icons/lucide/blob/main/LICENSE>。
+
+`docs/*.png` 为 AwaLens 示例在 browser preview / 微信开发者工具模拟器中的实际截图；示例数据为虚构数据，不含真实用户信息。

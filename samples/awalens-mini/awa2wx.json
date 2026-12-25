@@ -1,0 +1,49 @@
+{
+  "name": "awalens-mini",
+  "appId": "touristappid",
+  "preview": true,
+  "window": {
+    "navigationBarTitleText": "AwaLens · 数据透视台",
+    "navigationBarBackgroundColor": "#f7f4ee",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f7f4ee",
+    "backgroundTextStyle": "light"
+  },
+  "pages": [
+    {
+      "name": "overview",
+      "title": "AwaLens · 数据概览",
+      "markup": "pages/Overview.awaui",
+      "styleSheet": "styles/app.css",
+      "extraClasses": [
+        "insight-card",
+        "tone-positive",
+        "tone-warning",
+        "tone-neutral",
+        "insight-icon",
+        "icon-positive",
+        "icon-warning",
+        "icon-neutral",
+        "insight-tag",
+        "tag-positive",
+        "tag-warning",
+        "tag-neutral",
+        "kind-chip",
+        "kind-num",
+        "kind-date",
+        "kind-bool",
+        "kind-text",
+        "ring-wrap",
+        "ok",
+        "warn",
+        "stat-v",
+        "stat-ok",
+        "stat-warn"
+      ],
+      "pageWxss": "styles/overview.wxss",
+      "behavior": "behavior/overview.page.js",
+      "runtime": "runtime/awaui-mp-runtime.js",
+      "data": "data/snapshots.js"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Awa2Wx.Core/Awa2Wx.Core.csproj" />
+    <Project Path="src/Awa2Wx.Cli/Awa2Wx.Cli.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Awa2Wx.Tests/Awa2Wx.Tests.csproj" />
+  </Folder>
+</Solution>

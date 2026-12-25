@@ -1,0 +1,135 @@
+# 架构
+
+## 1. 管线总览
+
+```
+awa2wx.json（项目配置）
+        │  Awa2WxProject.Load / ValidateProject
+        ▼
+页面输入（每个 page）
+  ├─ markup      .awaui ──► AwauiParser ──► Markup AST
+  │                              │
+  │                         WxmlEmitter ──► WXML (+ CompileStats / UsedClasses)
+  ├─ styleSheet  app.css ──► CssTools.Analyze ──► TokensCss + SharedCss + Keyframes
+  ├─ pageWxss    *.wxss  ──► 追加在 SharedCss 之后 ──► page.wxss
+  ├─ behavior    *.js    ──► 原样复制为 page.js（附加生成头注释）
+  ├─ data        *.js    ──► 复制为 pages/<name>/data.js
+  └─ runtime     *.js    ──► 复制为 runtime/<文件名>
+        │
+        ▼
+Phase 1  全部页面在内存完成解析/生成（失败不留半成品）
+Phase 2  写 miniprogram/：app.json / app.js / app.wxss / project.config.json / sitemap.json
+                       + pages/<name>/* + runtime/*
+Phase 3  写 preview/（第一页面）：index.html / preview.css / modules.js / templates.js /
+                                wxml-shim.js / preview-boot.js
+Phase 4  写 REPORT.md + 返回 BuildResult
+```
+
+## 2. 代码结构
+
+```
+src/Awa2Wx.Core/
+  Configuration.cs    Awa2WxProject / WindowConfig / PageConfig（awa2wx.json 模型）
+  BuildModels.cs      BuildResult / PageBuildResult
+  Models.cs           MarkupNode AST、CompileStats、Diagnostic、CompileException
+  AwauiParser.cs      手写递归下降解析器（元素/属性/@if/@foreach/插值/注释）
+  Expr.cs             表达式校验（黑名单 + 赋值检测）、事件参数切分
+  WxmlEmitter.cs      AST → WXML；标签映射、span 降级、AppIcon、事件 dataset、wx:key 推导
+  CssTools.cs         顶层 CSS 规则解析、Token/共享规则/keyframes 抽取、page→body 预览转换
+  IconLibrary.cs      CSS mask 图标集合（base64 SVG，40+ 图标）
+  ProjectAudit.cs     .awaui 静态审计（元素/指令/事件/C# 依赖信号），供 CLI analyze 使用
+  TemplateAssets.cs   读取内嵌预览模板资源
+  Templates/          preview 的内嵌 index.html / preview-boot.js / wxml-shim.js
+  Awa2WxCompiler.cs   配置校验、两阶段构建、预览打包、报告生成
+
+src/Awa2Wx.Cli/
+  Program.cs          awa2wx build / analyze / version / help；PackAsTool = awa2wx
+
+tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、端到端构建测试（27 个）
+
+samples/awalens-mini/
+  awa2wx.json
+  pages/Overview.awaui      取自 AwaLens MainView 的移动端 Overview 改编
+  styles/app.css            来自 AwaLens 的真实样式表（用于 Token / 共享规则抽取）
+  styles/overview.wxss      移动端覆盖与 mp-* 组件样式
+  behavior/overview.page.js 手写页面行为
+  runtime/awaui-mp-runtime.js
+  data/snapshots.js         由 AwaLens.Core 示例数据生成的快照
+  verify.js                 Node 逻辑回归脚本
+```
+
+## 3. 关键设计决策
+
+### 3.1 为什么是「编译到 WXML/WXSS/JS」而不是移植 AwAUI 运行时
+
+- AwAUI 是纯 C# 自绘引擎（CSS 引擎 + Flex/Grid + OpenType + DisplayList + GPU/软件光栅）。小程序逻辑层是受限 JS 运行时，视图层是另一套 WebView/Skyline 渲染，无法直接承载 C# 运行时或自绘管线。
+- NativeAOT 二进制不能在小程序加载；WASM 虽可用 `WXWebAssembly`，但包体、内存、线程与视图接入都不适合作为完整 UI 运行时。
+- 因此把 `.awaui` 当作**声明式中间语言**，直接生成小程序原生文件，是最可控的演进路径。
+
+### 3.2 两阶段构建
+
+- Phase 1 只做读取/解析/生成到内存，所有 `CompileException` 在写盘前抛出，避免旧的 `miniprogram/` 被清空后留下半成品。
+- Phase 2+ 只清理输出目录下自己的 `miniprogram/` 与 `preview/`，不破坏同目录用户文件（例如截图）。
+
+### 3.3 AST 与迭代器
+
+- `AwauiParser` 是一个小型手写解析器，刻意不依赖 XML DOM 或 Razor：`.awaui` 的属性值允许 `@(...)` 内嵌任意 JS 表达式与引号，标准 XML 解析器不适用。
+- 空白文本节点在解析阶段丢弃；`AwauiParser` 不尝试解析 `@code`，而是明确报错。
+- `Expr.Validate` 只做**保守黑名单**：允许 JS 表达式，拒绝 lambda、`new`、`Store.*`、赋值等；真正的 JS 语法/语义校验由后续 Roslyn/JS 工具承担（见路线图）。
+- `WxmlEmitter` 的 `span` 智能降级是为了遵守 WXML `<text>` 只能包含文本的限制：空 span（装饰点/柱条）与含元素子节点的 span 统一输出 `<view>`，纯文本 span 输出 `<text>`。
+
+### 3.4 事件与 `__event`
+
+- 没有参数的事件直接 `bindtap="Method"`（零中间层）。
+- 带参数的事件生成 `bindtap="__event" data-evt="Method" data-arg0="{{...}}"`；`__event` 由 behavior 提供，负责从 `data-*` 组装事件对象并分派。这避免为每个事件生成一个专用包装函数，也减少了 WXML 体积。
+- 最多支持 4 个参数（`arg0..arg3`），参数必须是 JS 兼容表达式。
+
+### 3.5 CSS 抽取
+
+- `CssTools` 逐字符扫描顶层规则（处理字符串、括号、注释），不依赖第三方 CSS 解析器；它只关心顶层 `规则 { ... }` 与 at-rule 块，不支持嵌套选择器展开（v0.1 限制）。
+- Token 规则（`:root` / `.lens-root` / `.lens-root.dark`）单独抽取；共享规则按 class 命中过滤；`@keyframes` 按动画名引用保留。
+- 为什么不直接复制整份 `app.css`：AwAUI 样式表包含 Tailwind 指令、桌面布局、hover/scrollbar、媒体查询等，直接给 WXSS 会引入无关体积与行为差异；按可达 class 抽取让设计系统可复用且体积可控。
+
+### 3.6 预览器
+
+- 预览不是另一份实现：它加载生成的 `overview.wxml`（序列化进 `templates.js`）、`overview.wxss`（`page` → `body` 后写入 `preview.css`）与生成的 JS 模块（`modules.js` 内置 CommonJS loader）。
+- `wxml-shim.js` 用浏览器 DOM 解释 WXML 子集：
+  - `block` 透明渲染；`wx:for` 构造子作用域（支持自定义 `wx:for-item` / `wx:for-index`）；`wx:if/elif/else` 维护兄弟链状态；
+  - 属性/文本插值用 `new Function('__scope', 'with (__scope) { return (...) }')` 求值并缓存；
+  - `bindtap` / `bindinput` 映射到 DOM 事件，构造 `currentTarget.dataset` 与 `detail`；`data-*` 按 WXML 规则转 camelCase；
+  - `Page()` / `setData()` 由 shim 提供；每次 `setData` 轻量整体重绘，并保留焦点与输入选区（仅预览用）。
+- 预览的启动参数（`?sample=saas&tab=table&dark=1`）由 `preview-boot.js` 读取并通过行为方法注入初始状态，便于截图与调试。
+
+### 3.7 图标库
+
+- `IconLibrary` 内置 40+ 图标的手写/改编 SVG 路径（造型参考 Lucide，ISC），以 base64 data-URI 写进 WXSS `mask-image`，通过 `background-color: currentColor` 继承文字颜色。
+- 选择 mask 而不是 iconfont/PNG：无需额外字体与图片资源、任意颜色、单一 CSS 文件；风险是 Skyline / 低版本 WebView 的支持度需要真机验证（模拟器已通过）。
+
+### 3.8 模板内嵌
+
+- 运行时需要随 NuGet 发布的预览模板（`index.html`、`wxml-shim.js`、`preview-boot.js`）作为 `EmbeddedResource` 打进 `Awa2Wx.Core`，`LogicalName = Awa2Wx.Templates.<file>`，CLI 无需依赖源码树路径。
+- 预览 boot 的页面模块路径与 HTML 标题在构建时以占位符替换。
+
+## 4. 扩展点（面向演进）
+
+| 扩展点 | 位置 | 计划 |
+| --- | --- | --- |
+| 语法/语义前端 | `AwauiParser` / `Expr` | 接入 Roslyn 解析 `.awaui` 里的 C# 表达式；受限纯函数转译 |
+| 组件/模板复用 | `WxmlEmitter` 之前增加 partial/component lowering | 自定义组件、slot、父子通信 |
+| CSS 处理 | `CssTools.Analyze` | 支持嵌套规则、`@media`、`rpx` 转换、CSS 兼容诊断 |
+| 数据与样式推断 | `Awa2WxCompiler` | 自动从 `data.js`/behavior 推导 `extraClasses`，去掉手工列表 |
+| 多页与预览 | `Awa2WxCompiler` | 每页独立 preview；共享 layout/app 级样式 |
+| 自绘/Gesture | 新增 `Awa2Wx.Canvas` 层 | Canvas 2D 桥、DisplayList 序列化、WXS 手势 |
+| DevTools 验证 | 独立脚本（可选依赖 `miniprogram-automator`） | CI 内跑模拟器截图/断言门禁 |
+| 包发布 | `Awa2Wx.Cli` / `Awa2Wx.Core` | NuGet.org 发布、GitHub Action 发布 |
+
+## 5. 已知风险
+
+| 风险 | 说明 | 缓解 |
+| --- | --- | --- |
+| 布局/字体不一致 | 微信渲染引擎与 AwAUI 布局/OpenType 不同 | 语义/设计系统一致而非像素一致；以真实模拟器截图回归 |
+| WXML `<text>` 限制 | 元素不能嵌在 `<text>` 中 | Emitter 对 span 做智能降级；生成前统计/测试覆盖 |
+| CSS 变量与 mask | Skyline / 低版本基础库支持差异 | 已在 WebView 模拟器验证；真机门禁待补，可替换 PNG/iconfont |
+| C# 逻辑不可复用 | v0.1 不翻译 C# | 明确报错；行为手写 JS；后续 Roslyn 受限转译 |
+| 预览与小程序差异 | shim 只解释子集且会整体重绘 | 定位为开发辅助；以 DevTools / 真机验收为准 |
+| 包体增长 | 大量数据/样式/图标会膨胀主包 | 构建报告展示体积；后续分包与按需注入 |

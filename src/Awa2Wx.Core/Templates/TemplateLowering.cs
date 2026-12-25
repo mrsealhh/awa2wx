@@ -130,6 +130,17 @@ internal static class TemplateLowering
                     var attrs = new List<MarkupAttr>();
                     foreach (MarkupAttr attr in element.Attrs)
                     {
+                        if (element.Tag == "Chart" && attr.Name.StartsWith("@", StringComparison.Ordinal))
+                        {
+                            if (attr.Name != "@ontap")
+                            {
+                                throw Error(element.Line, $"Unsupported Chart attribute '{attr.Name}'. Supported: Data, Height, Kind, ShowLegend, @ontap.");
+                            }
+                            if (!SimpleIdentifierRegex.IsMatch(attr.Value.Trim()))
+                            {
+                                throw Error(element.Line, $"Unsupported event expression '@ontap=\"{attr.Value}\"'. <Chart> @ontap supports a method name only; move arguments or lambdas into a component method.");
+                            }
+                        }
                         if (attr.Name == "@key")
                         {
                             if (loop != null)

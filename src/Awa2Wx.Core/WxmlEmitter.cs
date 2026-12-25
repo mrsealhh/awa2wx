@@ -101,6 +101,11 @@ public sealed class WxmlEmitter
             EmitAppIcon(element, indent);
             return;
         }
+        if (element.Tag == "Chart")
+        {
+            EmitChart(element, indent);
+            return;
+        }
         if (!TagMap.TryGetValue(element.Tag, out string? wxmlTag))
         {
             throw new CompileException($"Unsupported element <{element.Tag}> at line {element.Line}. Supported tags: {string.Join(", ", TagMap.Keys)}.");
@@ -243,6 +248,198 @@ public sealed class WxmlEmitter
             cls += " " + converted;
         }
         _sb.Append(' ', indent * 2).Append("<view class=\"").Append(cls).Append("\"></view>\n");
+    }
+
+    private void EmitChart(MarkupElement element, int indent)
+    {
+        _stats.Charts++;
+        string? dataRaw = null;
+        string? heightRaw = null;
+        string? kindRaw = null;
+        string? showLegendRaw = null;
+        string? handler = null;
+
+        foreach (MarkupAttr attr in element.Attrs)
+        {
+            switch (attr.Name)
+            {
+                case "Data":
+                    dataRaw = attr.Value;
+                    break;
+                case "Height":
+                    heightRaw = attr.Value;
+                    break;
+                case "Kind":
+                    kindRaw = attr.Value;
+                    break;
+                case "ShowLegend":
+                    showLegendRaw = attr.Value;
+                    break;
+                case "@ontap":
+                    handler = attr.Value.Trim();
+                    break;
+                default:
+                    throw new CompileException($"Unsupported Chart attribute '{attr.Name}' at line {element.Line}. Supported: Data, Height, Kind, ShowLegend, @ontap.");
+            }
+        }
+
+        foreach (MarkupNode child in element.Children)
+        {
+            bool blankText = child is MarkupText text && string.IsNullOrWhiteSpace(text.Raw);
+            if (!blankText)
+            {
+                throw new CompileException($"<Chart> is a self-closing element and cannot have children at line {element.Line}. Move <Chart> into the surrounding layout instead.");
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(dataRaw))
+        {
+            throw new CompileException($"<Chart> requires a Data attribute (e.g. Data=\"ChartData\" or Data=\"@ChartData\") at line {element.Line}.");
+        }
+        string dataExpr = ParseChartData(dataRaw!, element.Line);
+        string heightExpr = heightRaw == null ? "{{220}}" : ParseChartHeight(heightRaw, element.Line);
+
+        string? kind = null;
+        if (kindRaw != null)
+        {
+            string normalized = kindRaw.Trim().ToLowerInvariant();
+            if (normalized is not ("bar" or "line" or "pie" or "donut"))
+            {
+                throw new CompileException($"<Chart> Kind must be bar, line, pie or donut at line {element.Line}: '{kindRaw}'.");
+            }
+            kind = normalized;
+        }
+
+        string showLegendExpr;
+        if (showLegendRaw == null)
+        {
+            showLegendExpr = "{{true}}";
+        }
+        else
+        {
+            string trimmed = showLegendRaw.Trim();
+            if (trimmed.StartsWith("@", StringComparison.Ordinal))
+            {
+                string expr = ParseChartDirectiveExpr(trimmed, "ShowLegend", element.Line);
+                showLegendExpr = "{{" + EscapeMustacheExpr(expr) + "}}";
+            }
+            else if (string.Equals(trimmed, "true", StringComparison.OrdinalIgnoreCase) || string.Equals(trimmed, "false", StringComparison.OrdinalIgnoreCase))
+            {
+                showLegendExpr = "{{" + trimmed.ToLowerInvariant() + "}}";
+            }
+            else
+            {
+                throw new CompileException($"<Chart> ShowLegend must be true, false or an @expression at line {element.Line}: '{showLegendRaw}'.");
+            }
+        }
+
+        string? bindTap = null;
+        if (handler != null)
+        {
+            if (!Regex.IsMatch(handler, @"^[A-Za-z_][A-Za-z0-9_]*$"))
+            {
+                throw new CompileException($"Unsupported event expression '@ontap=\"{handler}\"' at line {element.Line}. <Chart> @ontap supports a method name only; move arguments or lambdas into a component method.");
+            }
+            _stats.EventHandlers.Add(handler);
+            _stats.Events++;
+            bindTap = handler;
+        }
+
+        var sb = new StringBuilder();
+        sb.Append("<awa-chart chart-data=\"{{").Append(EscapeMustacheExpr(dataExpr)).Append("}}\" height=\"").Append(heightExpr).Append('"');
+        if (kind != null) sb.Append(" kind=\"").Append(kind).Append('"');
+        sb.Append(" show-legend=\"").Append(showLegendExpr).Append('"');
+        if (bindTap != null) sb.Append(" bind:tap=\"").Append(bindTap).Append('"');
+        sb.Append(" style=\"display:block;width:100%;\"></awa-chart>");
+        _sb.Append(' ', indent * 2).Append(sb).Append('\n');
+    }
+
+    private static string ParseChartData(string raw, int line)
+    {
+        string value = raw.Trim();
+        if (value.Length == 0)
+        {
+            throw new CompileException($"<Chart> Data must not be empty at line {line}.");
+        }
+        string expr;
+        if (value.StartsWith("@(", StringComparison.Ordinal))
+        {
+            expr = ParseChartDirectiveExpr(value, "Data", line);
+        }
+        else if (value.StartsWith("@", StringComparison.Ordinal))
+        {
+            expr = value[1..].Trim();
+            if (!Regex.IsMatch(expr, @"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"))
+            {
+                throw new CompileException($"<Chart> Data must be a WXML-safe data path or @(expression) at line {line}: '{raw}'.");
+            }
+            expr = Expr.Validate(expr, $"<Chart> Data at line {line}");
+        }
+        else
+        {
+            expr = value;
+            if (!Regex.IsMatch(expr, @"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"))
+            {
+                throw new CompileException($"<Chart> Data must be a WXML-safe data path (e.g. Data=\"ChartData\" or Data=\"@ChartData\") or @(expression) at line {line}: '{raw}'.");
+            }
+            expr = Expr.Validate(expr, $"<Chart> Data at line {line}");
+        }
+        if (expr.IndexOfAny(new[] { '"', '{', '}', '<', '>' }) >= 0)
+        {
+            throw new CompileException($"<Chart> Data expression contains characters unsafe for WXML at line {line}: '{raw}'.");
+        }
+        return expr;
+    }
+
+    private static string ParseChartHeight(string raw, int line)
+    {
+        string value = raw.Trim();
+        if (value.Length == 0)
+        {
+            throw new CompileException($"<Chart> Height must not be empty at line {line}.");
+        }
+        if (value.StartsWith("@", StringComparison.Ordinal))
+        {
+            string expr = ParseChartDirectiveExpr(value, "Height", line);
+            return "{{" + EscapeMustacheExpr(expr) + "}}";
+        }
+        if (!Regex.IsMatch(value, @"^\d+(\.\d+)?$") || !double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double px) || px <= 0)
+        {
+            throw new CompileException($"<Chart> Height must be a positive number of px or an @expression at line {line}: '{raw}'.");
+        }
+        return "{{" + value + "}}";
+    }
+
+    private static string ParseChartDirectiveExpr(string raw, string attrName, int line)
+    {
+        string expr;
+        if (raw.StartsWith("@(", StringComparison.Ordinal))
+        {
+            if (!raw.EndsWith(")", StringComparison.Ordinal))
+            {
+                throw new CompileException($"Unterminated '@(' expression in <Chart> {attrName} at line {line}: '{raw}'.");
+            }
+            expr = raw.Substring(2, raw.Length - 3).Trim();
+        }
+        else
+        {
+            expr = raw[1..].Trim();
+            if (!Regex.IsMatch(expr, @"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"))
+            {
+                throw new CompileException($"<Chart> {attrName} expression must be a data path or @(expression) at line {line}: '{raw}'.");
+            }
+        }
+        expr = Expr.Validate(expr, $"<Chart> {attrName} at line {line}");
+        if (expr.IndexOfAny(new[] { '"', '{', '}', '<', '>' }) >= 0)
+        {
+            throw new CompileException($"<Chart> {attrName} expression contains characters unsafe for WXML at line {line}: '{raw}'.");
+        }
+        return expr;
+    }
+
+    private static string EscapeMustacheExpr(string expr)
+    {
+        return expr.Replace("\"", "&quot;").Replace("<", "&lt;").Replace(">", "&gt;");
     }
 
     private void EmitEvent(MarkupAttr attr, MarkupElement element, List<string> eventAttrs)

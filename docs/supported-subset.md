@@ -22,9 +22,10 @@ awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不�
 | `<image ... />` | `<image ... />` | `src / mode` |
 | `<button ...>` | `<button ...>` | — |
 | `<AppIcon Name="..." Class="..." />` | `<view class="app-icon ai ai-<name> ...">` | 内置 CSS mask 图标；`Name` 可为静态或动态表达式 |
+| `<Chart ... />` | `<awa-chart ...>` | 内置 Canvas 2D 图表组件；需要 `usingComponents`，见第 7 节 |
 | 其他标签 | — | 编译错误：`Unsupported element <X>` |
 
-> 仅部分基础标签 + `<AppIcon>` 已实现；自定义组件（`<FilterBar>`、`<LineChart>` 等）尚未支持。
+> 仅部分基础标签 + `<AppIcon>` + `<Chart>` 已实现；通用自定义组件（`<FilterBar>`、`<LineChart>` 等）尚未支持。
 
 ## 2. 属性
 
@@ -124,7 +125,39 @@ __event: function (e) {
 - 实现为 `.app-icon.ai.ai-<name>`：16px 基准、继承 `currentColor`，使用 base64 SVG `mask-image`（在微信开发者工具模拟器已实测；真机 / Skyline 兼容性仍待验证）。
 - 不存在的图标名不会报错，但渲染为空白。
 
-## 7. CSS 抽取（`styleSheet`）
+## 7. `<Chart>` 图表组件（Canvas 2D）
+
+`<Chart>` 是编译器内建的自闭合标签，输出共享自定义组件 `<awa-chart>`（`components/awa-chart/`），绘制由 `runtime/awa2wx-canvas.js` 完成（无业务逻辑，纯渲染 + 命中测试）。仅当项目使用 `<Chart>` 时才写出组件与运行时文件，并自动在对应页面的 `.json` 写入 `"usingComponents": { "awa-chart": "../../components/awa-chart/awa-chart" }`。
+
+| 属性 | 必填 | 生成 WXML | 说明 |
+| --- | --- | --- | --- |
+| `Data` | 是 | `chart-data="{{...}}"` | 数据路径（`ChartData` / `@ChartData`）或 `@(expr)`；只允许 WXML 安全路径/表达式。C# 模板模式（`@code` 或 `csharpTemplates`）下可为 `@Helper()`，自动降为 `{{__tpl_N}}` |
+| `Height` | 否 | `height="{{220}}"` | 正数 px（默认 220）或 `@expr`（如 `@ChartHeight`） |
+| `Kind` | 否 | `kind="bar"` | `bar` / `line` / `pie` / `donut`，覆盖 payload 内的 `kind` |
+| `ShowLegend` | 否 | `show-legend="{{true}}"` | `true` / `false` 或 `@expr`，默认 `true` |
+| `@ontap` | 否 | `bind:tap="Handler"` | 仅支持方法名；带参调用/lambda 明确报错 |
+
+- 不支持子元素（如 `<Chart ...><div/></Chart>`）、未知属性、非法 `Kind`/`Height`/`Data`，均抛带行号的 `CompileException`。
+- 生成结构：`<awa-chart chart-data="{{ChartData}}" height="{{220}}" kind="bar" show-legend="{{true}}" bind:tap="OnTap" style="display:block;width:100%;"></awa-chart>`；内部 `<canvas type="2d">` 使用 DPR 缩放、`createSelectorQuery().select('#chart-canvas').fields({ node, size, rect })` 绘制，`onTap` 做命中测试并绘制 tooltip，同时 `triggerEvent('tap', ...)` 通知页面。
+- payload（大小写兼容：`kind`/`Kind`、`categories`/`Categories`、`series`/`Series`、`labels`/`Labels`、`values`/`Values`，`showLegend`/`ShowLegend`）：
+
+```json
+{
+  "kind": "bar",
+  "categories": ["1月", "2月", "3月"],
+  "series": [
+    { "name": "订单", "color": "#d97706", "values": [12, 18, 24] },
+    { "name": "复购", "color": "#0f766e", "values": [4, 6, 9] }
+  ],
+  "stacked": false,
+  "showLegend": true
+}
+```
+
+- 饼图/环形图简便写法：`{ "kind": "pie", "labels": ["小程序", "App", "网页"], "values": [46, 28, 18] }`（或 `slices` + `labels`）。C# 侧用普通 class/record（如 `ChartPayload` + `ChartSeriesView`）经 `toPlain()` 序列化即可，示例见 `samples/chart-mini/`。
+- 预览器会把 `<awa-chart>` 渲染为 HTML `<canvas>` 并复用同一 `awa2wx-canvas.js` 绘制与点击命中测试。
+
+## 8. CSS 抽取（`styleSheet`）
 
 - 全局 Token：**所有只包含 `--*` 自定义属性声明的顶层规则**都会写入 `app.wxss`；`:root` 会改写成 `page`，其他选择器（`.lens-root`、`.lens-root.dark`、`.root.dark` 等）原样保留。
 - 页内共享规则：按生成 WXML 中的 class + `extraClasses` 过滤顶层规则；只保留至少一个选择器命中的规则；跳过 `::-webkit-*`、`:root`、`html/body` 开头的选择器；忽略 `@media`、`@container`、`@supports` 等嵌套块；跳过 `@import`、`@theme`。
@@ -132,15 +165,16 @@ __event: function (e) {
 - `pageWxss` 中的手写覆盖（移动端布局、`mp-*` 类、`sticky`、表格滚动等）原样追加在抽取规则之后。
 - 微信对 WXSS 有自己的限制与差异；未识别的属性不会报错，但可能在真机上被忽略，建议在开发者工具 / 真机复核。
 
-## 8. 预览器（`preview/`）
+## 9. 预览器（`preview/`）
 
 - 单页工程输出 `preview/index.html`；多页工程输出 `preview/<page>/index.html` 与索引页 `preview/index.html`。
-- 由 `wxml-shim.js` 在浏览器里解释生成的 WXML 子集：`wx:if/elif/else`、`wx:for`（`wx:for-item` / `wx:for-index`）、`{{expr}}`、`bindtap` / `bindinput`、`data-*`、`<block>`。
+- 由 `wxml-shim.js` 在浏览器里解释生成的 WXML 子集：`wx:if/elif/else`、`wx:for`（`wx:for-item` / `wx:for-index`）、`{{expr}}`、`bindtap` / `bindinput`、`bind:tap`、`data-*`、`<block>`。
+- `<awa-chart>` 在预览中渲染为 HTML `<canvas>`，经 `preview/awa2wx-canvas.js` 绘制，点击会命中测试并重绘 tooltip（同时派发页面 `@ontap`）。
 - 通过内置 CommonJS loader 运行生成的 `page.js + data.js + runtime.js`（data/runtime 可缺省）；`Page()` / `setData()` 由 shim 提供，重新渲染 DOM 并保留输入框焦点。
 - 地址栏参数可注入初始状态：`?sample=saas`、`?tab=table`、`?dark=1`（参数本身由页面 behavior 解释，shim 只负责派发对应的 Page 方法）。
 - `awa2wx dev` / `awa2wx serve` 可启动零依赖本地服务器托管预览；它不是小程序运行时，不保证覆盖所有 WXML/WXSS 行为。
 
-## 9. 编译期诊断
+## 10. 编译期诊断
 
 - 所有解析/语义错误抛 `CompileException`，CLI 打印单行错误并返回退出码 1 或 2。
 - 可恢复的信息（丢弃的属性、无 `wx:key` 等）记录在 `CompileStats` / 构建报告里。

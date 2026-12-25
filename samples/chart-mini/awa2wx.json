@@ -1,0 +1,29 @@
+{
+  "name": "chart-mini",
+  "appId": "touristappid",
+  "preview": true,
+  "window": {
+    "navigationBarTitleText": "Charts · Canvas 2D",
+    "navigationBarBackgroundColor": "#f7f4ee",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f7f4ee",
+    "backgroundTextStyle": "light"
+  },
+  "csharp": {
+    "sources": [
+      "logic/ChartModels.cs",
+      "logic/ChartPage.cs"
+    ],
+    "output": "generated/csharp.js"
+  },
+  "pages": [
+    {
+      "name": "charts",
+      "title": "Charts · Canvas 2D",
+      "markup": "pages/Charts.awaui",
+      "styleSheet": "styles/theme.css",
+      "pageWxss": "styles/page.wxss",
+      "component": "ChartMini.ChartPage"
+    }
+  ]
+}

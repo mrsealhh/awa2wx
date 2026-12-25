@@ -1,0 +1,8 @@
+/* Mobile overrides for the chart sample page. */
+.card {
+  margin: 12px 12px;
+}
+
+.awa-chart {
+  width: 100%;
+}

@@ -70,6 +70,8 @@ public sealed class ComponentConfig
     public string? StyleSheet { get; set; }
     /// <summary>Optional WXSS appended after extracted shared rules.</summary>
     public string? PageWxss { get; set; }
+    /// <summary>Lower real C# template expressions/events in this component's markup even without a <c>@code</c> block. The component class must be declared <c>partial</c>.</summary>
+    public bool CSharpTemplates { get; set; }
 }
 
 public sealed class WindowConfig

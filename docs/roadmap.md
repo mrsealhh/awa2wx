@@ -22,7 +22,14 @@
 - [x] **块 lambda 事件**：顶层/输入块 lambda 生成 `__evt_N` 包装方法；循环内单组件方法调用块 lambda 降为 `__event` 派发；多参数/async lambda 仍明确报错
 - [x] 测试与文档：`TemplateLoweringM2Tests`（嵌套三层循环/模式绑定/内联块/块 lambda/错误行号），更新 `docs/supported-subset.md`、路线图
 - [ ] 模板 lowering 后续：`@for`/`@while`/`@switch` 标记控制流、事件包装 lambda 捕获模板变量、分支内语句块按条件惰性刷新、模式条件单次求值
-- [ ] 自定义组件 M2（slot/children、事件参数/lambda、ref props、有状态预览等；见 v0.6 节）
+
+### 自定义组件 M2
+- [x] **slot / children**：组件 `<slot>` / `<slot name="x">` → WXML `<slot>`；命名 slot 自动 `"options": { "multipleSlots": true }`；父级 `<StatBadge>...</StatBadge>` children 保留父级作用域并走正常 lowering；`slot="x"` 属性透传；无 slot/错误命名 slot/fallback content/页面 `<slot>` 均带 `path:line` 明确报错
+- [x] **组件事件 lambda / 带参调用**：`@onpick="() => OnPick('stat')"`、`() => _ = AsyncCall()`、块 lambda、`OnPick('stat')` → `ComponentEventLowering` 生成 `__evt_cN()` 包装（`<markup>.evt.g.cs`，`__bindings` 注册，Task 表达式返回 `Task`）；与 `TemplateLowering` 协作；JS behavior 页面、非 `partial` 外部类、带参/async lambda、捕获 `@foreach` 变量明确报错
+- [x] **有状态浏览器预览**：预览打包组件 WXML/JS/WXSS（`__AWUI_COMPONENT_DEFS`、组件 modules、`__previewRequireFresh`）；`wxml-shim.js` 实现 `Component()` 实例表（按节点路径持久化）、props observer、生命周期、内部事件、`triggerEvent` 派发、slot/命名 slot、嵌套组件、移除 detach；无预览定义时保留占位回退
+- [x] **外部组件 `csharpTemplates`**：`ComponentConfig.CSharpTemplates` 支持为无 `@code` 的外部 partial 组件类开启模板 lowering
+- [x] **示例/测试/文档**：`samples/component-mini`（slot child + `() => OnPick('stat')` + async lambda + 预览 smoke）、`tests/Awa2Wx.Tests/ComponentM2Tests.cs`（7 个用例）、`docs/components.md`/`supported-subset.md`/`roadmap.md` 刷新
+- [ ] 组件 M2 后续：带参/async lambda、slot fallback content、ref/out 属性与活对象 prop、组件 CSS 动态 class 自动推导、真实小程序多实例独立状态（模块级 C# 实例隔离）、真实 DevTools/真机验证
 
 ## v0.6.0 — 导入、`@code`/模板表达式、BCL、Chart、自定义组件
 
@@ -36,7 +43,7 @@
 - [x] **自定义组件 M1**：`components/<Tag>.awaui` 自动发现 + `awa2wx.json.components`、`components/<kebab>/<kebab>.{wxml,wxss,js,json}`、`usingComponents`（含嵌套/传递依赖）、`__props` → `Component.properties`（observer + `syncPage`）、`TriggerEvent` → `__cs.emit` → `triggerEvent`、`createComponent()` 生命周期、组件事件参数适配、预览占位
 - [x] **示例**：新增 `samples/notes-mini`（纯 `@code` + 模板表达式 + BCL + 异步持久化）、`samples/chart-mini`、`samples/component-mini`；`verify.ps1/sh` 覆盖 6 个示例
 - [x] **测试与文档**：78 个 xUnit；`docs/components.md`、`docs/import.md`、README/AGENTS/配置/支持子集/架构/路线图刷新；DevTools `notes` 场景脚本
-- [ ] 自定义组件 M2：slot/children（`<slot>`）、组件事件参数/lambda、ref 类型 prop 的活对象/集合适配、有状态浏览器预览、组件 CSS 动态 class 自动推导
+- [x] 自定义组件 M2（v0.7）：slot/children、组件事件 lambda/带参调用、有状态浏览器预览（见 v0.7 节）；ref 活对象 prop 与组件 CSS 动态 class 自动推导仍待后续
 - [ ] Canvas 图表 M2：更多图表类型/交互（缩放、拖拽、局部重绘、WebSocket 实时更新）、真机与 Skyline 验证（Issue #5/#6）
 - [ ] 更多 BCL / 类型化 `Wx.*` 桥（Issue #9）
 
@@ -119,7 +126,8 @@
 - [ ] 与 AwaLens 桌面端共享更多业务模块（过滤器、透视构建、趋势计算）的 C#→JS 编译
 
 ### UI 与渲染
-- [ ] 自定义组件 M2：slot/children、事件参数/lambda、ref props、有状态预览、组件 CSS 动态 class 推导
+- [x] **自定义组件 M2（v0.7）**：slot/children（默认/命名）、组件事件零参 lambda/带参调用包装、有状态浏览器预览、外部组件 `csharpTemplates`；剩余：ref/out props、组件 CSS 动态 class 推导、真实小程序多实例隔离
+- [ ] 组件 M2 剩余项：带参/async lambda、slot fallback、ref/out 活对象 prop、组件 CSS 动态 class 自动推导、真实 DevTools 多实例验证
 - [ ] 更多 `.awaui` 标签/属性（textarea、form、label、swiper、picker、rich-text）
 - [ ] CssTools 嵌套规则 / `@media` / rpx 转换与兼容性诊断
 - [ ] 自动从 data/runtime 推导动态 class

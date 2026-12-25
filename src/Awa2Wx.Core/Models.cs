@@ -72,6 +72,8 @@ public sealed class CompileStats
     public int TemplateExpressions { get; set; }
     public int TemplateLoops { get; set; }
     public int TemplateEvents { get; set; }
+    public int Slots { get; set; }
+    public HashSet<string> NamedSlots { get; } = new(StringComparer.Ordinal);
     public HashSet<string> UsedClasses { get; } = new(StringComparer.Ordinal);
     public HashSet<string> EventHandlers { get; } = new(StringComparer.Ordinal);
 }

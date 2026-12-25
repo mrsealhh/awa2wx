@@ -1,18 +1,21 @@
 <div class="root">
     <div class="hero">
-        <text class="eyebrow">awa2wx v0.6 · 自定义组件</text>
+        <text class="eyebrow">awa2wx v0.7 · 自定义组件 M2</text>
         <div class="title">@Summary</div>
-        <text class="summary">Picked: @Picked</text>
+        <text class="summary">Picked: @Picked · Refreshes: @Refreshes</text>
     </div>
 
     <div class="row">
-        <StatBadge Label="Apple" Count="@Apples" @onpick="OnPick" />
+        <StatBadge Label="Apple" Count="@Apples" @onpick="() => OnPick('stat')">
+            <text class="badge-note">slot child · @Picked</text>
+        </StatBadge>
         <StatBadge Label="Pear" Count="5" @onpick="OnPick" />
     </div>
 
     <div class="row">
         <FilterChip Label="All" Selected="true" @onselect="OnChip" />
         <FilterChip Label="Fresh" Selected="false" @onselect="OnChip" />
+        <FilterChip Label="Refresh" Selected="false" @onselect="() => _ = RefreshAsync()" />
     </div>
 
     <div class="btn btn-primary" @onclick="Increment">

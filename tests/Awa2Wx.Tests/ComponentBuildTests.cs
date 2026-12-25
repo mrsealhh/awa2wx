@@ -628,8 +628,7 @@ public sealed class ComponentBuildTests : IDisposable
 
         project = WritePageCase("<div>\n  <StatBadge Label=\"x\">\n    <text>child</text>\n  </StatBadge>\n</div>");
         var children = Assert.Throws<CompileException>(() => Awa2WxCompiler.Build(project, BuildOutDir("err3")));
-        Assert.Contains("Component <StatBadge> cannot have children", children.Message);
-        Assert.Contains("slots", children.Message);
+        Assert.Contains("Component <StatBadge> has no <slot> but children were provided", children.Message);
         Assert.Contains("pages/Home.awaui:2", children.Message);
 
         project = WritePageCase("<div>\n  <StatBadge Label=\"x\" Nope=\"1\" />\n</div>");
@@ -638,11 +637,11 @@ public sealed class ComponentBuildTests : IDisposable
         Assert.Contains("line 2", badProp.Message);
         Assert.Contains("Label, Count", badProp.Message);
 
-        // Event lambdas/args must be rejected before C# template lowering can turn them into wrappers.
+        // Parameterized component event lambdas are rejected with a clear line-mapped error.
         const string lambdaPage = """
             @namespace Demo
             <div>
-              <StatBadge Label="x" @onpick="() => OnPick('x')" />
+              <StatBadge Label="x" @onpick="(e) => OnPick(e.detail)" />
             </div>
             @code {
                 void OnPick(string s) { }
@@ -662,12 +661,12 @@ public sealed class ComponentBuildTests : IDisposable
             ["components/StatBadge.awaui"] = badgeMarkup,
         });
         var lambda = Assert.Throws<CompileException>(() => Awa2WxCompiler.Build(project, BuildOutDir("err5")));
-        Assert.Contains("plain method name only", lambda.Message);
+        Assert.Contains("parameter 'e' is not supported", lambda.Message);
         Assert.Contains("pages/Home.awaui:3", lambda.Message);
 
-        project = WritePageCase("<div>\n  <StatBadge Label=\"x\" @onpick=\"OnPick('x')\" />\n</div>");
+        project = WritePageCase("<div>\n  <StatBadge Label=\"x\" @onpick=\"1 + 2\" />\n</div>");
         var args = Assert.Throws<CompileException>(() => Awa2WxCompiler.Build(project, BuildOutDir("err6")));
-        Assert.Contains("plain method name only", args.Message);
+        Assert.Contains("Unsupported component event expression", args.Message);
         Assert.Contains("pages/Home.awaui:2", args.Message);
     }
 

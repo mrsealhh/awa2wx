@@ -1,0 +1,21 @@
+<div class="root">
+    <div class="hero">
+        <text class="eyebrow">awa2wx v0.6 · 自定义组件</text>
+        <div class="title">@Summary</div>
+        <text class="summary">Picked: @Picked</text>
+    </div>
+
+    <div class="row">
+        <StatBadge Label="Apple" Count="@Apples" @onpick="OnPick" />
+        <StatBadge Label="Pear" Count="5" @onpick="OnPick" />
+    </div>
+
+    <div class="row">
+        <FilterChip Label="All" Selected="true" @onselect="OnChip" />
+        <FilterChip Label="Fresh" Selected="false" @onselect="OnChip" />
+    </div>
+
+    <div class="btn btn-primary" @onclick="Increment">
+        <text>Apples +1</text>
+    </div>
+</div>

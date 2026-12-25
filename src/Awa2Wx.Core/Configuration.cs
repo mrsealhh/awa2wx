@@ -15,6 +15,8 @@ public sealed class Awa2WxProject
     public WindowConfig Window { get; set; } = new();
     public bool Preview { get; set; } = true;
     public List<PageConfig> Pages { get; set; } = new();
+    /// <summary>Optional explicit custom components. Unlisted capitalized tags are auto-discovered under components/&lt;Tag&gt;.awaui.</summary>
+    public List<ComponentConfig> Components { get; set; } = new();
     /// <summary>Optional C# sources to compile to a JS module (experimental restricted transpiler).</summary>
     public CSharpConfig? CSharp { get; set; }
     /// <summary>Optional AwAUI markup settings (imports/global usings applied to captured <c>@code</c> blocks).</summary>
@@ -51,8 +53,23 @@ public sealed class Awa2WxProject
         project.Directory = dir;
         project.Window ??= new WindowConfig();
         project.Pages ??= new List<PageConfig>();
+        project.Components ??= new List<ComponentConfig>();
         return project;
     }
+}
+
+public sealed class ComponentConfig
+{
+    /// <summary>PascalCase tag used in .awaui markup (e.g. StatBadge). Defaults to the markup filename without extension.</summary>
+    public string Tag { get; set; } = string.Empty;
+    /// <summary>Path to the component's .awaui markup, relative to the project directory.</summary>
+    public string Markup { get; set; } = string.Empty;
+    /// <summary>Fully-qualified C# component class. Defaults to &lt;markup @namespace&gt;.&lt;fileName&gt;.</summary>
+    public string? Component { get; set; }
+    /// <summary>AwAUI-style stylesheet for the component's WXSS. Defaults to the first page's styleSheet when omitted.</summary>
+    public string? StyleSheet { get; set; }
+    /// <summary>Optional WXSS appended after extracted shared rules.</summary>
+    public string? PageWxss { get; set; }
 }
 
 public sealed class WindowConfig

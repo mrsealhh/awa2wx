@@ -25,10 +25,13 @@ echo "==> build samples/notes-mini (@code C# component)"
 dotnet run --project src/Awa2Wx.Cli -c "$CONFIG" --no-build -- build samples/notes-mini --out artifacts/notes
 echo "==> build samples/chart-mini (<Chart> + Canvas 2D component)"
 dotnet run --project src/Awa2Wx.Cli -c "$CONFIG" --no-build -- build samples/chart-mini --out artifacts/chart
+echo "==> build samples/component-mini (custom components + usingComponents)"
+dotnet run --project src/Awa2Wx.Cli -c "$CONFIG" --no-build -- build samples/component-mini --out artifacts/component
 echo "==> node regression"
 node samples/awalens-mini/verify.js artifacts/sample/miniprogram
 node samples/hello-mini/verify.js artifacts/hello/miniprogram
 node samples/todo-mini/verify.js artifacts/todo/miniprogram
 node samples/notes-mini/verify.js artifacts/notes/miniprogram
 node samples/chart-mini/verify.js artifacts/chart/miniprogram
+node samples/component-mini/verify.js artifacts/component/miniprogram
 echo "All checks passed. Sample preview: artifacts/sample/preview/index.html"

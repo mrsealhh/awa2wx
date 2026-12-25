@@ -44,14 +44,31 @@ public sealed class WxmlEmitter
         "enhanced", "show-scrollbar", "src", "mode",
     };
 
+    private static readonly HashSet<string> NumericPropTypes = new(StringComparer.Ordinal)
+    {
+        "int", "long", "short", "byte", "double", "float", "decimal",
+    };
+
     private readonly CompileStats _stats;
     private readonly StringBuilder _sb = new();
     private readonly List<string> _warnings;
+    private readonly IReadOnlyDictionary<string, ComponentBinding>? _components;
 
     public WxmlEmitter(CompileStats stats, List<string> warnings)
+        : this(stats, warnings, null)
+    {
+    }
+
+    public WxmlEmitter(CompileStats stats, List<string> warnings, IReadOnlyDictionary<string, ComponentBinding>? components)
     {
         _stats = stats;
         _warnings = warnings;
+        _components = components;
+    }
+
+    public static bool IsBuiltinTag(string tag)
+    {
+        return TagMap.ContainsKey(tag) || tag is "AppIcon" or "Chart";
     }
 
     public string Emit(List<MarkupNode> nodes)
@@ -104,6 +121,11 @@ public sealed class WxmlEmitter
         if (element.Tag == "Chart")
         {
             EmitChart(element, indent);
+            return;
+        }
+        if (_components != null && _components.TryGetValue(element.Tag, out ComponentBinding? componentBinding))
+        {
+            EmitComponent(element, componentBinding, indent);
             return;
         }
         if (!TagMap.TryGetValue(element.Tag, out string? wxmlTag))
@@ -248,6 +270,104 @@ public sealed class WxmlEmitter
             cls += " " + converted;
         }
         _sb.Append(' ', indent * 2).Append("<view class=\"").Append(cls).Append("\"></view>\n");
+    }
+
+    private void EmitComponent(MarkupElement element, ComponentBinding binding, int indent)
+    {
+        foreach (MarkupNode child in element.Children)
+        {
+            bool blankText = child is MarkupText text && string.IsNullOrWhiteSpace(text.Raw);
+            if (!blankText)
+            {
+                throw new CompileException($"Component <{element.Tag}> cannot have children at line {element.Line}: slots/children are not supported yet. Pass data through properties or move the markup to the parent.");
+            }
+        }
+
+        var parts = new List<string>();
+        foreach (MarkupAttr attr in element.Attrs)
+        {
+            if (attr.Name == "@key") continue;
+            if (attr.Name.StartsWith("@on", StringComparison.Ordinal))
+            {
+                string eventKey = attr.Name[3..];
+                if (eventKey.Length == 0)
+                {
+                    throw new CompileException($"Missing event name on <{element.Tag}> at line {element.Line}.");
+                }
+                string handler = attr.Value.Trim();
+                if (!Regex.IsMatch(handler, @"^[A-Za-z_][A-Za-z0-9_]*$"))
+                {
+                    throw new CompileException($"Unsupported component event expression '{attr.Name}=\"{handler}\"' on <{element.Tag}> at line {element.Line}. Component events support a plain method name only (no arguments or lambdas).");
+                }
+                _stats.EventHandlers.Add(handler);
+                _stats.Events++;
+                parts.Add($"bind:{eventKey}=\"{handler}\"");
+                continue;
+            }
+            if (attr.Name is "class" or "Class")
+            {
+                CollectClasses(attr.Value);
+                parts.Add($"class=\"{ConvertInterpolations(attr.Value, element.Line, isAttribute: true)}\"");
+                continue;
+            }
+            if (attr.Name.StartsWith("@", StringComparison.Ordinal))
+            {
+                throw new CompileException($"Unsupported directive attribute '{attr.Name}' on component <{element.Tag}> at line {element.Line}.");
+            }
+            ComponentPropBinding? prop = binding.FindProp(attr.Name);
+            if (prop == null)
+            {
+                string available = binding.Props.Count == 0 ? "(none)" : string.Join(", ", binding.Props.Select(p => p.Name));
+                throw new CompileException($"Unknown property '{attr.Name}' on component <{element.Tag}> at line {element.Line}. Available properties: {available}.");
+            }
+            string raw = attr.Value;
+            bool hasValue = attr.HasValue;
+            if (!hasValue)
+            {
+                raw = IsBoolType(prop.Type) ? "true" : string.Empty;
+            }
+            string value = ContainsInterpolation(raw)
+                ? ConvertInterpolations(raw, element.Line, isAttribute: true)
+                : LiteralComponentAttrValue(raw, prop);
+            parts.Add($"{prop.WxmlName}=\"{value}\"");
+        }
+
+        _stats.Components++;
+        _stats.UsedComponents.Add(binding.KebabTag);
+        string open = "<" + binding.KebabTag;
+        if (parts.Count > 0) open += " " + string.Join(" ", parts);
+        _sb.Append(' ', indent * 2).Append(open).Append("></").Append(binding.KebabTag).Append(">\n");
+    }
+
+    private static bool IsBoolType(string type) => type is "bool" or "boolean";
+
+    private static bool ContainsInterpolation(string raw)
+    {
+        for (int i = 0; i < raw.Length - 1; i++)
+        {
+            if (raw[i] != '@') continue;
+            char next = raw[i + 1];
+            if (next == '(' || char.IsLetter(next) || next == '_') return true;
+        }
+        return false;
+    }
+
+    private static string LiteralComponentAttrValue(string raw, ComponentPropBinding prop)
+    {
+        string value = raw.Trim();
+        if (IsBoolType(prop.Type))
+        {
+            if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "{{true}}";
+            if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "{{false}}";
+            return EscapeAttr(raw);
+        }
+        if (NumericPropTypes.Contains(prop.Type)
+            && Regex.IsMatch(value, @"^-?\d+(\.\d+)?$")
+            && double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _))
+        {
+            return "{{" + value + "}}";
+        }
+        return EscapeAttr(raw);
     }
 
     private void EmitChart(MarkupElement element, int indent)

@@ -42,15 +42,16 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 
 | 路径 | 职责 | 改动时优先看 |
 | --- | --- | --- |
-| `src/Awa2Wx.Core/Awa2WxCompiler.cs` | 构建编排：配置校验、C# 编译、WXML/WXSS/JS 写出、多页预览、报告 | `Build`、`GenerateComponentBehavior`、`EmitPreviewPage` |
+| `src/Awa2Wx.Core/Awa2WxCompiler.cs` | 构建编排：配置校验、自定义组件发现/编译、C# 编译、WXML/WXSS/JS 写出、多页预览、报告 | `Build`、`DiscoverComponents`、`GenerateComponentBehavior`、`EmitPreviewPage` |
+| `src/Awa2Wx.Core/Components.cs` | 自定义组件命名（kebab/lowerCamel）与 `ComponentBinding`/props 绑定 | `ComponentNaming`、`ComponentBinding` |
 | `src/Awa2Wx.Core/AwauiParser.cs` | `.awaui` 子集 AST 解析 | 元素/属性/`@if`/`@foreach`/插值 |
 | `src/Awa2Wx.Core/WxmlEmitter.cs` | AST → WXML；`span` 降级、事件、`wx:key`、AppIcon | `EmitElement`、`EmitEvent`、`DeriveKey` |
 | `src/Awa2Wx.Core/Expr.cs` | 模板表达式黑名单 + 赋值检测 + 事件参数切分 | `Validate` |
 | `src/Awa2Wx.Core/CssTools.cs` | CSS 顶层规则解析、Token（纯自定义属性规则）、可达规则、keyframes | `Analyze`、`IsTokenRule` |
-| `src/Awa2Wx.Core/CSharp/CSharpTranspiler.cs` | Roslyn 编译、prelude（`Wx` 桩）、类型元数据 `__view`/`__methods`、诊断 | `PreludeSource`、`BuildMetadata` |
-| `src/Awa2Wx.Core/CSharp/CSharpEmitter.cs` | C# AST → JS（类/语句/表达式/LINQ/Task/Wx 映射） | `EmitClass`、`EmitInvocation`、`EmitObjectCreation`（性能快路径！） |
-| `src/Awa2Wx.Core/Templates/csharp-runtime.js` | C# JS 运行时：`List`/`Dictionary`/LINQ/`CsString`/Math/`Task`/`wx`/`createPage`/`syncPage` | `createPage`、`toPlain`、`wxApi` |
-| `src/Awa2Wx.Core/Templates/wxml-shim.js` | 浏览器预览版 WXML 解释器（`wx:if/for`、`{{}}`、`bindtap/bindinput`） | 仅预览用，非小程序运行时 |
+| `src/Awa2Wx.Core/CSharp/CSharpTranspiler.cs` | Roslyn 编译、prelude（`Wx`/AwAUI 桩）、类型元数据 `__view`/`__props`/`__methods`、诊断 | `PreludeSource`、`BuildMetadata`、`CollectProps` |
+| `src/Awa2Wx.Core/CSharp/CSharpEmitter.cs` | C# AST → JS（类/语句/表达式/LINQ/Task/Wx/TriggerEvent 映射） | `EmitClass`、`EmitInvocation`、`EmitObjectCreation`（性能快路径！） |
+| `src/Awa2Wx.Core/Templates/csharp-runtime.js` | C# JS 运行时：`List`/`Dictionary`/LINQ/`CsString`/Math/`Task`/`wx`/`createPage`/`createComponent`/`emit`/`syncPage` | `createPage`、`createComponent`、`toPlain`、`wxApi` |
+| `src/Awa2Wx.Core/Templates/wxml-shim.js` | 浏览器预览版 WXML 解释器（`wx:if/for`、`{{}}`、`bindtap/bindinput`、自定义组件占位 `<div class="awa-component">`） | 仅预览用，非小程序运行时 |
 | `src/Awa2Wx.Core/Templates/awa2wx-canvas.js` | 纯 Canvas 2D 图表渲染器：`render/hitTest/tooltipText/drawTooltip/normalize/computeLayout` | 仅渲染逻辑，勿在组件/预览重复实现 |
 | `src/Awa2Wx.Core/Templates/awa-chart.{js,wxml,wxss,json}` | `<Chart>` 生成的 `awa-chart` 小程序组件模板（`createSelectorQuery` + DPR + tooltip） | 组件属性 `chartData/height/kind/showLegend` |
 | `src/Awa2Wx.Core/Templates/preview-boot.js` | 预览启动（加载页面模块 + shim） | 占位符 `__PAGE_MODULE__` |
@@ -64,6 +65,7 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 | `samples/awalens-mini/` | **旗舰示例**：C# 控制器 `logic/OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs`；无 JS behavior/runtime/data | 页面绑定范式 |
 | `samples/notes-mini/` | `@code` C# 组件示例（`Notes.awaui` 内嵌 C# + 模板表达式） | 模板 lowering 回归 |
 | `samples/chart-mini/` | Canvas 2D 图表示例：`ChartPage.cs` + `ChartModels.cs` + `<Chart>`（柱状/折线/饼图）→ `awa-chart` 组件；`verify.js` 执行组件与渲染器 | `<Chart>` 属性/`awa2wx-canvas.js` 回归 |
+| `samples/component-mini/` | 自定义组件示例：`components/StatBadge.awaui`、`FilterChip.awaui`（自动发现）+ `pages/Home.awaui` + `logic/HomePage.cs`；`verify.js` 执行组件 `createComponent` 与父页面事件适配 | `usingComponents`/props/`TriggerEvent` 回归 |
 | `samples/todo-mini/` | 最小 C# 组件示例（`TodoPage.cs` + `TodoModels.cs`） | C# 子集示例 |
 | `samples/hello-mini/` | 最小 JS starter（无 C#） | `awa2wx init` 产物 |
 | `tools/snapshot-to-cs/snapshot_to_csharp.py` | AwaLens 快照 JS/JSON → 强类型 C# 数据 | 重新生成 `SnapshotData.cs` |
@@ -71,6 +73,7 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 | `docs/csharp-subset.md` | **C# 子集支持范围、差异、限制（扩展 C# 前必读）** | — |
 | `docs/supported-subset.md` | `.awaui` 语法子集与 CSS 抽取规则 | — |
 | `docs/configuration.md` | `awa2wx.json` 配置规范 | — |
+| `docs/components.md` | 自定义组件（v0.6 M1）：配置/自动发现、props/事件契约、`createComponent` 生命周期、限制 | — |
 | `docs/import.md` | `awa2wx import` 用法、自动化范围与 gap 映射 | — |
 | `docs/architecture.md` | 数据流、各层设计、扩展点 | — |
 | `docs/roadmap.md` | 已完成/下一步/非目标 | — |
@@ -82,7 +85,7 @@ awa2wx.json
   ├─ .awaui ──AwauiParser──► CST/AST ──WxmlEmitter──► .wxml
   ├─ styleSheet (app.css) ──CssTools──► app.wxss(Token) + page.wxss(可达规则+覆盖)
   ├─ csharp.sources ──Roslyn──► CSharpEmitter ──► generated/csharp.js ──► runtime/awa2wx-runtime.js
-  │     元数据: Class.__view（public 可读成员→data） / Class.__methods（public 方法→事件包装）
+  │     元数据: Class.__view（public 可读成员→data） / Class.__props（public 可写成员→组件 properties） / Class.__methods（public 方法→事件包装）
   ├─ page.component ──► 自动生成 pages/<name>/<name>.js:
   │     const c = new __types["Ns.Component"](); Page(__rt.createPage(c));
   │     事件调用 → invokeComponent() → Promise 完成后再 syncPage() → toPlain → 顶层 diff setData
@@ -100,6 +103,7 @@ awa2wx.json
 
 **可用（v0.5.0）**
 - `.awaui`: `div/span/text/input/scroll-view/image/button`、`@if/else if/else`、`@foreach`、`@key`、`@expr`/`@(expr)`、`@onclick/@oninput/...`、`<AppIcon>`；`<Chart Data="..." Height="220" Kind="bar|line|pie|donut" ShowLegend="true" @ontap="Method" />` → `<awa-chart>` 组件 + `runtime/awa2wx-canvas.js`（仅使用图表时写出，页面 `.json` 自动 `usingComponents`，预览用 `<canvas>` 绘制）；模板表达式目前是 **JS 兼容子集**（单引号字符串、`.length` 等），不是 Roslyn 语义编译。
+- 自定义组件（v0.6 M1）：`components/<Tag>.awaui` 或 `awa2wx.json.components`；大写未知标签自动发现；`components/<kebab>/<kebab>.{wxml,wxss,js,json}` + 页面/组件 `usingComponents`（含嵌套/传递依赖）；`__props` → `Component.properties`（observer 写回 C# 实例 + `syncPage`）；`TriggerEvent(name[, detail])` → `__cs.emit` → `triggerEvent`；`createComponent` 生命周期 `attached/ready/detached` 映射 `OnLoad/OnShow/OnMount/OnReady/OnUnload/OnUnmount`；限制：无 slot/children、组件事件只接受纯方法名（拒绝参数/lambda）、预览占位、对象引用非活引用（见 `docs/components.md`）。
 - C# 子集：class/struct/record/static class/enum；字段/自动属性/计算属性/构造/方法（含 C# 12 primary constructor）/继承与 `override`/局部函数/方法组；if/for/foreach/while/do/switch（自动 `break`）/try-catch/throw（异常构造映射 `Error`，`ex.Message`→`.message`，`throw;` 重抛）；`?.`/`?[]`、`switch` 表达式与模式匹配（常量/关系/属性/类型/声明/`var`/`not`/`and`/`or`/`_`）、record `with`、nullable `.HasValue/.Value`、字符串插值/格式化、lambda、LINQ 子集、`List<T>`（含 capacity 构造）/`Dictionary<K,V>`、`async/await`、`Task.Delay/FromResult/CompletedTask/WhenAll`、`Wx.*` 桥（`ShowToast/ShowLoading/HideLoading/SetStorage/GetStorage/RemoveStorage/SetClipboard/GetClipboard/VibrateShort/ShowModal/Request`）。
 - 生命周期：`OnLoad(options)`（query 参数传入）、`OnShow`、`OnReady`、`OnHide`、`OnUnload`；异步方法在首个 `await` 前写入的状态会立即 flush 到页面，resolve 后再 sync。
 - `awa2wx import`（v0.6）：从已有 AwAUI 项目生成可构建骨架 + `IMPORT_REPORT.md` + `import-manifest.json`，如实列出 `@code`/模板表达式/图表/`Platform` 等 blocker 与自动构建结果（见 `docs/import.md`）。
@@ -137,7 +141,7 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 
 ## 7. 验证清单（提交前）
 
-- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（71 tests + 5 samples + Node 回归）
+- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（78 tests + 6 samples + Node 回归）
 - [ ] 新增语言/语法特性有失败用例（验证不支持的报错）与成功用例
 - [ ] 涉及 UI 输出时检查 `artifacts/sample/REPORT.md` 包体变化，保持主包 < 2MB
 - [ ] 涉及模板/CSS/事件时更新对应 docs（`supported-subset.md` / `configuration.md` / `csharp-subset.md`）

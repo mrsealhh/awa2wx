@@ -23,9 +23,10 @@ awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不�
 | `<button ...>` | `<button ...>` | — |
 | `<AppIcon Name="..." Class="..." />` | `<view class="app-icon ai ai-<name> ...">` | 内置 CSS mask 图标；`Name` 可为静态或动态表达式 |
 | `<Chart ... />` | `<awa-chart ...>` | 内置 Canvas 2D 图表组件；需要 `usingComponents`，见第 7 节 |
+| `<StatBadge ... />` 等大写标签 | `<stat-badge ...></stat-badge>` | 自定义组件（`awa2wx.json.components` 或自动发现 `components/<Tag>.awaui`）；props/事件/限制见 [components.md](components.md)；M1 不支持子节点（slot） |
 | 其他标签 | — | 编译错误：`Unsupported element <X>` |
 
-> 仅部分基础标签 + `<AppIcon>` + `<Chart>` 已实现；通用自定义组件（`<FilterBar>`、`<LineChart>` 等）尚未支持。
+> 基础标签 + `<AppIcon>` + `<Chart>` + 自定义组件（v0.6 M1）已实现；完整组件契约与 M1 限制（无 slot/children、事件仅纯方法名、预览占位）见 [components.md](components.md)。
 
 ## 2. 属性
 

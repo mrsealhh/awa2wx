@@ -66,6 +66,10 @@ public static class Awa2WxCompiler
             markupDocs[page.Name] = AwauiParser.ParseDocument(File.ReadAllText(markupFile, Encoding.UTF8));
         }
 
+        // Discover explicit + auto-discovered custom components (components/<Tag>.awaui) before C# compilation.
+        Dictionary<string, ComponentWorkspace> components = DiscoverComponents(project, projectDir, markupDocs, markupPaths);
+        ValidateAllComponentUsage(project, markupDocs, markupPaths, components);
+
         // C# sources -> JS module: project csharp.sources + @code blocks captured from .awaui files.
         var csharpSources = new List<CSharpSourceFile>();
         if (project.CSharp != null)
@@ -76,7 +80,12 @@ public static class Awa2WxCompiler
                 csharpSources.Add(new CSharpSourceFile(sourceRel, File.ReadAllText(full, Encoding.UTF8)));
             }
         }
-        List<string> projectUsings = CollectMarkupUsings(project, projectDir, markupPaths);
+        var allMarkupPaths = new Dictionary<string, string>(markupPaths, StringComparer.Ordinal);
+        foreach (ComponentWorkspace comp in components.Values.OrderBy(c => c.Tag, StringComparer.Ordinal))
+        {
+            allMarkupPaths["component:" + comp.Tag] = comp.MarkupFile;
+        }
+        List<string> projectUsings = CollectMarkupUsings(project, projectDir, allMarkupPaths);
         foreach (PageConfig page in project.Pages)
         {
             AwauiDocument doc = markupDocs[page.Name];
@@ -94,6 +103,11 @@ public static class Awa2WxCompiler
                 page.Component = doc.Namespace!.Trim() + "." + Path.GetFileNameWithoutExtension(page.Markup);
             }
             csharpSources.AddRange(MarkupCSharpSynthesizer.Synthesize(doc, page.Component!, page.Markup, projectUsings));
+        }
+        foreach (ComponentWorkspace comp in components.Values.OrderBy(c => c.Tag, StringComparer.Ordinal))
+        {
+            if (comp.Doc.CodeBlocks.Count == 0) continue;
+            csharpSources.AddRange(MarkupCSharpSynthesizer.Synthesize(comp.Doc, comp.FullName, comp.MarkupRel, projectUsings));
         }
 
         // Lower C# template expressions/loops/events for @code pages (and opt-in component pages) before C# compilation.
@@ -113,6 +127,16 @@ public static class Awa2WxCompiler
             if (!string.IsNullOrWhiteSpace(lowered.GeneratedSource))
             {
                 csharpSources.Add(new CSharpSourceFile(page.Markup.Replace('\\', '/') + ".tpl.g.cs", lowered.GeneratedSource!));
+            }
+        }
+        foreach (ComponentWorkspace comp in components.Values.OrderBy(c => c.Tag, StringComparer.Ordinal))
+        {
+            if (comp.Doc.CodeBlocks.Count == 0) continue;
+            TemplateLoweringResult lowered = TemplateLowering.Lower(comp.Doc, comp.FullName, comp.MarkupRel, csharpBaseSources, projectUsings);
+            comp.TemplateResult = lowered;
+            if (!string.IsNullOrWhiteSpace(lowered.GeneratedSource))
+            {
+                csharpSources.Add(new CSharpSourceFile(comp.MarkupRel.Replace('\\', '/') + ".tpl.g.cs", lowered.GeneratedSource!));
             }
         }
 
@@ -165,6 +189,40 @@ public static class Awa2WxCompiler
             }
         }
 
+        // Validate custom component C# classes and build the tag -> property registry used by WxmlEmitter.
+        var componentBindings = new Dictionary<string, ComponentBinding>(StringComparer.Ordinal);
+        var kebabTags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (ComponentWorkspace comp in components.Values.OrderBy(c => c.Tag, StringComparer.Ordinal))
+        {
+            if (!kebabTags.TryAdd(comp.KebabTag, comp.Tag))
+            {
+                throw new CompileException($"Component tags '{kebabTags[comp.KebabTag]}' and '{comp.Tag}' both map to WXML tag '{comp.KebabTag}'.");
+            }
+            if (csharpResult == null)
+            {
+                throw new CompileException($"Component <{comp.Tag}> references C# component '{comp.FullName}', but no C# sources were compiled for it.");
+            }
+            CSharpTypeMetadata? type = csharpResult.FindType(comp.FullName);
+            if (type == null)
+            {
+                string available = string.Join(", ", csharpResult.Types.Select(t => t.FullName));
+                throw new CompileException($"C# component type '{comp.FullName}' for component <{comp.Tag}> was not found. Available types: {available}.");
+            }
+            if (type.Kind is "enum" or "staticClass")
+            {
+                throw new CompileException($"C# component '{comp.FullName}' for <{comp.Tag}> cannot be a {type.Kind}; use a class, record or struct with a public parameterless constructor.");
+            }
+            if (!type.HasParameterlessConstructor)
+            {
+                throw new CompileException($"C# component '{comp.FullName}' for <{comp.Tag}> must have a public parameterless constructor.");
+            }
+            componentBindings[comp.Tag] = new ComponentBinding(
+                comp.Tag,
+                comp.KebabTag,
+                comp.FullName,
+                type.Props.Select(p => new ComponentPropBinding(p.Name, p.Type)));
+        }
+
         // Phase 1: read, parse and compile everything in memory before touching output.
         var plans = new List<PagePlan>();
         string? globalTokensCss = null;
@@ -193,7 +251,7 @@ public static class Awa2WxCompiler
                 }
             }
             var warnings = new List<string>();
-            string wxml = new WxmlEmitter(stats, warnings).Emit(ast);
+            string wxml = new WxmlEmitter(stats, warnings, componentBindings).Emit(ast);
 
             CssAnalysis? css = null;
             if (styleSheetPath != null)
@@ -243,6 +301,52 @@ public static class Awa2WxCompiler
             });
         }
 
+        // Emit custom component WXML/WXSS in memory (same CSS pipeline as pages).
+        var componentPlans = new List<ComponentPlan>();
+        foreach (ComponentWorkspace comp in components.Values.OrderBy(c => c.Tag, StringComparer.Ordinal))
+        {
+            List<MarkupNode> compAst = comp.TemplateResult?.Nodes ?? comp.Doc.Nodes;
+            var compStats = new CompileStats();
+            if (comp.TemplateResult != null)
+            {
+                compStats.TemplateExpressions = comp.TemplateResult.ExpressionCount;
+                compStats.TemplateLoops = comp.TemplateResult.LoopCount;
+                compStats.TemplateEvents = comp.TemplateResult.EventCount;
+            }
+            var compWarnings = new List<string>();
+            string compWxml = new WxmlEmitter(compStats, compWarnings, componentBindings).Emit(compAst);
+
+            CssAnalysis? compCss = null;
+            if (!string.IsNullOrWhiteSpace(comp.StyleSheet))
+            {
+                string styleSheetPath = ResolveExisting(projectDir, comp.StyleSheet!, $"component '{comp.Tag}' styleSheet");
+                string appCss = File.ReadAllText(styleSheetPath, Encoding.UTF8);
+                compCss = CssTools.Analyze(appCss, compStats.UsedClasses);
+                if (globalTokensCss == null)
+                {
+                    globalTokensCss = compCss.TokensCss;
+                    globalStyleSource = comp.StyleSheet;
+                }
+            }
+            string overrideWxss = string.Empty;
+            if (!string.IsNullOrWhiteSpace(comp.PageWxss))
+            {
+                string overridePath = ResolveExisting(projectDir, comp.PageWxss!, $"component '{comp.Tag}' pageWxss");
+                overrideWxss = File.ReadAllText(overridePath, Encoding.UTF8);
+            }
+            string compWxss = BuildWxss(compCss, comp.StyleSheet, comp.PageWxss, overrideWxss, "component");
+            componentPlans.Add(new ComponentPlan
+            {
+                Workspace = comp,
+                Wxml = compWxml,
+                Wxss = compWxss,
+                Stats = compStats,
+                Css = compCss,
+                Warnings = compWarnings,
+            });
+        }
+        var componentPlansByWxml = componentPlans.ToDictionary(p => p.Workspace.KebabTag, StringComparer.Ordinal);
+
         // Phase 2: write the mini program project.
         string mpDir = Path.Combine(outDir, "miniprogram");
         string previewDir = Path.Combine(outDir, "preview");
@@ -285,9 +389,13 @@ public static class Awa2WxCompiler
             WriteText(wxmlPath, plan.Wxml);
             WriteText(wxssPath, plan.Wxss);
             WriteText(jsPath, plan.Js);
-            string pageJson = plan.Stats.Charts > 0
-                ? "{\n  \"navigationBarTitleText\": " + JsonSerializer.Serialize(plan.Title) + ",\n  \"usingComponents\": {\n    \"awa-chart\": \"../../components/awa-chart/awa-chart\"\n  }\n}\n"
-                : "{\n  \"navigationBarTitleText\": " + JsonSerializer.Serialize(plan.Title) + ",\n  \"usingComponents\": {}\n}\n";
+            var pageUsing = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            if (plan.Stats.Charts > 0) pageUsing["awa-chart"] = "../../components/awa-chart/awa-chart";
+            foreach (string kebab in CollectComponentDependencies(plan.Stats.UsedComponents, componentPlansByWxml))
+            {
+                pageUsing[kebab] = $"../../components/{kebab}/{kebab}";
+            }
+            string pageJson = "{\n  \"navigationBarTitleText\": " + JsonSerializer.Serialize(plan.Title) + ",\n  \"usingComponents\": " + FormatUsingComponents(pageUsing) + "\n}\n";
             WriteText(Path.Combine(pageDir, plan.Config.Name + ".json"), pageJson);
             if (plan.DataJs != null)
             {
@@ -325,6 +433,25 @@ public static class Awa2WxCompiler
                 Stats = plan.Stats,
                 Css = plan.Css,
             });
+        }
+
+        // Write transpiled custom components: components/<kebab>/<kebab>.{wxml,wxss,js,json}.
+        foreach (ComponentPlan cplan in componentPlans)
+        {
+            string kebab = cplan.Workspace.KebabTag;
+            string compDir = Path.Combine(mpDir, "components", kebab);
+            Directory.CreateDirectory(compDir);
+            WriteText(Path.Combine(compDir, kebab + ".wxml"), cplan.Wxml);
+            WriteText(Path.Combine(compDir, kebab + ".wxss"), cplan.Wxss);
+            string compJs = "// " + GeneratedHeader + "\n" + GenerateComponentBehavior(cplan.Workspace, csharpModuleRel!, csharpRuntimeRel);
+            WriteText(Path.Combine(compDir, kebab + ".js"), compJs);
+            var nestedUsing = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            foreach (string nested in cplan.Stats.UsedComponents.OrderBy(t => t, StringComparer.Ordinal))
+            {
+                nestedUsing[nested] = $"../{nested}/{nested}";
+            }
+            string compJson = "{\n  \"component\": true,\n  \"styleIsolation\": \"apply-shared\",\n  \"usingComponents\": " + FormatUsingComponents(nestedUsing) + "\n}\n";
+            WriteText(Path.Combine(compDir, kebab + ".json"), compJson);
         }
 
         // Phase 3: browser preview (reuses the same generated WXML/WXSS/JS).
@@ -370,7 +497,7 @@ public static class Awa2WxCompiler
             CSharp = csharpResult,
             CSharpModulePath = csharpModuleRel,
         };
-        WriteText(reportPath, BuildReport(project, plans, result));
+        WriteText(reportPath, BuildReport(project, plans, componentPlans, result));
         return result;
     }
 
@@ -453,6 +580,257 @@ public static class Awa2WxCompiler
             "const __types = require(" + JsonSerializer.Serialize(typesRequire) + ");\n" +
             "const __component = new __types[" + JsonSerializer.Serialize(page.Component!) + "]();\n" +
             "Page(__rt.createPage(__component));\n";
+    }
+
+    private static string GenerateComponentBehavior(ComponentWorkspace comp, string csharpModuleRel, string csharpRuntimeRel)
+    {
+        string rel = $"components/{comp.KebabTag}/{comp.KebabTag}.js";
+        string runtimeRequire = ComputeRequirePath(rel, csharpRuntimeRel);
+        string typesRequire = ComputeRequirePath(rel, csharpModuleRel);
+        return "const __rt = require(" + JsonSerializer.Serialize(runtimeRequire) + ");\n" +
+            "const __types = require(" + JsonSerializer.Serialize(typesRequire) + ");\n" +
+            "Component(__rt.createComponent(new __types[" + JsonSerializer.Serialize(comp.FullName) + "]()));\n";
+    }
+
+    private static Dictionary<string, ComponentWorkspace> DiscoverComponents(
+        Awa2WxProject project,
+        string projectDir,
+        Dictionary<string, AwauiDocument> markupDocs,
+        Dictionary<string, string> markupPaths)
+    {
+        var components = new Dictionary<string, ComponentWorkspace>(StringComparer.Ordinal);
+        var roots = new List<(string DisplayPath, List<MarkupNode> Nodes)>();
+        string? defaultStyleSheet = project.Pages.Count > 0 ? project.Pages[0].StyleSheet : null;
+
+        void AddComponent(string tag, string markupRel, string markupFile, AwauiDocument doc, ComponentConfig config)
+        {
+            string fullName = !string.IsNullOrWhiteSpace(config.Component)
+                ? config.Component!.Trim()
+                : ResolveDefaultComponentName(tag, doc, markupFile, markupRel);
+            string? styleSheet = config.StyleSheet is not null ? config.StyleSheet : defaultStyleSheet;
+            var workspace = new ComponentWorkspace
+            {
+                Tag = tag,
+                KebabTag = ComponentNaming.KebabCase(tag),
+                MarkupRel = markupRel.Replace('\\', '/'),
+                MarkupFile = markupFile,
+                Doc = doc,
+                FullName = fullName,
+                StyleSheet = styleSheet,
+                PageWxss = config.PageWxss,
+            };
+            components.Add(tag, workspace);
+            roots.Add((workspace.MarkupRel, doc.Nodes));
+        }
+
+        foreach (PageConfig page in project.Pages)
+        {
+            roots.Add((page.Markup.Replace('\\', '/'), markupDocs[page.Name].Nodes));
+        }
+
+        foreach (ComponentConfig cfg in project.Components)
+        {
+            if (string.IsNullOrWhiteSpace(cfg.Markup))
+            {
+                throw new CompileException("Component entry in awa2wx.json must configure 'markup'.");
+            }
+            string markupFile = ResolveExisting(projectDir, cfg.Markup, "component markup");
+            string rel = Path.GetRelativePath(projectDir, markupFile).Replace('\\', '/');
+            string tag = string.IsNullOrWhiteSpace(cfg.Tag) ? Path.GetFileNameWithoutExtension(markupFile) : cfg.Tag.Trim();
+            if (!Regex.IsMatch(tag, @"^[A-Z][A-Za-z0-9]*$"))
+            {
+                throw new CompileException($"Invalid component tag '{tag}' for markup '{rel}'. Use PascalCase letters/digits starting with an uppercase letter.");
+            }
+            if (components.ContainsKey(tag))
+            {
+                throw new CompileException($"Duplicate component tag '{tag}'.");
+            }
+            AwauiDocument doc = AwauiParser.ParseDocument(File.ReadAllText(markupFile, Encoding.UTF8));
+            AddComponent(tag, rel, markupFile, doc, cfg);
+        }
+
+        // Auto-discover capitalized unknown tags from page/component markup via components/<Tag>.awaui.
+        for (int qi = 0; qi < roots.Count; qi++)
+        {
+            var (displayPath, nodes) = roots[qi];
+            foreach ((string tag, int line) in EnumerateElementTags(nodes))
+            {
+                if (WxmlEmitter.IsBuiltinTag(tag) || components.ContainsKey(tag)) continue;
+                if (tag.Length == 0 || !char.IsUpper(tag[0])) continue;
+                if (!Regex.IsMatch(tag, @"^[A-Z][A-Za-z0-9]*$"))
+                {
+                    throw new CompileException($"{displayPath}:{line}: Unsupported component <{tag}>: tag must be PascalCase letters/digits.");
+                }
+                string? file = FindAutoComponentFile(projectDir, tag);
+                if (file == null)
+                {
+                    throw new CompileException($"{displayPath}:{line}: Unsupported component <{tag}>: no 'components' entry in awa2wx.json and 'components/{tag}.awaui' was not found.");
+                }
+                string rel = Path.GetRelativePath(projectDir, file).Replace('\\', '/');
+                AwauiDocument doc = AwauiParser.ParseDocument(File.ReadAllText(file, Encoding.UTF8));
+                var cfg = new ComponentConfig { Tag = tag, Markup = rel };
+                AddComponent(tag, rel, file, doc, cfg);
+            }
+        }
+        return components;
+    }
+
+    private static string ResolveDefaultComponentName(string tag, AwauiDocument doc, string markupFile, string markupRel)
+    {
+        string baseName = Path.GetFileNameWithoutExtension(markupFile);
+        if (!string.IsNullOrWhiteSpace(doc.Namespace))
+        {
+            return doc.Namespace!.Trim() + "." + baseName;
+        }
+        if (doc.CodeBlocks.Count > 0)
+        {
+            throw new CompileException($"Component '{tag}' markup '{markupRel}' contains @code blocks without @namespace. Add '@namespace Your.Namespace' to the markup or set 'component' in awa2wx.json.");
+        }
+        throw new CompileException($"Component '{tag}' markup '{markupRel}' has no @code block and no 'component' configured. Add @code to the component or set its C# class in awa2wx.json.");
+    }
+
+    private static string? FindAutoComponentFile(string projectDir, string tag)
+    {
+        string componentsDir = Path.Combine(projectDir, "components");
+        if (!Directory.Exists(componentsDir)) return null;
+        List<string> files = Directory.EnumerateFiles(componentsDir, "*.awaui", SearchOption.TopDirectoryOnly)
+            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        string exactName = tag + ".awaui";
+        string? exact = files.FirstOrDefault(f => string.Equals(Path.GetFileName(f), exactName, StringComparison.Ordinal));
+        if (exact != null) return exact;
+        return files.FirstOrDefault(f => string.Equals(Path.GetFileNameWithoutExtension(f), tag, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static IEnumerable<(string Tag, int Line)> EnumerateElementTags(List<MarkupNode> nodes)
+    {
+        foreach (MarkupNode node in nodes)
+        {
+            switch (node)
+            {
+                case MarkupElement element:
+                    yield return (element.Tag, element.Line);
+                    foreach (var nested in EnumerateElementTags(element.Children))
+                    {
+                        yield return nested;
+                    }
+                    break;
+                case MarkupIf ifNode:
+                    foreach (MarkupBranch branch in ifNode.Branches)
+                    {
+                        foreach (var nested in EnumerateElementTags(branch.Children))
+                        {
+                            yield return nested;
+                        }
+                    }
+                    break;
+                case MarkupForEach forEach:
+                    foreach (var nested in EnumerateElementTags(forEach.Children))
+                    {
+                        yield return nested;
+                    }
+                    break;
+            }
+        }
+    }
+
+    private static void ValidateAllComponentUsage(
+        Awa2WxProject project,
+        Dictionary<string, AwauiDocument> markupDocs,
+        Dictionary<string, string> markupPaths,
+        Dictionary<string, ComponentWorkspace> components)
+    {
+        foreach (PageConfig page in project.Pages)
+        {
+            ValidateComponentUsage(markupDocs[page.Name].Nodes, components, page.Markup.Replace('\\', '/'));
+        }
+        foreach (ComponentWorkspace comp in components.Values)
+        {
+            ValidateComponentUsage(comp.Doc.Nodes, components, comp.MarkupRel);
+        }
+    }
+
+    private static void ValidateComponentUsage(List<MarkupNode> nodes, Dictionary<string, ComponentWorkspace> components, string displayPath)
+    {
+        foreach (MarkupNode node in nodes)
+        {
+            switch (node)
+            {
+                case MarkupElement element:
+                    if (components.ContainsKey(element.Tag))
+                    {
+                        foreach (MarkupNode child in element.Children)
+                        {
+                            bool blankText = child is MarkupText text && string.IsNullOrWhiteSpace(text.Raw);
+                            if (!blankText)
+                            {
+                                throw new CompileException($"{displayPath}:{element.Line}: Component <{element.Tag}> cannot have children: slots/children are not supported yet. Pass data through properties or move the markup to the parent.");
+                            }
+                        }
+                        foreach (MarkupAttr attr in element.Attrs)
+                        {
+                            if (!attr.Name.StartsWith("@on", StringComparison.Ordinal)) continue;
+                            string eventKey = attr.Name[3..];
+                            if (eventKey.Length == 0)
+                            {
+                                throw new CompileException($"{displayPath}:{element.Line}: Missing event name on component <{element.Tag}>.");
+                            }
+                            string handler = attr.Value.Trim();
+                            if (!Regex.IsMatch(handler, @"^[A-Za-z_][A-Za-z0-9_]*$"))
+                            {
+                                throw new CompileException($"{displayPath}:{element.Line}: Unsupported component event expression '{attr.Name}=\"{handler}\"' on <{element.Tag}>. Component events support a plain method name only (no arguments or lambdas).");
+                            }
+                        }
+                    }
+                    ValidateComponentUsage(element.Children, components, displayPath);
+                    break;
+                case MarkupIf ifNode:
+                    foreach (MarkupBranch branch in ifNode.Branches)
+                    {
+                        ValidateComponentUsage(branch.Children, components, displayPath);
+                    }
+                    break;
+                case MarkupForEach forEach:
+                    ValidateComponentUsage(forEach.Children, components, displayPath);
+                    break;
+            }
+        }
+    }
+
+    private static HashSet<string> CollectComponentDependencies(HashSet<string> direct, Dictionary<string, ComponentPlan> plansByWxml)
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        void Visit(string kebab)
+        {
+            if (!result.Add(kebab)) return;
+            if (plansByWxml.TryGetValue(kebab, out ComponentPlan? plan))
+            {
+                foreach (string nested in plan.Stats.UsedComponents)
+                {
+                    Visit(nested);
+                }
+            }
+        }
+        foreach (string kebab in direct.OrderBy(v => v, StringComparer.Ordinal))
+        {
+            Visit(kebab);
+        }
+        return result;
+    }
+
+    private static string FormatUsingComponents(SortedDictionary<string, string> usingComponents)
+    {
+        if (usingComponents.Count == 0) return "{}";
+        var sb = new StringBuilder("{\n");
+        int index = 0;
+        foreach (var pair in usingComponents)
+        {
+            sb.Append("    ").Append(JsonSerializer.Serialize(pair.Key)).Append(": ").Append(JsonSerializer.Serialize(pair.Value));
+            if (++index < usingComponents.Count) sb.Append(',');
+            sb.Append('\n');
+        }
+        sb.Append("  }");
+        return sb.ToString();
     }
 
     private static List<string> CollectMarkupUsings(Awa2WxProject project, string projectDir, Dictionary<string, string> markupPaths)
@@ -551,15 +929,20 @@ public static class Awa2WxCompiler
 
     private static string BuildPageWxss(CssAnalysis? css, PageConfig page, string overrideWxss)
     {
+        return BuildWxss(css, page.StyleSheet, page.PageWxss, overrideWxss, "page");
+    }
+
+    private static string BuildWxss(CssAnalysis? css, string? styleSheet, string? pageWxss, string overrideWxss, string kind)
+    {
         var sb = new StringBuilder();
         sb.Append("/* ").Append(GeneratedHeader).Append(" */\n");
         if (css != null)
         {
             sb.Append("/* Part 1: ").Append(css.KeptRules).Append(" rules (").Append(css.KeyframesKept)
-                .Append(" keyframes) extracted from ").Append(page.StyleSheet).Append(" by reachable class name. */\n");
+                .Append(" keyframes) extracted from ").Append(styleSheet).Append(" by reachable class name. */\n");
         }
-        sb.Append("/* Part 2: page WXSS overrides");
-        if (!string.IsNullOrWhiteSpace(page.PageWxss)) sb.Append(" from ").Append(page.PageWxss);
+        sb.Append("/* Part 2: ").Append(kind).Append(" WXSS overrides");
+        if (!string.IsNullOrWhiteSpace(pageWxss)) sb.Append(" from ").Append(pageWxss);
         sb.Append(". */\n\n");
         if (css != null && !string.IsNullOrWhiteSpace(css.SharedCss))
         {
@@ -736,7 +1119,7 @@ public static class Awa2WxCompiler
         return sb.ToString();
     }
 
-    private static string BuildReport(Awa2WxProject project, List<PagePlan> plans, BuildResult result)
+    private static string BuildReport(Awa2WxProject project, List<PagePlan> plans, IReadOnlyList<ComponentPlan> componentPlans, BuildResult result)
     {
         var sb = new StringBuilder();
         sb.AppendLine("# awa2wx build report");
@@ -759,6 +1142,10 @@ public static class Awa2WxCompiler
         {
             sb.AppendLine($"- Charts: {totalCharts} `<Chart>` -> shared Canvas 2D component `components/awa-chart/awa-chart`; renderer `runtime/awa2wx-canvas.js`; pages declare `awa-chart` in `usingComponents`");
         }
+        if (componentPlans.Count > 0)
+        {
+            sb.AppendLine("- Components: " + componentPlans.Count + " custom component(s): " + string.Join(", ", componentPlans.Select(c => $"`<{c.Workspace.Tag}>` -> `components/{c.Workspace.KebabTag}/{c.Workspace.KebabTag}`")));
+        }
         sb.AppendLine();
         sb.AppendLine("## Pages");
         sb.AppendLine();
@@ -769,7 +1156,7 @@ public static class Awa2WxCompiler
             sb.AppendLine($"### `{plan.Config.Name}` — {plan.Title}");
             sb.AppendLine();
             sb.AppendLine($"- Markup: `{plan.MarkupSource}` -> `pages/{plan.Config.Name}/{plan.Config.Name}.wxml` ({r.WxmlBytes} B)");
-            sb.AppendLine($"- Compiled: {plan.Stats.Elements} elements, {plan.Stats.IfBlocks} `@if`, {plan.Stats.ForEachBlocks} `@foreach`, {plan.Stats.Events} event bindings, {plan.Stats.AppIcons} `<AppIcon>`, {plan.Stats.Charts} `<Chart>`, {plan.Stats.DroppedA11yAttrs} dropped desktop/a11y attrs");
+            sb.AppendLine($"- Compiled: {plan.Stats.Elements} elements, {plan.Stats.IfBlocks} `@if`, {plan.Stats.ForEachBlocks} `@foreach`, {plan.Stats.Events} event bindings, {plan.Stats.AppIcons} `<AppIcon>`, {plan.Stats.Charts} `<Chart>`, {plan.Stats.Components} custom component(s), {plan.Stats.DroppedA11yAttrs} dropped desktop/a11y attrs");
             if (plan.Stats.TemplateExpressions > 0 || plan.Stats.TemplateLoops > 0 || plan.Stats.TemplateEvents > 0)
             {
                 sb.AppendLine($"- C# templates: {plan.Stats.TemplateExpressions} expressions, {plan.Stats.TemplateLoops} loops, {plan.Stats.TemplateEvents} events lowered to generated C# members");
@@ -788,6 +1175,29 @@ public static class Awa2WxCompiler
             sb.AppendLine($"- Runtime: {(!string.IsNullOrWhiteSpace(plan.RuntimeFileName) ? $"`{plan.Config.Runtime}` -> `runtime/{plan.RuntimeFileName}`" : "none")}");
             sb.AppendLine($"- Data: {(plan.Config.Data != null ? $"`{plan.Config.Data}` -> `pages/{plan.Config.Name}/data.js`" : "none")}");
             sb.AppendLine();
+        }
+        if (componentPlans.Count > 0)
+        {
+            sb.AppendLine("## Components");
+            sb.AppendLine();
+            foreach (ComponentPlan cplan in componentPlans)
+            {
+                string kebab = cplan.Workspace.KebabTag;
+                sb.AppendLine($"### `<{cplan.Workspace.Tag}>` -> `components/{kebab}/{kebab}`");
+                sb.AppendLine();
+                sb.AppendLine($"- Markup: `{cplan.Workspace.MarkupRel}` -> `components/{kebab}/{kebab}.wxml`");
+                sb.AppendLine($"- C# component: `{cplan.Workspace.FullName}`");
+                sb.AppendLine($"- WXML: {cplan.Stats.Elements} elements, {cplan.Stats.Events} events, {cplan.Stats.Components} nested component(s), {cplan.Stats.TemplateExpressions} template expression(s)");
+                if (cplan.Css != null)
+                {
+                    sb.AppendLine($"- CSS: `{cplan.Workspace.StyleSheet}` -> {cplan.Css.KeptRules}/{cplan.Css.TotalRules} shared rules kept; component WXSS `{Encoding.UTF8.GetByteCount(cplan.Wxss)} B`");
+                }
+                else
+                {
+                    sb.AppendLine($"- CSS: no styleSheet configured; component WXSS `{Encoding.UTF8.GetByteCount(cplan.Wxss)} B`");
+                }
+                sb.AppendLine();
+            }
         }
         sb.AppendLine("## Generated mini program files");
         sb.AppendLine();
@@ -840,6 +1250,29 @@ public static class Awa2WxCompiler
         public string? DataJs { get; init; }
         public string Runtime { get; init; } = string.Empty;
         public string RuntimeFileName { get; init; } = string.Empty;
+        public CompileStats Stats { get; init; } = new();
+        public CssAnalysis? Css { get; init; }
+        public List<string> Warnings { get; init; } = new();
+    }
+
+    private sealed class ComponentWorkspace
+    {
+        public string Tag { get; init; } = string.Empty;
+        public string KebabTag { get; init; } = string.Empty;
+        public string MarkupRel { get; init; } = string.Empty;
+        public string MarkupFile { get; init; } = string.Empty;
+        public AwauiDocument Doc { get; init; } = null!;
+        public string FullName { get; init; } = string.Empty;
+        public string? StyleSheet { get; init; }
+        public string? PageWxss { get; init; }
+        public TemplateLoweringResult? TemplateResult { get; set; }
+    }
+
+    private sealed class ComponentPlan
+    {
+        public ComponentWorkspace Workspace { get; init; } = null!;
+        public string Wxml { get; init; } = string.Empty;
+        public string Wxss { get; init; } = string.Empty;
         public CompileStats Stats { get; init; } = new();
         public CssAnalysis? Css { get; init; }
         public List<string> Warnings { get; init; } = new();

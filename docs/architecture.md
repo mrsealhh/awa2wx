@@ -154,7 +154,7 @@ CSharpEmitter（限制子集）
 | --- | --- | --- |
 | 语法/语义前端 | `AwauiParser` / `Expr` | 将 `.awaui` 模板表达式也交给 Roslyn 语义模型（当前模板表达式仍为 JS 兼容子集） |
 | C# → JS | `CSharp/CSharpTranspiler.cs` / `CSharpEmitter.cs` | 扩展 BCL、`async/await`、WX API 桥、泛型/接口/重载支持 |
-| 组件/模板复用 | `WxmlEmitter` 之前增加 partial/component lowering | 自定义组件、slot、父子通信 |
+| 组件/模板复用 | `Awa2WxCompiler.DiscoverComponents` / `WxmlEmitter` 组件注册表 / `csharp-runtime.js createComponent` | M1 自定义组件已完成（props/事件/自动发现/嵌套）；slot/children 与活对象 ref 待 M2 |
 | CSS 处理 | `CssTools.Analyze` | 支持嵌套规则、`@media`、`rpx` 转换、CSS 兼容诊断 |
 | 数据与样式推断 | `Awa2WxCompiler` | 自动从 C# 源码/运行时数据推导动态 class，去掉手工 `extraClasses` |
 | 多页与预览 | `Awa2WxCompiler` | 每页独立 preview；共享 layout/app 级样式 |

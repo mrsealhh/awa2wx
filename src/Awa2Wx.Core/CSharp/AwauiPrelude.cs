@@ -49,6 +49,14 @@ internal static class AwauiPrelude
                 protected virtual void OnUpdate()
                 {
                 }
+
+                public void TriggerEvent(string name, object detail)
+                {
+                }
+
+                public void TriggerEvent(string name)
+                {
+                }
             }
         }
         """;

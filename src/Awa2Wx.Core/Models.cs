@@ -63,6 +63,8 @@ public sealed class CompileStats
     public int Events { get; set; }
     public int AppIcons { get; set; }
     public int Charts { get; set; }
+    public int Components { get; set; }
+    public HashSet<string> UsedComponents { get; } = new(StringComparer.Ordinal);
     public int DroppedA11yAttrs { get; set; }
     public int TemplateExpressions { get; set; }
     public int TemplateLoops { get; set; }

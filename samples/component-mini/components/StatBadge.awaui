@@ -1,0 +1,20 @@
+@namespace ComponentMini.Components
+
+<div class="stat-badge @BadgeClass" @onclick="Tap">
+    <text class="stat-label">@Label</text>
+    <text class="stat-count">@Count</text>
+    <text class="stat-text">@Text</text>
+    <text class="stat-hint">@(Count >= 5 ? "热门" : "普通")</text>
+</div>
+
+@code {
+    public string Label { get; set; } = string.Empty;
+    public int Count { get; set; }
+    public string BadgeClass => Count >= 5 ? "stat-badge-hot" : "stat-badge-calm";
+    public string Text => Label + " × " + Count;
+
+    void Tap()
+    {
+        TriggerEvent("pick", Label);
+    }
+}

@@ -153,6 +153,37 @@
     paint(null);
   }
 
+  function isKnownPreviewTag(tag) {
+    return tag === 'view' || tag === 'text' || tag === 'span' || tag === 'input' || tag === 'button'
+      || tag === 'image' || tag === 'scroll-view' || tag === 'block' || tag === 'awa-chart';
+  }
+
+  // M1 preview: custom components render as labeled placeholders (tag + attrs); full stateful
+  // component execution in the browser preview is not supported yet.
+  function renderComponentPlaceholder(parentDom, el, tag, scope) {
+    var host = document.createElement('div');
+    host.className = 'awa-component';
+    host.setAttribute('data-component', tag);
+    host.setAttribute('style', 'display:block;margin:4px 0;padding:6px 8px;border:1px dashed #c9bfae;border-radius:8px;background:rgba(217,119,6,0.06);color:#7a7468;font-size:11px;line-height:1.4;');
+    var hostClass = el.getAttribute('class');
+    if (hostClass) {
+      var extraClass = stringifyClass(interpText(hostClass, scope));
+      if (extraClass) host.className += ' ' + extraClass;
+    }
+    var parts = ['<' + tag + '>'];
+    for (var i = 0; i < el.attributes.length; i++) {
+      var attr = el.attributes[i];
+      if (attr.name.indexOf('wx:') === 0) continue;
+      if (attr.name === 'class') continue;
+      parts.push(attr.name + '=' + interpText(attr.value, scope));
+    }
+    var label = document.createElement('span');
+    label.className = 'awa-component-label';
+    label.textContent = parts.join(' ');
+    host.appendChild(label);
+    parentDom.appendChild(host);
+  }
+
   function renderElement(parentDom, el, scope) {
     var tag = el.tagName.toLowerCase();
     if (tag === 'block') {
@@ -161,6 +192,10 @@
     }
     if (tag === 'awa-chart') {
       renderChart(parentDom, el, scope);
+      return;
+    }
+    if (!isKnownPreviewTag(tag)) {
+      renderComponentPlaceholder(parentDom, el, tag, scope);
       return;
     }
 

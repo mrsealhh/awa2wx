@@ -7,6 +7,8 @@
 - [x] Gap 映射到 Issue #5（Canvas 图表）、#6（真机）、#9（BCL）、#10（`@code`/模板表达式）、#11（泛型/重载/接口）
 - [x] `.awaui` `@code` 块编译为 partial C# 组件（`[State]` 包装、嵌套类型展平、生命周期映射）与 C# 模板表达式/循环包装/lambda 事件 lowering（Issue #10；嵌套循环、block lambda、`@if` 模式绑定等限制见 `supported-subset.md`）
 - [x] `<Chart>` 内建标签 + `awa-chart` Canvas 2D 组件（M1）：`Data/Height/Kind/ShowLegend/@ontap`、`usingComponents` 自动接入、`runtime/awa2wx-canvas.js` 渲染器（柱状/折线/饼图/环形 + 命中测试/tooltip）、预览 HTML `<canvas>` 绘制、`samples/chart-mini` 与 71 个测试
+- [x] 自定义组件 M1（v0.6）：`components/<Tag>.awaui` 自动发现 + `awa2wx.json.components`、`components/<kebab>/<kebab>.{wxml,wxss,js,json}`、`usingComponents`（含嵌套/传递依赖）、`__props` → `Component.properties`（observer + `syncPage`）、`TriggerEvent` → `__cs.emit` → `triggerEvent`、`createComponent()` 生命周期映射（`attached/ready/detached`）、组件事件参数适配、预览占位、`samples/component-mini` 与 78 个测试
+- [ ] 自定义组件 M2：slot/children（`<slot>`）、组件事件参数/lambda、ref 类型 prop 的活对象/集合适配、有状态浏览器预览、组件 CSS 动态 class 自动推导
 - [ ] Canvas 图表 M2：更多图表类型/交互（缩放、拖拽、局部重绘、WebSocket 实时更新）、真机与 Skyline 验证（Issue #5/#6）
 - [ ] 更多 BCL / 类型化 `Wx.*` 桥（Issue #9）
 
@@ -89,7 +91,8 @@
 - [ ] 与 AwaLens 桌面端共享更多业务模块（过滤器、透视构建、趋势计算）的 C#→JS 编译
 
 ### UI 与渲染
-- [ ] 自定义组件映射（`usingComponents` + 模板 partial + slot）
+- [x] 自定义组件 M1（v0.6）：`usingComponents`、C# props/`TriggerEvent`、组件编译管线（`components/<kebab>`）、自动发现与预览占位
+- [ ] 自定义组件 M2：slot/children、事件参数/lambda、ref props、有状态预览
 - [ ] 更多 `.awaui` 标签/属性（textarea、form、label、swiper、picker、rich-text）
 - [ ] CssTools 嵌套规则 / `@media` / rpx 转换与兼容性诊断
 - [ ] 自动从 data/runtime 推导动态 class

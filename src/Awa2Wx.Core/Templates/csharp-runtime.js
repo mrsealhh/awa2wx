@@ -623,6 +623,121 @@
     return out;
   }
 
+  function lowerFirst(name) {
+    if (!name) return name;
+    return name.charAt(0).toLowerCase() + name.slice(1);
+  }
+
+  function toBoolValue(v) {
+    return v === true || v === 'true' || v === 1 || v === '1';
+  }
+
+  function adaptPropValue(value, type) {
+    if (value === undefined || value === null) return value;
+    if (type === 'string') return typeof value === 'string' ? value : str(value);
+    if (type === 'bool' || type === 'boolean') return toBoolValue(value);
+    if (type === 'int' || type === 'long' || type === 'short' || type === 'byte' || type === 'double' || type === 'float' || type === 'decimal' || type === 'number') {
+      if (typeof value === 'number') return value;
+      if (typeof value === 'boolean') return value ? 1 : 0;
+      var n = Number(value);
+      return isNaN(n) ? 0 : n;
+    }
+    return value;
+  }
+
+  // Adapts a WXML/mini-program event argument for a single-parameter C# handler.
+  // Component events (bind:pick) carry the payload in e.detail; input events use e.detail.value.
+  function adaptEventArgs(e, params) {
+    if (!params || params.length !== 1) return [];
+    var pt = params[0];
+    var detail = (e && typeof e === 'object') ? e.detail : undefined;
+    if (typeof pt === 'string' && pt.indexOf('InputEvent') >= 0) {
+      var iv = '';
+      if (detail !== undefined) {
+        if (detail && typeof detail === 'object' && detail.value !== undefined) iv = String(detail.value);
+        else if (typeof detail !== 'object') iv = String(detail);
+      } else if (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.arg0 !== undefined) {
+        iv = String(e.currentTarget.dataset.arg0);
+      }
+      return [{ Value: iv }];
+    }
+    var dataset = e && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset : (e && e.target && e.target.dataset ? e.target.dataset : null);
+    if (pt === 'string') {
+      if (detail !== undefined) {
+        if (typeof detail === 'string') return [detail];
+        if (detail && typeof detail === 'object' && detail.value !== undefined) return [String(detail.value)];
+        if (!(detail && typeof detail === 'object' && Object.keys(detail).length === 0)) return [String(detail)];
+      }
+      if (dataset && dataset.arg0 !== undefined) return [String(dataset.arg0)];
+      if (typeof e === 'string' || typeof e === 'number') return [String(e)];
+      return [''];
+    }
+    if (pt === 'number' || pt === 'int' || pt === 'long' || pt === 'short' || pt === 'byte' || pt === 'double' || pt === 'float' || pt === 'decimal') {
+      if (detail !== undefined) {
+        if (detail && typeof detail === 'object') {
+          if (detail.value !== undefined) return [Number(detail.value)];
+          return [Number(detail)];
+        }
+        return [Number(detail)];
+      }
+      if (dataset && dataset.arg0 !== undefined) return [Number(dataset.arg0)];
+      if (typeof e === 'number' || typeof e === 'string') return [Number(e)];
+      return [0];
+    }
+    if (pt === 'bool' || pt === 'boolean') {
+      if (detail !== undefined) {
+        if (detail && typeof detail === 'object') {
+          if (detail.value !== undefined) return [toBoolValue(detail.value)];
+          if (Object.keys(detail).length > 0) return [toBoolValue(detail)];
+        } else {
+          return [toBoolValue(detail)];
+        }
+      }
+      if (dataset && dataset.arg0 !== undefined) return [toBoolValue(dataset.arg0)];
+      return [toBoolValue(e)];
+    }
+    if (detail !== undefined) return [detail];
+    return [e];
+  }
+
+  function findLifecycle(component, upper, lower) {
+    if (typeof component[upper] === 'function') return component[upper];
+    if (typeof component[lower] === 'function') return component[lower];
+    return null;
+  }
+
+  function dispatchDatasetEvent(host, component, methods, bindings, e) {
+    var ds = e && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset : {};
+    var name = ds.evt;
+    var fn = component[name];
+    if (typeof fn === 'function') {
+      var params = methods[name] || bindings[name] || [];
+      var args = [];
+      var count = Math.max(params.length, 4);
+      for (var i = 0; i < count; i++) {
+        var k = 'arg' + i;
+        var has = Object.prototype.hasOwnProperty.call(ds, k);
+        if (!has && i >= params.length) continue;
+        var v = has ? ds[k] : undefined;
+        var pt = params[i];
+        if (typeof pt === 'string' && pt.indexOf('InputEvent') >= 0) {
+          args.push({ Value: e && e.detail && e.detail.value !== undefined ? String(e.detail.value) : '' });
+        } else if (pt === 'int' || pt === 'long' || pt === 'short' || pt === 'byte' || pt === 'double' || pt === 'float' || pt === 'decimal' || pt === 'number') {
+          args.push(has ? Number(v) : 0);
+        } else if (pt === 'bool' || pt === 'boolean') {
+          args.push(has ? toBoolValue(v) : false);
+        } else if (pt === 'string') {
+          args.push(has && v !== null && v !== undefined ? String(v) : '');
+        } else {
+          args.push(v);
+        }
+      }
+      return invokeComponent(host, component, fn, args);
+    }
+    syncPage(host, component);
+    return undefined;
+  }
+
   function createPage(component, options) {
     var cls = component.constructor;
     var methods = (cls && cls.__methods) || {};
@@ -635,28 +750,7 @@
       config[name] = function (e) {
         var fn = component[name];
         if (typeof fn !== 'function') return undefined;
-        params = params || [];
-        var args = [];
-        if (params.length === 1) {
-          var pt = params[0];
-          if (typeof pt === 'string' && pt.indexOf('InputEvent') >= 0) {
-            args = [{ Value: e && e.detail && e.detail.value !== undefined ? String(e.detail.value) : '' }];
-          } else if (pt === 'string') {
-            if (e && e.detail && e.detail.value !== undefined) args = [String(e.detail.value)];
-            else if (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.arg0 !== undefined) args = [String(e.currentTarget.dataset.arg0)];
-            else if (e && e.target && e.target.dataset && e.target.dataset.arg0 !== undefined) args = [String(e.target.dataset.arg0)];
-            else if (typeof e === 'string' || typeof e === 'number') args = [String(e)];
-            else args = [''];
-          } else if (pt === 'number' || pt === 'int' || pt === 'long' || pt === 'double' || pt === 'float' || pt === 'decimal') {
-            var raw = e && e.detail ? e.detail.value : e;
-            args = [Number(raw)];
-          } else if (pt === 'bool' || pt === 'boolean') {
-            var rawBool = e && typeof e === 'object' && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset.arg0 : (e && e.detail ? e.detail.value : e);
-            args = [rawBool === true || rawBool === 'true' || rawBool === 1 || rawBool === '1'];
-          } else {
-            args = [e];
-          }
-        }
+        var args = adaptEventArgs(e, params || []);
         return invokeComponent(this, component, fn, args);
       };
     }
@@ -669,47 +763,14 @@
     });
 
     config.__event = function (e) {
-      var ds = e && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset : {};
-      var name = ds.evt;
-      var fn = component[name];
-      if (typeof fn === 'function') {
-        var params = methods[name] || bindings[name] || [];
-        var args = [];
-        var count = Math.max(params.length, 4);
-        for (var i = 0; i < count; i++) {
-          var k = 'arg' + i;
-          var has = Object.prototype.hasOwnProperty.call(ds, k);
-          if (!has && i >= params.length) continue;
-          var v = has ? ds[k] : undefined;
-          var pt = params[i];
-          if (typeof pt === 'string' && pt.indexOf('InputEvent') >= 0) {
-            args.push({ Value: e && e.detail && e.detail.value !== undefined ? String(e.detail.value) : '' });
-          } else if (pt === 'int' || pt === 'long' || pt === 'short' || pt === 'byte' || pt === 'double' || pt === 'float' || pt === 'decimal' || pt === 'number') {
-            args.push(has ? Number(v) : 0);
-          } else if (pt === 'bool' || pt === 'boolean') {
-            args.push(has ? (v === true || v === 'true' || v === 1 || v === '1') : false);
-          } else if (pt === 'string') {
-            args.push(has && v !== null && v !== undefined ? String(v) : '');
-          } else {
-            args.push(v);
-          }
-        }
-        return invokeComponent(this, component, fn, args);
-      }
-      syncPage(this, component);
-      return undefined;
+      return dispatchDatasetEvent(this, component, methods, bindings, e);
     };
 
     var awaMounted = false;
-    function findLifecycle(upper, lower) {
-      if (typeof component[upper] === 'function') return component[upper];
-      if (typeof component[lower] === 'function') return component[lower];
-      return null;
-    }
     config.onLoad = function (options) {
       var page = this;
       var args = [options === undefined ? {} : options];
-      var fn = findLifecycle('OnLoad', 'onLoad');
+      var fn = findLifecycle(component, 'OnLoad', 'onLoad');
       if (fn) return invokeComponent(page, component, fn, args);
       if (typeof component.OnMount === 'function') {
         awaMounted = true;
@@ -720,7 +781,7 @@
     };
     config.onShow = function (options) {
       var page = this;
-      var fn = findLifecycle('OnShow', 'onShow');
+      var fn = findLifecycle(component, 'OnShow', 'onShow');
       if (fn) return invokeComponent(page, component, fn, [options === undefined ? {} : options]);
       syncPage(page, component);
       return undefined;
@@ -732,7 +793,7 @@
         awaMounted = true;
         results.push(invokeComponent(page, component, component.OnMount, []));
       }
-      var fn = findLifecycle('OnReady', 'onReady');
+      var fn = findLifecycle(component, 'OnReady', 'onReady');
       if (fn) results.push(invokeComponent(page, component, fn, []));
       if (results.length === 0) {
         syncPage(page, component);
@@ -742,7 +803,7 @@
     };
     config.onHide = function () {
       var page = this;
-      var fn = findLifecycle('OnHide', 'onHide');
+      var fn = findLifecycle(component, 'OnHide', 'onHide');
       if (fn) return invokeComponent(page, component, fn, []);
       syncPage(page, component);
       return undefined;
@@ -750,7 +811,7 @@
     config.onUnload = function () {
       var page = this;
       var results = [];
-      var fn = findLifecycle('OnUnload', 'onUnload');
+      var fn = findLifecycle(component, 'OnUnload', 'onUnload');
       if (fn) results.push(invokeComponent(page, component, fn, []));
       if (typeof component.OnUnmount === 'function') results.push(invokeComponent(page, component, component.OnUnmount, []));
       if (results.length === 0) {
@@ -760,6 +821,152 @@
       return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));
     };
     return config;
+  }
+
+  var COMPONENT_LIFECYCLE_NAMES = {
+    OnLoad: 1, OnShow: 1, OnReady: 1, OnHide: 1, OnUnload: 1, OnMount: 1, OnUnmount: 1, OnUpdate: 1,
+    onLoad: 1, onShow: 1, onReady: 1, onHide: 1, onUnload: 1, onMount: 1, onUnmount: 1, onUpdate: 1, __event: 1
+  };
+
+  function isComponentLifecycle(name) {
+    return Object.prototype.hasOwnProperty.call(COMPONENT_LIFECYCLE_NAMES, name);
+  }
+
+  // Builds a WeChat Component({...}) configuration for a transpiled C# component class.
+  // Public settable members become mini-program properties (lowerCamelCase keys) mapped onto
+  // the C# instance; public methods become event handlers; lifetimes map to AwAUI hooks.
+  function createComponent(component, options) {
+    var cls = component.constructor;
+    var propList = (cls && cls.__props) || [];
+    var methods = (cls && cls.__methods) || {};
+    var bindings = (cls && cls.__bindings) || {};
+    var hostInstance = null;
+
+    component.triggerEvent = function (name, detail) {
+      if (hostInstance && typeof hostInstance.triggerEvent === 'function') {
+        return hostInstance.triggerEvent(name, detail);
+      }
+      return undefined;
+    };
+    function setHost(host) {
+      if (host) hostInstance = host;
+    }
+
+    var config = {};
+    config.properties = {};
+    propList.forEach(function (prop) {
+      var key = lowerFirst(prop.name);
+      config.properties[key] = {
+        type: null,
+        value: undefined,
+        observer: function (newVal) {
+          if (newVal !== undefined && newVal !== null) {
+            component[prop.name] = adaptPropValue(newVal, prop.type);
+            var host = this && typeof this.setData === 'function' ? this : hostInstance;
+            if (host) syncPage(host, component);
+          }
+        }
+      };
+    });
+    config.data = toViewData(component);
+
+    function resolveHost(candidate) {
+      if (candidate && typeof candidate.setData === 'function') return candidate;
+      return hostInstance || candidate;
+    }
+
+    function makeHandler(name, params) {
+      return function (e) {
+        var host = resolveHost(this);
+        setHost(host);
+        var fn = component[name];
+        if (typeof fn !== 'function') return undefined;
+        var args = adaptEventArgs(e, params || []);
+        return invokeComponent(host, component, fn, args);
+      };
+    }
+
+    config.methods = {};
+    Object.keys(methods).forEach(function (name) {
+      if (isComponentLifecycle(name)) return;
+      config.methods[name] = makeHandler(name, methods[name]);
+    });
+    Object.keys(bindings).forEach(function (name) {
+      if (isComponentLifecycle(name)) return;
+      config.methods[name] = makeHandler(name, bindings[name]);
+    });
+    config.methods.__event = function (e) {
+      var host = resolveHost(this);
+      setHost(host);
+      return dispatchDatasetEvent(host, component, methods, bindings, e);
+    };
+
+    var awaMounted = false;
+
+    function applyInitialProps(host) {
+      if (!host || !host.properties || typeof host.properties !== 'object') return;
+      var props = host.properties;
+      propList.forEach(function (prop) {
+        var key = lowerFirst(prop.name);
+        var value;
+        if (Object.prototype.hasOwnProperty.call(props, key)) value = props[key];
+        else if (Object.prototype.hasOwnProperty.call(props, prop.name)) value = props[prop.name];
+        if (value !== undefined && value !== null) {
+          component[prop.name] = adaptPropValue(value, prop.type);
+        }
+      });
+    }
+
+    config.lifetimes = {};
+    config.lifetimes.attached = function () {
+      setHost(this);
+      applyInitialProps(this);
+      var results = [];
+      var load = findLifecycle(component, 'OnLoad', 'onLoad');
+      if (load) results.push(invokeComponent(this, component, load, [{}]));
+      var show = findLifecycle(component, 'OnShow', 'onShow');
+      if (show) results.push(invokeComponent(this, component, show, [{}]));
+      if (results.length === 0) {
+        syncPage(this, component);
+        return undefined;
+      }
+      return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));
+    };
+    config.lifetimes.ready = function () {
+      setHost(this);
+      var results = [];
+      if (!awaMounted && typeof component.OnMount === 'function') {
+        awaMounted = true;
+        results.push(invokeComponent(this, component, component.OnMount, []));
+      }
+      var ready = findLifecycle(component, 'OnReady', 'onReady');
+      if (ready) results.push(invokeComponent(this, component, ready, []));
+      if (results.length === 0) {
+        syncPage(this, component);
+        return undefined;
+      }
+      return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));
+    };
+    config.lifetimes.detached = function () {
+      setHost(this);
+      var results = [];
+      var unload = findLifecycle(component, 'OnUnload', 'onUnload');
+      if (unload) results.push(invokeComponent(this, component, unload, []));
+      if (typeof component.OnUnmount === 'function') results.push(invokeComponent(this, component, component.OnUnmount, []));
+      if (results.length === 0) {
+        syncPage(this, component);
+        return undefined;
+      }
+      return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));
+    };
+    return config;
+  }
+
+  function emit(inst, name, detail) {
+    if (inst && typeof inst.triggerEvent === 'function') {
+      return inst.triggerEvent(str(name), detail);
+    }
+    return undefined;
   }
 
   function invokeComponent(page, component, fn, args) {
@@ -1707,6 +1914,8 @@
     toPlain: toPlain,
     toViewData: toViewData,
     createPage: createPage,
+    createComponent: createComponent,
+    emit: emit,
     syncPage: syncPage
   };
 

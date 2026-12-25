@@ -44,6 +44,33 @@
 | `window` | 否 | 写入 `app.json` 的 `window` 配置；缺省值见 `WindowConfig` |
 | `csharp` | 否 | C# → JS 编译配置：`sources`（相对路径数组）、`output`（模块输出路径，默认 `generated/csharp.js`）；详见 [csharp-subset.md](csharp-subset.md) |
 | `pages` | 是 | 至少 1 个页面；页面 `name` 必须匹配 `^[a-z][a-z0-9-]*$` 且不重复 |
+| `components` | 否 | 自定义组件配置数组（见下方「组件字段 `ComponentConfig`」）；未列出但页面中使用的大写标签会按 `components/<Tag>.awaui` 自动发现，详见 [components.md](components.md) |
+
+### 组件字段 `ComponentConfig`
+
+```json
+{
+  "components": [
+    {
+      "tag": "StatBadge",
+      "markup": "components/StatBadge.awaui",
+      "component": "MyApp.Components.StatBadge",
+      "styleSheet": "styles/theme.css",
+      "pageWxss": "styles/badge.wxss"
+    }
+  ]
+}
+```
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `tag` | 否 | `.awaui` 中的 PascalCase 标签；默认取 `markup` 文件名（不含扩展名）。输出目录/标签为 kebab-case（`StatBadge` → `stat-badge`） |
+| `markup` | 是 | 组件 `.awaui` 相对路径；编译为 `components/<kebab>/<kebab>.{wxml,wxss,js,json}` |
+| `component` | 否 | C# 组件类全名；默认 `<markup @namespace>.<文件名>`（无 `@code` 时必须显式配置；类需可无参构造） |
+| `styleSheet` | 否 | 组件样式抽取源；省略时沿用首个页面的 `styleSheet` |
+| `pageWxss` | 否 | 追加到组件共享规则之后的 WXSS 覆盖 |
+
+组件 props/事件契约、`usingComponents` 生成、嵌套组件与 M1 限制（无 slot/children、事件 handler 必须纯方法名、预览占位）见 [components.md](components.md)。
 
 ### C# 组件模式示例
 

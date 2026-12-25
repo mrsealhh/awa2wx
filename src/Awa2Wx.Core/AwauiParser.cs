@@ -17,6 +17,8 @@ public sealed class AwauiParser
 
     private readonly string _source;
     private int _pos;
+    private string? _namespaceName;
+    private readonly List<string> _usings = new();
 
     private AwauiParser(string source)
     {
@@ -25,9 +27,25 @@ public sealed class AwauiParser
 
     public static List<MarkupNode> Parse(string source)
     {
+        AwauiDocument document = ParseDocument(source);
+        if (document.CodeBlocks.Count > 0)
+        {
+            throw new CompileException($"'@code' blocks are not supported by the markup-only parser at line {document.CodeBlocks[0].StartLine}. Move logic into page behavior JS, or use ParseDocument/AwaUI C# component mode.");
+        }
+        return document.Nodes;
+    }
+
+    /// <summary>
+    /// Parses markup and captures top-level <c>@code { ... }</c> blocks, <c>@namespace</c> and <c>@using</c>
+    /// directives. Line numbers in the markup AST stay identical to the original file.
+    /// </summary>
+    public static AwauiDocument ParseDocument(string source)
+    {
         // Strip @* ... *@ comments but keep newlines for accurate line numbers.
         string cleaned = CommentRegex.Replace(source, m => new string('\n', CountNewlines(m.Value)));
-        var parser = new AwauiParser(cleaned);
+        var codeBlocks = new List<AwauiCodeBlock>();
+        string markupOnly = ExtractCodeBlocks(cleaned, codeBlocks);
+        var parser = new AwauiParser(markupOnly);
         parser.SkipProlog();
         var nodes = parser.ParseNodes(stopAtBrace: false, closingTag: null);
         parser.SkipWhitespace();
@@ -35,7 +53,204 @@ public sealed class AwauiParser
         {
             throw new CompileException($"Unexpected trailing content at line {parser.LineAt(parser._pos)}: '{parser.Preview(parser._pos)}'");
         }
-        return nodes;
+        return new AwauiDocument(parser._namespaceName, parser._usings, nodes, codeBlocks);
+    }
+
+    private static string ExtractCodeBlocks(string source, List<AwauiCodeBlock> blocks)
+    {
+        var chars = source.ToCharArray();
+        int i = 0;
+        while (i < source.Length)
+        {
+            if (source[i] == '@' && IsDirectiveAt(source, i, "@code"))
+            {
+                int k = i + "@code".Length;
+                while (k < source.Length && char.IsWhiteSpace(source[k])) k++;
+                if (k < source.Length && source[k] == '{')
+                {
+                    int closeIndex = FindMatchingBrace(source, k);
+                    if (closeIndex < 0)
+                    {
+                        throw new CompileException($"Unterminated @code block starting at line {LineOf(source, i)}.");
+                    }
+                    int contentStart = k + 1;
+                    int contentLength = closeIndex - contentStart;
+                    string code = source.Substring(contentStart, contentLength);
+                    blocks.Add(new AwauiCodeBlock(code, LineOf(source, contentStart), ColumnOf(source, contentStart), contentStart, contentLength));
+                    // Blank out the block while preserving newlines so downstream line numbers do not shift.
+                    for (int p = i; p <= closeIndex; p++)
+                    {
+                        if (chars[p] != '\n' && chars[p] != '\r') chars[p] = ' ';
+                    }
+                    i = closeIndex + 1;
+                    continue;
+                }
+            }
+            i++;
+        }
+        return new string(chars);
+    }
+
+    private static bool IsDirectiveAt(string source, int index, string keyword)
+    {
+        if (index + keyword.Length > source.Length) return false;
+        if (string.CompareOrdinal(source, index, keyword, 0, keyword.Length) != 0) return false;
+        if (index > 0 && (char.IsLetterOrDigit(source[index - 1]) || source[index - 1] == '_')) return false;
+        int end = index + keyword.Length;
+        return end >= source.Length || !(char.IsLetterOrDigit(source[end]) || source[end] == '_');
+    }
+
+    /// <summary>Finds the closing brace matching the opening brace at <paramref name="openIndex"/>, aware of C# strings and comments.</summary>
+    internal static int FindMatchingBrace(string source, int openIndex)
+    {
+        int depth = 0;
+        int i = openIndex;
+        while (i < source.Length)
+        {
+            char c = source[i];
+            if (c == '/' && i + 1 < source.Length && source[i + 1] == '/')
+            {
+                while (i < source.Length && source[i] != '\n') i++;
+                continue;
+            }
+            if (c == '/' && i + 1 < source.Length && source[i + 1] == '*')
+            {
+                i += 2;
+                while (i + 1 < source.Length && !(source[i] == '*' && source[i + 1] == '/')) i++;
+                i = Math.Min(source.Length, i + 2);
+                continue;
+            }
+            if (c == '@' && i + 1 < source.Length && source[i + 1] == '"')
+            {
+                // Verbatim string: "" escapes a quote.
+                i += 2;
+                while (i < source.Length)
+                {
+                    if (source[i] == '"')
+                    {
+                        if (i + 1 < source.Length && source[i + 1] == '"') { i += 2; continue; }
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+                continue;
+            }
+            if ((c == '$' && i + 2 < source.Length && source[i + 1] == '@' && source[i + 2] == '"')
+                || (c == '@' && i + 2 < source.Length && source[i + 1] == '$' && source[i + 2] == '"'))
+            {
+                i = SkipInterpolatedString(source, i + 3, verbatim: true);
+                continue;
+            }
+            if (c == '$' && i + 1 < source.Length && source[i + 1] == '"')
+            {
+                i = SkipInterpolatedString(source, i + 2, verbatim: false);
+                continue;
+            }
+            if (c == '"')
+            {
+                int quotes = 1;
+                while (i + quotes < source.Length && source[i + quotes] == '"') quotes++;
+                if (quotes >= 3)
+                {
+                    // Raw string literal (possibly interpolated with leading $ handled below).
+                    string fence = new string('"', quotes);
+                    int end = source.IndexOf(fence, i + quotes, StringComparison.Ordinal);
+                    if (end < 0) return -1;
+                    i = end + quotes;
+                    continue;
+                }
+                i = SkipRegularString(source, i + 1);
+                continue;
+            }
+            if (c == '\'')
+            {
+                i++;
+                while (i < source.Length)
+                {
+                    if (source[i] == '\\') { i += 2; continue; }
+                    if (source[i] == '\'') { i++; break; }
+                    i++;
+                }
+                continue;
+            }
+            if (c == '{') depth++;
+            else if (c == '}')
+            {
+                depth--;
+                if (depth == 0) return i;
+            }
+            i++;
+        }
+        return -1;
+    }
+
+    private static int SkipRegularString(string source, int i)
+    {
+        while (i < source.Length)
+        {
+            if (source[i] == '\\') { i += 2; continue; }
+            if (source[i] == '"') return i + 1;
+            i++;
+        }
+        return i;
+    }
+
+    private static int SkipInterpolatedString(string source, int i, bool verbatim)
+    {
+        while (i < source.Length)
+        {
+            char c = source[i];
+            if (!verbatim && c == '\\') { i += 2; continue; }
+            if (c == '"')
+            {
+                if (verbatim && i + 1 < source.Length && source[i + 1] == '"') { i += 2; continue; }
+                return i + 1;
+            }
+            if (c == '{')
+            {
+                if (i + 1 < source.Length && source[i + 1] == '{') { i += 2; continue; }
+                // Interpolation hole: may contain nested strings/braces.
+                int depth = 1;
+                i++;
+                while (i < source.Length && depth > 0)
+                {
+                    char h = source[i];
+                    if (h == '"') { i = SkipRegularString(source, i + 1); continue; }
+                    if (h == '\'')
+                    {
+                        i++;
+                        while (i < source.Length) { if (source[i] == '\\') { i += 2; continue; } if (source[i] == '\'') { i++; break; } i++; }
+                        continue;
+                    }
+                    if (h == '{') depth++;
+                    else if (h == '}') depth--;
+                    i++;
+                }
+                continue;
+            }
+            if (c == '}' && i + 1 < source.Length && source[i + 1] == '}') { i += 2; continue; }
+            i++;
+        }
+        return i;
+    }
+
+    private static int LineOf(string source, int position)
+    {
+        int line = 1;
+        int limit = Math.Min(position, source.Length);
+        for (int i = 0; i < limit; i++)
+        {
+            if (source[i] == '\n') line++;
+        }
+        return line;
+    }
+
+    private static int ColumnOf(string source, int position)
+    {
+        int lineStart = position;
+        while (lineStart > 0 && source[lineStart - 1] != '\n') lineStart--;
+        return position - lineStart + 1;
     }
 
     private static int CountNewlines(string value)
@@ -50,13 +265,25 @@ public sealed class AwauiParser
 
     private void SkipProlog()
     {
-        // Skip @namespace / @using lines before the first element.
+        // Capture @namespace / @using lines before the first element.
         while (true)
         {
             SkipWhitespace();
             if (StartsWith("@namespace") || StartsWith("@using"))
             {
+                int start = _pos;
                 while (_pos < _source.Length && _source[_pos] != '\n') _pos++;
+                string line = _source.Substring(start, _pos - start).Trim();
+                if (line.StartsWith("@namespace", StringComparison.Ordinal))
+                {
+                    string value = line["@namespace".Length..].Trim().TrimEnd(';').Trim();
+                    if (value.Length > 0) _namespaceName = value;
+                }
+                else
+                {
+                    string value = line["@using".Length..].Trim().TrimEnd(';').Trim();
+                    if (value.Length > 0) _usings.Add(value);
+                }
                 continue;
             }
             break;

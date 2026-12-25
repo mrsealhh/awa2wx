@@ -21,6 +21,16 @@ public sealed record MarkupBranch(string? Condition, List<MarkupNode> Children, 
 
 public sealed record MarkupForEach(string VarName, string CollectionExpr, List<MarkupNode> Children, int Line) : MarkupNode;
 
+/// <summary>A captured <c>@code { ... }</c> block from an <c>.awaui</c> file, with its original source position.</summary>
+public sealed record AwauiCodeBlock(string Code, int StartLine, int StartColumn, int SourceOffset, int Length);
+
+/// <summary>Parsed AwAUI document: prolog directives, markup AST and captured C# code blocks.</summary>
+public sealed record AwauiDocument(
+    string? Namespace,
+    List<string> Usings,
+    List<MarkupNode> Nodes,
+    List<AwauiCodeBlock> CodeBlocks);
+
 public sealed class CompileException : Exception
 {
     public CompileException(string message) : base(message)

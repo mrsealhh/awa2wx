@@ -93,6 +93,54 @@ public sealed class ParserTests
     }
 
     [Fact]
+    public void ParseDocument_captures_code_blocks_usings_namespace_and_preserves_markup_lines()
+    {
+        const string source = """
+            @namespace AwaLens.Pages
+            @using System.Linq;
+            @using System.Collections.Generic
+            <div class="root">
+              @if (Ready)
+              {
+                <text>@Label</text>
+              }
+            </div>
+
+            @code {
+                private string _label = "hi {not a brace}";
+                private string Label => _label;
+                private void Tap() { if (_label != null) { _label = _label.Trim(); } }
+                private string Brace() => $"{_label}}}";
+                private int Calc() => new List<int> { 1, 2 }.Count;
+            }
+            """;
+        AwauiDocument doc = AwauiParser.ParseDocument(source);
+        Assert.Equal("AwaLens.Pages", doc.Namespace);
+        Assert.Equal(new[] { "System.Linq", "System.Collections.Generic" }, doc.Usings);
+        var root = Assert.IsType<MarkupElement>(Assert.Single(doc.Nodes));
+        Assert.Equal("div", root.Tag);
+        var ifNode = Assert.IsType<MarkupIf>(root.Children.Single());
+        Assert.Equal("Ready", ifNode.Branches[0].Condition);
+        AwauiCodeBlock block = Assert.Single(doc.CodeBlocks);
+        Assert.Contains("private string _label", block.Code);
+        Assert.Contains("new List<int> { 1, 2 }.Count", block.Code);
+        Assert.Equal(11, block.StartLine);
+        Assert.True(block.StartColumn >= 1);
+        Assert.True(block.Length > 100);
+        // Markup-only parser still rejects raw @code with a clear error.
+        var ex = Assert.Throws<CompileException>(() => AwauiParser.Parse(source));
+        Assert.Contains("@code", ex.Message);
+    }
+
+    [Fact]
+    public void ParseDocument_reports_unterminated_code_block()
+    {
+        var ex = Assert.Throws<CompileException>(() => AwauiParser.ParseDocument("<div></div>\n@code { int x = 1; "));
+        Assert.Contains("@code", ex.Message);
+        Assert.Contains("Unterminated", ex.Message);
+    }
+
+    [Fact]
     public void Rejects_unsupported_foreach_header()
     {
         var ex = Assert.Throws<CompileException>(() => AwauiParser.Parse("@foreach (var x of items) { <text>@x</text> }"));

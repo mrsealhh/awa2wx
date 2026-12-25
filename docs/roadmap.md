@@ -1,6 +1,6 @@
 # 路线图
 
-## v0.7.0 — BCL M2 / LINQ 扩展 + 模板 lowering M2（开发中）
+## v0.7.0 — BCL M2 / LINQ 扩展 + 模板 lowering M2 + 自定义组件 M2（当前版本）
 
 主题：补齐 JSON/Guid/集合/LINQ 常用 C# 写法，并让真实 AwaLens `MainView.awaui` 这类复杂标记更接近直接编译。
 

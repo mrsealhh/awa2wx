@@ -1,7 +1,7 @@
 # AGENTS.md — awa2wx 项目入口（人类 + AI 协作者）
 
 > **先读这一页**。目标：用最短上下文让 Agent 能定位代码、做修改、跑验证、不破坏边界。
-> 仓库：`awa2wx`（AwAUI `.awaui` + C# → 微信小程序 WXML/WXSS/JS/JSON）。当前版本 `0.6.0`。
+> 仓库：`awa2wx`（AwAUI `.awaui` + C# → 微信小程序 WXML/WXSS/JS/JSON）。当前版本 `0.7.0`。
 
 ## 1. 一句话与成功标准
 
@@ -52,7 +52,8 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 | `src/Awa2Wx.Core/CSharp/CSharpEmitter.cs` | C# AST → JS（类/语句/表达式/模式/BCL/`out`/LINQ/Task/Wx/TriggerEvent 映射） | `EmitClass`、`EmitInvocation`、`EmitObjectCreation`（性能快路径！） |
 | `src/Awa2Wx.Core/CSharp/MarkupCSharpSynthesizer.cs` | `@code` 块 → 带 `#line` 的 partial class 源 + `[State]` 属性包装源 | `Synthesize` |
 | `src/Awa2Wx.Core/CSharp/AwauiPrelude.cs` / `AwAUI.Prelude` 逻辑 | `AwAUI.StateAttribute`、`InputEvent`、`AwAUI.UI.Component`（`OnMount/TriggerEvent`）stub | 只做语义编译，不生成 JS |
-| `src/Awa2Wx.Core/Templates/TemplateLowering.cs` | 模板 C# 表达式/条件/循环包装/事件 lambda → 生成 `__tpl_*`/`__loop_N` 源 + lowered AST | 模板模式、Roslyn probe、`.awaui:line` 报错 |
+| `src/Awa2Wx.Core/Templates/TemplateLowering.cs` | 模板 C# 表达式/条件/循环包装/事件 lambda → 生成 `__tpl_*`/`__loop_N` 源 + lowered AST（支持嵌套循环、模式绑定、内联 `@{}`、块 lambda） | 模板模式、Roslyn probe、`.awaui:line` 报错 |
+| `src/Awa2Wx.Core/Templates/ComponentEventLowering.cs` | 自定义组件事件 lambda/带参调用 → 生成 `__evt_cN()` 包装（`__bindings` 注册、`<markup>.evt.g.cs`） | 组件事件包装、`partial` 要求、错误诊断 |
 | `src/Awa2Wx.Core/Templates/ComponentEventLowering.cs` | 自定义组件标签上的 `@on<event>` 零参 lambda / 带参调用 → 父组件 `__evt_cN()` 包装（`<markup>.evt.g.cs`，走 `__bindings`）；在 TemplateLowering 之前运行 | C# probe、partial 校验、`.awaui:line` 报错 |
 | `src/Awa2Wx.Core/Templates/csharp-runtime.js` | C# JS 运行时：`List`/`Dictionary`/LINQ/`CsString`/Math/`Task`/`wx`/`createPage`/`createComponent`/`emit`/`syncPage` | `createPage`、`createComponent`、`toPlain`、`wxApi` |
 | `src/Awa2Wx.Core/Templates/wxml-shim.js` | 浏览器预览版 WXML 解释器（`wx:if/for`、`{{}}`、`bindtap/bindinput`）+ v0.7 有状态自定义组件运行时（`Component()`、实例表按节点路径持久化、props observer、slot/命名 slot、`triggerEvent` 派发）；无预览定义时回退 `<div class="awa-component">` 占位 | 仅预览用，非小程序运行时 |
@@ -106,7 +107,7 @@ awa2wx.json
 
 ## 5. 当前能力与明确边界
 
-**可用（v0.6.0）**
+**可用（v0.7.0）**
 - `.awaui`: `div/span/text/input/scroll-view/image/button`、`@if/else if/else`、`@foreach`、`@key`、`@expr`/`@(expr)`、`@onclick/@oninput/...`、`<AppIcon>`；`<Chart Data="..." Height="220" Kind="bar|line|pie|donut" ShowLegend="true" @ontap="Method" />` → `<awa-chart>` 组件 + `runtime/awa2wx-canvas.js`（仅使用图表时写出，页面 `.json` 自动 `usingComponents`，预览用 `<canvas>` 绘制）。
 - 模板表达式：普通页面仍是 JS 兼容子集；**含 `@code` 的页面**或 `"csharpTemplates": true` 的组件页走 `TemplateLowering.cs`：顶层 C# 表达式/`@if` 生成 `__tpl_*`/`__tpl_cond_*`，`@if` 模式绑定变量生成匹配/绑定访问器，嵌套 `@foreach`（任意层级）生成 `__loop_N` 包装项（成员透传 + 每项 helper/条件/class 计算），内联 `@{ ... }` 语句块生成字段 + `__tplRefresh`（runtime `toViewData` hook），事件 lambda/块 lambda 生成 `__evt_*` 包装（`__bindings`），`e => ...` 输入 lambda 适配 `AwAUI.InputEvent`；`@for/@while/@switch`、循环内语句块/同名迭代变量、多参数/async lambda、嵌套子模式绑定等显式报 `.awaui:line` 错误。
 - `@code` 块：自动合成 partial C# 组件（`MarkupCSharpSynthesizer`），`[State] _field` → PascalCase 属性，嵌套类型扁平化 `Outer_Inner`，`AwAUI.UI.Component` prelude stub + `OnMount/OnUnmount` 生命周期，`#line` 映射错误到 `.awaui` 行。
@@ -149,7 +150,7 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 
 ## 7. 验证清单（提交前）
 
-- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（全部 tests + 7 samples + Node 回归）
+- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（105 tests + 7 samples + Node 回归）
 - [ ] 新增语言/语法特性有失败用例（验证不支持的报错）与成功用例
 - [ ] 涉及 UI 输出时检查 `artifacts/sample/REPORT.md` 包体变化，保持主包 < 2MB
 - [ ] 涉及模板/CSS/事件时更新对应 docs（`supported-subset.md` / `configuration.md` / `csharp-subset.md`）

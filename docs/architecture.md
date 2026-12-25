@@ -51,7 +51,7 @@ src/Awa2Wx.Cli/
   Program.cs          awa2wx build / dev / serve / init / import / analyze；PackAsTool = awa2wx
   PreviewServer.cs    零依赖 TcpListener 静态预览服务器（127.0.0.1 only）
 
-tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS、@code/模板 lowering、BCL/out、Chart、组件、import 导入与端到端构建测试（78 个）
+tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS、@code/模板 lowering（M2）、BCL/out/JSON/Guid/HashSet/Enum、Chart、组件（M2）、import 与端到端构建测试（105 个）
 
 samples/awalens-mini/
   awa2wx.json

@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.7.0 — 2026-12-26
+
+主题：模板 lowering M2 + BCL M2 / LINQ + 自定义组件 M2 + 静态资源与大型示例（PigDesk）。
+
+### Added
+
+- **模板 lowering M2**（`TemplateLowering.cs`）：
+  - 任意层级嵌套 `@foreach`：外层包装项持有 `__loop_M` 子列表，子包装项持有 `__parent`；跨层表达式/条件/helper/`@key`/事件参数；同名嵌套变量报错
+  - `@if` 模式变量绑定：`is { Length: > 0 } x`、`is { } x`、`is int n && ...`（顶层与循环内），生成匹配/绑定访问器 + 短路保护；嵌套子模式显式报错
+  - 内联 `@{ ... }` 语句块：局部声明/赋值/表达式语句 → 生成字段 + `internal __tplRefresh()`（`toViewData` 前调用）；词法作用域；循环内明确报错
+  - 顶层/输入事件块 lambda（`() => { ... }`）→ `__evt_N` 包装；循环内单方法块 lambda 降为 `__event`
+  - 新增 `markup` AST 节点 `MarkupStatementBlock`，WXML 忽略该节点
+- **BCL M2 / LINQ**：
+  - `System.Text.Json`：`JsonSerializer.Serialize(value[, options])`（`WriteIndented`、`CamelCase`、`PropertyNameCaseInsensitive`）、`Deserialize<T>`（primitive/List/Dictionary/数组/HashSet/Guid/DateTime/源码 class 与 record 递归嵌套）、`JsonDocument.Parse` + `JsonElement` 最小 API（`ValueKind/GetProperty/TryGetProperty/Get*/EnumerateArray/EnumerateObject`）；不支持的 options/成员/目标类型编译期报错
+  - `Guid`：`NewGuid/Empty/Parse/TryParse(out)/new Guid(str)/ToString("N"|"D"|"B"|"P")/Equals/CompareTo`；canonical 小写字符串表示
+  - `HashSet<T>`：构造/集合初始化器、`Add/Remove/Contains/Clear/Count`、`UnionWith/IntersectWith/ExceptWith/SymmetricExceptWith/IsSubsetOf/IsSupersetOf/Overlaps/SetEquals/ToArray/ToList`、`foreach`/LINQ 源、`toPlain` 数组
+  - `Enum` 辅助：`Parse<TEnum>/TryParse<TEnum>(out)`（ignoreCase/标志逗号）、`GetNames/GetValues/IsDefined/GetName`；枚举 `.ToString()`/插值/拼接输出成员名
+  - `DateTime` M2：`ParseExact/TryParseExact(out)`（单格式或格式数组）、`SpecifyKind`、`ToUniversalTime/ToLocalTime`；`Now/Today` 改用设备本地时区墙钟（`UtcNow` 仍 UTC）；数值格式 `0.##` 可选小数位与 `00` 补零
+  - LINQ 扩展：`SelectMany`（含结果选择器）、`GroupBy`（`{ Key, Values }`/`.Count()`）、`ToDictionary`、`Single/SingleOrDefault`、`ElementAt/ElementAtOrDefault`、`Contains`、`Reverse`、`Concat`、`SkipWhile/TakeWhile`、`DefaultIfEmpty`、`Cast`、默认值重载、`Dictionary.GetValueOrDefault`
+- **自定义组件 M2**（`ComponentEventLowering.cs` / `WxmlEmitter.cs` / `wxml-shim.js`）：
+  - `<slot>` / `<slot name="x">` → WXML `<slot>`（命名 slot 自动 `multipleSlots`）；父级 children 保留父级作用域；`slot="x"` 透传；无 slot/未知 named slot/fallback/页面 `<slot>` 明确报错
+  - 组件事件 lambda/带参调用：`@onpick="() => OnPick('stat')"`、`() => _ = AsyncCall()`、块 lambda、`OnPick('stat')` → 生成 `__evt_cN()`（`<markup>.evt.g.cs` + `__bindings`，Task 返回 Task）；JS behavior 页面/非 partial 类/参数化 lambda/捕获 `@foreach` 变量明确报错
+  - 有状态浏览器预览：预览打包组件 WXML/JS/WXSS，`Component()` 实例按节点路径持久化，支持 props observer/生命周期/内部事件/`triggerEvent` 派发/slot/嵌套组件/移除 detach；无定义时回退占位
+  - `ComponentConfig.CSharpTemplates` 为外部 partial 组件类开启模板 lowering
+- **静态资源与大型示例**：`awa2wx.json.assets` 原样复制文件/目录到 `miniprogram/` 与 `preview/`（防越界/冲突）；`AwAUI.UI.Component.Invalidate()` 手动刷新视图；新增 `samples/pigdesk-mini`（PigDesk 完整移植，46 SVG 资源，全流程 `verify.js`）
+- **示例/测试/文档**：105 个 xUnit（BclM2Tests、TemplateLoweringM2Tests、ComponentM2Tests、assets 等）；`samples/component-mini` 增加 slot/事件 lambda/预览 smoke；`docs/components.md`/README/AGENTS/roadmap/配置/子集文档刷新
+
+### Fixed
+
+- `catch (Exception)` 无变量声明时生成非法 JS（改用 `$ex`）
+- 数字格式 `0.##`/`00` 与千分位补零细节修正
+- `Guid` 与 `DateTime` 在并发分支中的重复实现合并（统一 `GuidApi` + 本地时区 `DateTime.Now`）
+
 ## 0.6.0 — 2026-12-26
 
 让真实 AwAUI 项目「可导入、可用 `@code`/模板 C# 写页面、可用 Canvas 图表与自定义组件」。

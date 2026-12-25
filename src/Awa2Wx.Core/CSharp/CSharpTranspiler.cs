@@ -17,7 +17,26 @@ namespace Awa2Wx.Core.CSharp;
 /// </summary>
 public static class CSharpTranspiler
 {
+    private const string PreludePath = "__awa2wx_prelude__.cs";
     private static readonly Lazy<IReadOnlyList<MetadataReference>> References = new(LoadReferences, isThreadSafe: true);
+    private const string PreludeSource = """
+        namespace Awa2Wx
+        {
+            public static class Wx
+            {
+                public static System.Threading.Tasks.Task ShowToast(string title) { return null; }
+                public static System.Threading.Tasks.Task ShowLoading(string title) { return null; }
+                public static System.Threading.Tasks.Task HideLoading() { return null; }
+                public static System.Threading.Tasks.Task SetStorage(string key, string value) { return null; }
+                public static System.Threading.Tasks.Task<string> GetStorage(string key) { return null; }
+                public static System.Threading.Tasks.Task RemoveStorage(string key) { return null; }
+                public static System.Threading.Tasks.Task SetClipboard(string text) { return null; }
+                public static System.Threading.Tasks.Task<string> GetClipboard() { return null; }
+                public static System.Threading.Tasks.Task VibrateShort() { return null; }
+                public static System.Threading.Tasks.Task<bool> ShowModal(string title, string content) { return null; }
+            }
+        }
+        """;
 
     public static CSharpCompileResult Compile(string source, CSharpTranspileOptions? options = null)
     {
@@ -41,9 +60,11 @@ public static class CSharpTranspiler
             trees.Add(tree);
         }
 
+        SyntaxTree preludeTree = CSharpSyntaxTree.ParseText(PreludeSource, parseOptions, PreludePath, Encoding.UTF8);
+        var compilationTrees = new List<SyntaxTree>(trees) { preludeTree };
         CSharpCompilation compilation = CSharpCompilation.Create(
             "Awa2WxUserCode",
-            trees,
+            compilationTrees,
             References.Value,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: false, nullableContextOptions: NullableContextOptions.Disable));
 
@@ -84,6 +105,7 @@ public static class CSharpTranspiler
             }
             ctx.JsNamesBySimple[jsName] = type;
             ctx.TypeJsNames[type] = jsName;
+            ctx.SourceTypesBySimpleName[type.Name] = type;
         }
 
         ValidateBaseTypes(ctx);
@@ -333,6 +355,7 @@ internal sealed class TranspileContext
     public List<INamedTypeSymbol> SourceTypes { get; } = new();
     public Dictionary<INamedTypeSymbol, string> TypeJsNames { get; } = new(SymbolEqualityComparer.Default);
     public Dictionary<string, INamedTypeSymbol> JsNamesBySimple { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, INamedTypeSymbol> SourceTypesBySimpleName { get; } = new(StringComparer.Ordinal);
 
     public SemanticModel Model(SyntaxNode node) => Models[node.SyntaxTree];
 

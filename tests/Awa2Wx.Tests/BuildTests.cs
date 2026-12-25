@@ -46,8 +46,14 @@ public sealed class BuildTests : IDisposable
         Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "pages", "overview", "overview.wxml")));
         Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "pages", "overview", "overview.wxss")));
         Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "pages", "overview", "overview.js")));
-        Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "pages", "overview", "data.js")));
-        Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "runtime", "awaui-mp-runtime.js")));
+        Assert.NotNull(result.CSharp);
+        Assert.Contains("AwaLensMini.OverviewPage", result.CSharp!.TypeNames);
+        Assert.Contains("AwaLensMini.SnapshotData", result.CSharp.TypeNames);
+        Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "generated", "csharp.js")));
+        Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "runtime", "awa2wx-runtime.js")));
+        Assert.False(File.Exists(Path.Combine(result.MiniProgramDirectory, "pages", "overview", "data.js")), "AwaLens sample data is compiled from C#");
+        Assert.Contains("class OverviewPage", File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "generated", "csharp.js")));
+        Assert.Contains("__rt.createPage(__component)", File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "pages", "overview", "overview.js")));
         Assert.NotNull(result.PreviewDirectory);
         Assert.True(File.Exists(Path.Combine(result.PreviewDirectory!, "index.html")));
         Assert.True(File.Exists(Path.Combine(result.PreviewDirectory!, "modules.js")));

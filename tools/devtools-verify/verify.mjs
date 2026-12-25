@@ -123,13 +123,13 @@ async function runAwalens(mp) {
   await sleep(2000);
   let data = await page.data();
   console.log('initial:', JSON.stringify({
-    activeId: data.activeId, tab: data.tab, dark: data.dark,
-    samples: data.samples && data.samples.length,
-    insights: data.active && data.active.insights && data.active.insights.length,
-    profiles: data.profiles && data.profiles.length,
-    tableRows: data.table && data.table.rows && data.table.rows.length,
+    activeId: data.ActiveId, tab: data.Tab, dark: data.Dark,
+    samples: data.Samples && data.Samples.length,
+    insights: data.Active && data.Active.Insights && data.Active.Insights.length,
+    profiles: data.Profiles && data.Profiles.length,
+    tableRows: data.Table && data.Table.Rows && data.Table.Rows.length,
   }));
-  if (data.activeId !== 'orders') throw new Error('expected initial sample orders');
+  if (data.ActiveId !== 'orders') throw new Error('expected initial sample orders');
   console.log('pageTitle:', await (await page.$('.mp-page-title')).text());
   await mp.screenshot({ path: path.join(outDir, 'overview.png') });
 
@@ -140,8 +140,8 @@ async function runAwalens(mp) {
   await sleep(500);
   page = await mp.currentPage();
   data = await page.data();
-  if (data.tab !== 'table') throw new Error('tab switch failed: ' + data.tab);
-  console.log('table:', JSON.stringify({ tab: data.tab, rows: data.table.rows.length, summary: data.tableSummary }));
+  if (data.Tab !== 'table') throw new Error('tab switch failed: ' + data.Tab);
+  console.log('table:', JSON.stringify({ tab: data.Tab, rows: data.Table.Rows.length, summary: data.Table.Summary }));
   await mp.screenshot({ path: path.join(outDir, 'table.png') });
 
   // search in real input
@@ -150,10 +150,10 @@ async function runAwalens(mp) {
   await input.input('华东');
   await sleep(500);
   data = await page.data();
-  if (data.search !== '华东' || !data.table.rows.length) throw new Error('search failed: ' + JSON.stringify({ search: data.search, rows: data.table.rows.length }));
-  const match = /匹配\s*(\d+)\s*行/.exec(data.tableSummary || '');
-  if (!match) throw new Error('unexpected search summary: ' + data.tableSummary);
-  console.log('search:', JSON.stringify({ rows: data.table.rows.length, matched: Number(match[1]) }));
+  if (data.Search !== '华东' || !data.Table.Rows.length) throw new Error('search failed: ' + JSON.stringify({ search: data.Search, rows: data.Table.Rows.length }));
+  const match = /匹配\s*(\d+)\s*行/.exec(data.Table.Summary || '');
+  if (!match) throw new Error('unexpected search summary: ' + data.Table.Summary);
+  console.log('search:', JSON.stringify({ rows: data.Table.Rows.length, matched: Number(match[1]) }));
   await mp.screenshot({ path: path.join(outDir, 'search.png') });
 
   // back to overview, switch sample, toggle dark theme
@@ -167,8 +167,8 @@ async function runAwalens(mp) {
   await (await page.$('.mp-theme-btn')).tap();
   await sleep(600);
   data = await page.data();
-  if (data.activeId !== 'saas' || data.dark !== true) throw new Error('sample/theme switch failed: ' + JSON.stringify({ activeId: data.activeId, dark: data.dark }));
-  console.log('sample+theme:', JSON.stringify({ activeId: data.activeId, dark: data.dark, title: await (await page.$('.mp-page-title')).text() }));
+  if (data.ActiveId !== 'saas' || data.Dark !== true) throw new Error('sample/theme switch failed: ' + JSON.stringify({ activeId: data.ActiveId, dark: data.Dark }));
+  console.log('sample+theme:', JSON.stringify({ activeId: data.ActiveId, dark: data.Dark, title: await (await page.$('.mp-page-title')).text() }));
   await mp.screenshot({ path: path.join(outDir, 'dark.png') });
 }
 

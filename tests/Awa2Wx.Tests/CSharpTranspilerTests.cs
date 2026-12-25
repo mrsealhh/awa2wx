@@ -257,12 +257,57 @@ public sealed class CSharpTranspilerTests : IDisposable
     }
 
     [Fact]
+    public void Compiles_async_await_task_and_wx_bridge()
+    {
+        const string source = """
+            using System.Threading.Tasks;
+            using Awa2Wx;
+            namespace Demo;
+            public class AsyncCounter
+            {
+                public int Count { get; set; }
+                public string Status { get; set; } = "idle";
+                public async Task RunAsync()
+                {
+                    Status = "loading";
+                    await Task.Delay(5);
+                    Count = Count + 1;
+                    await Wx.SetStorage("awa-test-key", "stored-value");
+                    string saved = await Wx.GetStorage("awa-test-key");
+                    Status = saved == "stored-value" ? "done" : "unexpected";
+                }
+                public async Task<string> EchoAsync(string text)
+                {
+                    await Task.Delay(1);
+                    return text.ToUpper();
+                }
+            }
+            """;
+        const string test = """
+            const assert = require('assert');
+            (async () => {
+              const C = require('./csharp.js')['Demo.AsyncCounter'];
+              const c = new C();
+              const p = c.RunAsync();
+              assert.strictEqual(c.Status, 'loading');
+              await p;
+              assert.strictEqual(c.Count, 1);
+              assert.strictEqual(c.Status, 'done');
+              const echoed = await c.EchoAsync('abc');
+              assert.strictEqual(echoed, 'ABC');
+              console.log('ok');
+            })().catch(err => { console.error(err); process.exit(1); });
+            """;
+        Assert.Equal("ok", RunNode(source, test, "async-wx"));
+    }
+
+    [Fact]
     public void Reports_clear_errors_for_unsupported_csharp()
     {
-        var asyncEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
-            public class A { public async System.Threading.Tasks.Task Run() { await System.Threading.Tasks.Task.CompletedTask; } }
+        var nullableEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
+            public class A { public T Echo<T>(T value) => value; }
             """));
-        Assert.Contains("async", asyncEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Generic", nullableEx.Message, StringComparison.OrdinalIgnoreCase);
 
         var overloadEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
             public class A { public int Add(int a) => a; public int Add(int a, int b) => a + b; }

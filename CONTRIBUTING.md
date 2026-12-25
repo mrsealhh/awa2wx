@@ -50,6 +50,8 @@ cd tools/devtools-verify; npm install; node verify.mjs --ws ws://127.0.0.1:9424 
 - `src/Awa2Wx.Cli/PreviewServer.cs`：零依赖静态预览服务器
 - `samples/awalens-mini/`：真实 AwaLens 示例；`samples/hello-mini/`：最小 starter
 - `samples/todo-mini/`：C# → JS 示例（无手写 JS behavior）
+- `samples/awalens-mini/`：AwaLens 示例，已切换为 `OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs` 编译驱动（无 JS behavior/runtime/data）
+- `tools/snapshot-to-cs/snapshot_to_csharp.py`：AwaLens 快照 → 强类型 C# 数据生成器
 - `tools/devtools-verify/`：可选的微信开发者工具自动化脚本（`basic` / `awalens` / `todo`）
 - `docs/csharp-subset.md`：C# 支持范围、语义差异与限制（扩展 C# 子集前必读）
 

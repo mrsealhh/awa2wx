@@ -45,7 +45,31 @@ awa2wx v0.3 引入了基于 **Roslyn** 的受限 C# → JavaScript 编译器。�
 | `OnLoad()` / `OnShow()` | 映射为 Page 生命周期回调 |
 | 参数转换 | 根据 `__methods` 参数类型把 dataset 字符串转换为 int / double / bool 等 |
 
-每次事件方法返回后，运行时 `syncPage()` 重新读取 public 可读成员并生成视图快照，对比顶层 key 后只 `setData` 变化字段。
+每次事件方法返回后，运行时 `invokeComponent()` 重新读取 public 可读成员并生成视图快照，对比顶层 key 后只 `setData` 变化字段。若方法返回 `Task`/Promise，会在 Promise 完成后再次 `syncPage()`；`async` 事件方法同样适用。
+
+### 异步与微信 API 示例
+
+```csharp
+using System.Threading.Tasks;
+using Awa2Wx;
+
+public class NotePage
+{
+    public string Status { get; set; } = "idle";
+
+    public async Task SaveAsync()
+    {
+        Status = "saving";
+        await Wx.ShowLoading("保存中");
+        await Wx.SetStorage("note-status", Status);
+        string saved = await Wx.GetStorage("note-status");
+        await Wx.HideLoading();
+        Status = saved == "saving" ? "saved" : "failed";
+    }
+}
+```
+
+> 组件事件方法返回异步 Promise 时，异常会在运行时 `console.error` 并同步一次视图；如果需要 UI 级错误提示，请在 C# 内 `try/catch` 处理并更新状态字段。
 
 ## 2. 支持的 C# 语言子集
 
@@ -61,9 +85,9 @@ awa2wx v0.3 引入了基于 **Roslyn** 的受限 C# → JavaScript 编译器。�
 - 字段（含初始化器；实例字段默认值会按类型初始化为 `0/false/null`）；`const`/`static` 字段。
 - 自动属性（`get; set;` / `init`，支持初始化器）。
 - 计算属性（`=> expr` 或 `get { ... }` / `set { ... }`）。
-- 方法：实例/静态、表达式体、可选参数、默认参数值、`params` 参数。
+- 方法：实例/静态、表达式体、可选参数、默认参数值、`params` 参数、`async`/`await`。
 - 构造函数：每个类型**至多一个**构造函数；支持 `: base(...)`，不支持 `: this(...)`。
-- 不支持：方法重载、泛型方法、`async`/`await`、`ref`/`out`/`in` 参数与实参、扩展方法（LINQ 内置除外）。
+- 不支持：方法重载、泛型方法、`ref`/`out`/`in` 参数与实参、扩展方法（LINQ 内置除外）。
 
 ### 语句
 
@@ -78,9 +102,10 @@ awa2wx v0.3 引入了基于 **Roslyn** 的受限 C# → JavaScript 编译器。�
 - 成员访问、对象/集合初始化器、数组创建、匿名对象、`new List<T>()` / `new Dictionary<K,V>()`。
 - 算术/比较/逻辑/位运算、复合赋值、`++`/`--`、三元、`??`、`??=`、`is null` / `is not null` / 常量模式 `is`。
 - 强转（数值转整数会截断 `Math.trunc`；其余引用转换透传）。
-- Lambda（表达式体与简单块体）。
+- Lambda（表达式体与简单块体，支持 `async` lambda）。
 - LINQ 子集：`Where`、`Select`、`OrderBy`、`OrderByDescending`、`Count`、`Any`、`All`、`First`、`FirstOrDefault`、`Last`、`LastOrDefault`、`Take`、`Skip`、`Sum`、`Min`、`Max`、`Average`、`ToList`、`ToArray`、`Distinct`。
-- 不支持：元组、`switch` 表达式、`with` 表达式、`?.` 空条件、`await`、`typeof`/`sizeof`、范围 `..`、`out var`、`ref` 表达式、`checked`。
+- `await`（映射为 JS `await`；`async Task` / `Task<T>` 方法映射为 JS `async` 函数 / Promise）。
+- 不支持：元组、`switch` 表达式、`with` 表达式、`?.` 空条件、`typeof`/`sizeof`、范围 `..`、`out var`、`ref` 表达式、`checked`。
 
 ## 3. 支持的 BCL / 运行时子集
 
@@ -92,8 +117,10 @@ awa2wx v0.3 引入了基于 **Roslyn** 的受限 C# → JavaScript 编译器。�
 - **数学**：`Math.Abs/Max/Min/Round/Floor/Ceiling/Pow/Sqrt/Clamp/Truncate/Sign/PI/E`。
 - **转换**：`int.Parse`、`double.Parse`、`decimal.Parse`、`bool.Parse`。
 - **调试**：`Console.WriteLine/Write`。
+- **异步 / 任务**：`async`/`await`、`Task.Delay(ms)`、`Task.FromResult(v)`、`Task.CompletedTask`。
+- **微信小程序 API 桥（内置 `Wx`）**：`ShowToast(title)`、`ShowLoading(title)`、`HideLoading()`、`SetStorage(key,value)`、`GetStorage(key)`、`RemoveStorage(key)`、`SetClipboard(text)`、`GetClipboard()`、`VibrateShort()`、`ShowModal(title,content)`（全部返回 `Task` / `Task<T>`，可 `await`）。在微信小程序里调用真实 `wx.*`；在浏览器预览 / Node 测试中走 localStorage/内存/console 降级实现。
 - **数值**：整数除法与整数复合除使用截断（`Math.trunc`）；其余为 JS IEEE-754 数字。
-- 不支持：`DateTime`、`TimeSpan`、`Regex`、`StringBuilder`、`HttpClient`、文件/网络 IO、`Task`/定时器、反射、`Guid`、`decimal` 精确十进制语义、`BigInteger` 等。
+- 不支持：`DateTime`、`TimeSpan`、`Regex`、`StringBuilder`、`HttpClient`、文件/网络 IO（`wx.request` 尚未封装）、反射、`Guid`、`decimal` 精确十进制语义、`BigInteger` 等。
 
 ## 4. 语义差异与注意事项
 
@@ -126,6 +153,8 @@ awa2wx: error: C# compile error: Input.cs(3,5): ... [CS...]
   - 不支持语法的错误信息断言
 - `samples/todo-mini/verify.js`：生成的页面 JS（`createPage` + `generated/csharp.js`）通过 Page stub 执行完整交互：输入、添加、切换完成、筛选、删除、清除已完成。
 - `tools/devtools-verify/verify.mjs --scenario todo`：在真实微信开发者工具模拟器中验证 C# 编译页面（输入添加、切换、筛选）通过，0 异常。
+- `tools/devtools-verify/verify.mjs --scenario awalens`：真实 AwaLens 页面的 C# 控制器（`OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs`）在开发者工具模拟器通过示例切换、搜索 174 行、主题切换，0 异常。
+- 性能回归：175KB 的 `logic/SnapshotData.cs` 编译到 JS 约 1.4s（整个示例构建约 1.9s），见 `CSharpEmitter` 对大型对象/集合初始化器的语法快路径。
 
 ## 7. 与「完整 C# → JS」的距离
 

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.0 — 2026-12-26
+
+真实 AwaLens 页面切换为 **C# → JS 控制器驱动**，补齐异步与微信 API 桥，并修复大数据 C# 编译性能。
+
+### Changed
+
+- `samples/awalens-mini` 删除手写 JS `behavior/`、`runtime/`、`data/`；改为 `logic/OverviewPage.cs` + `logic/LensModels.cs` + `logic/SnapshotData.cs`，由 awa2wx 编译为 `generated/csharp.js` + 自动生成的 `pages/overview/overview.js`（`createPage`）
+- `.awaui` 模板改写为 C# 视图模型（PascalCase 绑定、`@DarkClass`、`@Table.Summary` 等）
+- `tools/snapshot-to-cs/snapshot_to_csharp.py`：从 AwaLens.Core 快照生成强类型 C# 数据（本版本生成 `SnapshotData.cs`，175 KB）
+- AwaLens 示例包体约 276 KB；C# 编译 ~1.4s，整个示例构建约 2s
+
+### Added
+
+- C# `async`/`await`（方法/lambda），`Task` / `Task<T>` → Promise；`Task.Delay`、`Task.FromResult`、`Task.CompletedTask`
+- 内置微信 API 静态桥 `Wx`（`ShowToast / ShowLoading / HideLoading / SetStorage / GetStorage / RemoveStorage / SetClipboard / GetClipboard / VibrateShort / ShowModal`）：小程序走真实 `wx.*`，浏览器/Node 走内存/console 降级
+- 组件异步方法：Promise resolve 后自动 `syncPage()`；`OnLoad`/`OnShow` 支持异步
+- `CSharpEmitter` 大型对象/集合初始化器语法快路径（避免 Roslyn 语义查询热点），修复大文件编译 196s → 1.4s
+- 测试：37 个 xUnit（新增 async/Wx 桥测试、AwaLens C# 编译断言）
+- 开发者工具 `tools/devtools-verify --scenario awalens` 适配 C# 页面模型并通过
+
+### Verified
+
+- 微信开发者工具 `2.02.2611301` 模拟器：AwaLens C# 页面（示例切换、搜索 174 行、SaaS、深色）与 Todo C# 页面（添加/切换/筛选）均通过，0 日志 / 0 异常
+- `samples/awalens-mini`、`samples/todo-mini`、`samples/hello-mini` 构建 + Node 回归通过
+- `scripts/verify.ps1` 全绿
+
 ## 0.3.0 — 2026-12-25
 
 核心：基于 Roslyn 的**受限 C# → JS 编译**落地，页面逻辑不再必须手写 JS。

@@ -408,17 +408,17 @@ internal sealed class CSharpEmitter
 
     private void EmitMethod(MethodDeclarationSyntax method, SemanticModel model)
     {
-        if (method.Modifiers.Any(SyntaxKind.AsyncKeyword)) throw Unsupported(method, "async/await is not supported yet.");
         IMethodSymbol? symbol = model.GetDeclaredSymbol(method);
         if (symbol == null) return;
         if (symbol.IsGenericMethod) throw Unsupported(method, "Generic methods are not supported yet.");
         bool isStatic = symbol.IsStatic;
+        bool isAsync = symbol.IsAsync || method.Modifiers.Any(SyntaxKind.AsyncKeyword);
         _inStaticMember = isStatic;
         try
         {
             string name = JsNames.Identifier(symbol.Name);
             string paramList = EmitParameterList(method.ParameterList, model);
-            Line($"{(isStatic ? "static " : string.Empty)}{name}({paramList}) {{");
+            Line($"{(isStatic ? "static " : string.Empty)}{(isAsync ? "async " : string.Empty)}{name}({paramList}) {{");
             _indent++;
             if (method.Body != null)
             {
@@ -756,8 +756,8 @@ internal sealed class CSharpEmitter
                 return EmitAnonymousObject(anonymous);
             case IsPatternExpressionSyntax isPattern:
                 return EmitIsPattern(isPattern);
-            case AwaitExpressionSyntax:
-                throw Unsupported(expr, "await is not supported yet.");
+            case AwaitExpressionSyntax awaitExpr:
+                return "(await " + EmitExpression(awaitExpr.Expression) + ")";
             case ConditionalAccessExpressionSyntax:
                 throw Unsupported(expr, "Null-conditional (?.) is not supported yet; use explicit null checks.");
             case SwitchExpressionSyntax:
@@ -859,6 +859,7 @@ internal sealed class CSharpEmitter
         if (symbol is IPropertySymbol property)
         {
             if (property.IsStatic && property.ContainingType?.SpecialType == SpecialType.System_String && property.Name == "Empty") return "\"\"";
+            if (property.IsStatic && property.Name == "CompletedTask" && property.ContainingType?.ToDisplayString() == "System.Threading.Tasks.Task") return "__cs.Task.CompletedTask";
             string name = JsNames.Identifier(property.Name);
             if (property.IsStatic)
             {
@@ -918,6 +919,7 @@ internal sealed class CSharpEmitter
         if (symbol is IPropertySymbol property && property.IsStatic)
         {
             if (property.ContainingType?.SpecialType == SpecialType.System_String && property.Name == "Empty") return "\"\"";
+            if (property.Name == "CompletedTask" && property.ContainingType?.ToDisplayString() == "System.Threading.Tasks.Task") return "__cs.Task.CompletedTask";
             if (property.ContainingType?.ToDisplayString() == "System.Math" && (property.Name == "PI" || property.Name == "E")) return "__cs.math." + property.Name;
             if (_ctx.IsSourceType(property.ContainingType)) return _ctx.JsName((INamedTypeSymbol)property.ContainingType!) + "." + JsNames.Identifier(property.Name);
             if (property.ContainingType?.SpecialType == SpecialType.System_Int32 && property.Name == "MaxValue") return "2147483647";
@@ -1009,6 +1011,16 @@ internal sealed class CSharpEmitter
         {
             throw Unsupported(invocation, "Could not resolve the invoked method.");
         }
+        List<ExpressionSyntax> args = SplitArguments(invocation.ArgumentList);
+        string argsText = string.Join(", ", args.Select(EmitExpression));
+
+        ITypeSymbol? containing = method.ContainingType;
+        if (containing?.ToDisplayString() == "System.Threading.Tasks.Task")
+        {
+            if (method.Name == "Delay") return $"__cs.Task.Delay({argsText})";
+            if (method.Name == "FromResult") return $"Promise.resolve({argsText})";
+            if (method.Name == "WhenAll") return $"Promise.all({argsText})";
+        }
         if (method.IsGenericMethod && method.TypeArguments.Length > 0 && method.MethodKind != MethodKind.ReducedExtension)
         {
             // Explicit generic method calls are uncommon in the subset; keep a clear error.
@@ -1025,10 +1037,10 @@ internal sealed class CSharpEmitter
             throw Unsupported(invocation, "User-defined extension methods are not supported yet.");
         }
 
-        List<ExpressionSyntax> args = SplitArguments(invocation.ArgumentList);
-        string argsText = string.Join(", ", args.Select(EmitExpression));
-
-        ITypeSymbol? containing = method.ContainingType;
+        if (containing?.ToDisplayString() == "Awa2Wx.Wx")
+        {
+            return $"__cs.wx.{method.Name}({argsText})";
+        }
         // Object/value ToString.
         if (method.Name == "ToString" && !method.IsStatic && !_ctx.IsSourceType(containing) && invocation.Expression is MemberAccessExpressionSyntax toStringMember)
         {
@@ -1340,14 +1352,12 @@ internal sealed class CSharpEmitter
 
     private string EmitLambda(SimpleLambdaExpressionSyntax lambda)
     {
-        if (lambda.AsyncKeyword != default) throw Unsupported(lambda, "async lambdas are not supported yet.");
         string param = JsNames.Identifier(lambda.Parameter.Identifier.Text);
-        return EmitLambdaBody(param, lambda.Body);
+        return EmitLambdaBody(param, lambda.Body, lambda.AsyncKeyword != default);
     }
 
     private string EmitLambda(ParenthesizedLambdaExpressionSyntax lambda)
     {
-        if (lambda.AsyncKeyword != default) throw Unsupported(lambda, "async lambdas are not supported yet.");
         var names = new List<string>();
         foreach (ParameterSyntax p in lambda.ParameterList.Parameters)
         {
@@ -1357,12 +1367,13 @@ internal sealed class CSharpEmitter
             }
             names.Add(JsNames.Identifier(p.Identifier.Text));
         }
-        return EmitLambdaBody(string.Join(", ", names), lambda.Body);
+        return EmitLambdaBody(string.Join(", ", names), lambda.Body, lambda.AsyncKeyword != default);
     }
 
-    private string EmitLambdaBody(string parameters, CSharpSyntaxNode body)
+    private string EmitLambdaBody(string parameters, CSharpSyntaxNode body, bool isAsync = false)
     {
-        if (body is ExpressionSyntax expr) return $"(({parameters}) => {EmitExpression(expr)})";
+        string prefix = isAsync ? "async " : string.Empty;
+        if (body is ExpressionSyntax expr) return $"({prefix}({parameters}) => {EmitExpression(expr)})";
         if (body is BlockSyntax block)
         {
             string code = Capture(() =>
@@ -1373,7 +1384,7 @@ internal sealed class CSharpEmitter
                 _indent--;
                 Line("})");
             }).TrimEnd();
-            return $"(({parameters}) => {code})";
+            return $"({prefix}({parameters}) => {code})";
         }
         throw Unsupported(body, "Unsupported lambda body.");
     }
@@ -1381,16 +1392,33 @@ internal sealed class CSharpEmitter
     private string EmitObjectCreation(TypeSyntax? typeSyntax, ArgumentListSyntax? argumentList, InitializerExpressionSyntax? initializer, SyntaxNode? nodeForType = null)
     {
         SyntaxNode node = nodeForType ?? (SyntaxNode?)typeSyntax ?? throw new CompileException("Invalid object creation expression.");
-        SemanticModel model = _ctx.Model(node);
-        ITypeSymbol? type = typeSyntax != null
-            ? model.GetTypeInfo(typeSyntax).Type
-            : model.GetTypeInfo(node).Type;
-        if (type == null) type = model.GetTypeInfo(node).ConvertedType;
-        INamedTypeSymbol? named = type as INamedTypeSymbol;
-        if (named == null) throw Unsupported(node, "Could not determine the constructed type.");
-
-        string full = named.OriginalDefinition.ToDisplayString();
-        if (full == "System.Collections.Generic.List<T>" || named.Name == "List")
+        INamedTypeSymbol? named = null;
+        bool isList = false;
+        bool isDictionary = false;
+        if (typeSyntax != null)
+        {
+            // Fast syntactic path avoids costly semantic queries inside huge data initializers.
+            string text = Regex.Replace(typeSyntax.ToString(), @"\s+", string.Empty);
+            if (text.StartsWith("List<", StringComparison.Ordinal) || text == "List") isList = true;
+            else if (text.StartsWith("Dictionary<", StringComparison.Ordinal) || text == "Dictionary") isDictionary = true;
+            else if (_ctx.SourceTypesBySimpleName.TryGetValue(text, out INamedTypeSymbol? known)) named = known;
+        }
+        if (named == null && !isList && !isDictionary)
+        {
+            SemanticModel model = _ctx.Model(node);
+            ITypeSymbol? type = typeSyntax != null
+                ? model.GetTypeInfo(typeSyntax).Type
+                : model.GetTypeInfo(node).Type;
+            if (type == null) type = model.GetTypeInfo(node).ConvertedType;
+            named = type as INamedTypeSymbol;
+            if (named == null) throw Unsupported(node, "Could not determine the constructed type.");
+            string fullName = named.OriginalDefinition.ToDisplayString();
+            isList = fullName == "System.Collections.Generic.List<T>" || named.Name == "List";
+            isDictionary = named.Name == "Dictionary";
+            if (isList || isDictionary) named = null;
+        }
+        string full = named != null ? named.OriginalDefinition.ToDisplayString() : string.Empty;
+        if (isList || full == "System.Collections.Generic.List<T>" || named?.Name == "List")
         {
             if (initializer != null && initializer.Kind() != SyntaxKind.CollectionInitializerExpression)
             {
@@ -1420,7 +1448,7 @@ internal sealed class CSharpEmitter
             }
             return $"new __cs.List([{string.Join(", ", items)}])";
         }
-        if (named.Name == "Dictionary" || full == "System.Collections.Generic.Dictionary<TKey, TValue>")
+        if (isDictionary || named?.Name == "Dictionary" || full == "System.Collections.Generic.Dictionary<TKey, TValue>")
         {
             var entries = new List<string>();
             if (initializer != null)
@@ -1447,6 +1475,7 @@ internal sealed class CSharpEmitter
             }
             return $"new __cs.Dictionary([{string.Join(", ", entries)}])";
         }
+        if (named == null) throw Unsupported(node, "Could not determine the constructed type.");
         if (!_ctx.IsSourceType(named) && named.TypeKind == TypeKind.Class && named.SpecialType != SpecialType.System_Object)
         {
             throw new CompileException($"Unsupported object creation 'new {named.ToDisplayString()}' at line {GetLine(node)}. The C# subset supports user classes, List<T> and Dictionary<K,V>.");

@@ -341,6 +341,106 @@
     Write: function (v) { if (typeof console !== 'undefined' && console.log) console.log(v === undefined ? '' : str(v)); }
   };
 
+  var TaskApi = {
+    Delay: function (ms) { return new Promise(function (resolve) { setTimeout(resolve, Number(ms) || 0); }); },
+    CompletedTask: Promise.resolve(),
+    FromResult: function (value) { return Promise.resolve(value); }
+  };
+
+  var storageMem = {};
+  function hasWx() { return typeof wx !== 'undefined' && wx !== null && typeof wx === 'object'; }
+  var wxApi = {
+    ShowToast: function (title) {
+      return new Promise(function (resolve) {
+        if (hasWx() && typeof wx.showToast === 'function') {
+          wx.showToast({ title: str(title), icon: 'none', complete: function () { resolve(); } });
+        } else {
+          if (typeof console !== 'undefined') console.log('[wx.showToast] ' + str(title));
+          resolve();
+        }
+      });
+    },
+    ShowLoading: function (title) {
+      return new Promise(function (resolve) {
+        if (hasWx() && typeof wx.showLoading === 'function') {
+          wx.showLoading({ title: str(title), mask: true, complete: function () { resolve(); } });
+        } else resolve();
+      });
+    },
+    HideLoading: function () {
+      return new Promise(function (resolve) {
+        if (hasWx() && typeof wx.hideLoading === 'function') {
+          wx.hideLoading({ complete: function () { resolve(); } });
+        } else resolve();
+      });
+    },
+    SetStorage: function (key, value) {
+      return new Promise(function (resolve, reject) {
+        if (hasWx() && typeof wx.setStorage === 'function') {
+          wx.setStorage({ key: str(key), data: value, success: function () { resolve(); }, fail: function (e) { reject(e); } });
+        } else {
+          storageMem[str(key)] = value;
+          resolve();
+        }
+      });
+    },
+    GetStorage: function (key) {
+      return new Promise(function (resolve) {
+        if (hasWx() && typeof wx.getStorage === 'function') {
+          wx.getStorage({ key: str(key), success: function (res) { resolve(res.data); }, fail: function () { resolve(null); } });
+        } else {
+          var k = str(key);
+          resolve(Object.prototype.hasOwnProperty.call(storageMem, k) ? storageMem[k] : null);
+        }
+      });
+    },
+    RemoveStorage: function (key) {
+      return new Promise(function (resolve) {
+        if (hasWx() && typeof wx.removeStorage === 'function') {
+          wx.removeStorage({ key: str(key), complete: function () { resolve(); } });
+        } else {
+          delete storageMem[str(key)];
+          resolve();
+        }
+      });
+    },
+    SetClipboard: function (text) {
+      return new Promise(function (resolve) {
+        if (hasWx() && typeof wx.setClipboardData === 'function') {
+          wx.setClipboardData({ data: str(text), complete: function () { resolve(); } });
+        } else {
+          storageMem.__clipboard = str(text);
+          resolve();
+        }
+      });
+    },
+    GetClipboard: function () {
+      return new Promise(function (resolve) {
+        if (hasWx() && typeof wx.getClipboardData === 'function') {
+          wx.getClipboardData({ success: function (res) { resolve(res.data); }, fail: function () { resolve(null); } });
+        } else {
+          resolve(storageMem.__clipboard);
+        }
+      });
+    },
+    VibrateShort: function () {
+      return new Promise(function (resolve) {
+        if (hasWx() && typeof wx.vibrateShort === 'function') {
+          wx.vibrateShort({ complete: function () { resolve(); } });
+        } else resolve();
+      });
+    },
+    ShowModal: function (title, content) {
+      return new Promise(function (resolve) {
+        if (hasWx() && typeof wx.showModal === 'function') {
+          wx.showModal({ title: str(title), content: str(content), success: function (res) { resolve(!!res.confirm); }, fail: function () { resolve(false); } });
+        } else {
+          resolve(true);
+        }
+      });
+    }
+  };
+
   function toPlain(v, seen) {
     if (v === null || v === undefined) return null;
     if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return v;
@@ -407,9 +507,7 @@
             args = [e];
           }
         }
-        var out = fn.apply(component, args);
-        syncPage(this, component);
-        return out;
+        return invokeComponent(this, component, fn, args);
       };
     });
 
@@ -435,21 +533,40 @@
             args.push(v);
           }
         }
-        fn.apply(component, args);
+        return invokeComponent(this, component, fn, args);
       }
       syncPage(this, component);
+      return undefined;
     };
 
     config.onLoad = function () {
-      if (typeof component.OnLoad === 'function') component.OnLoad();
-      else if (typeof component.onLoad === 'function') component.onLoad();
+      var fn = typeof component.OnLoad === 'function' ? component.OnLoad : (typeof component.onLoad === 'function' ? component.onLoad : null);
+      if (fn) return invokeComponent(this, component, fn, []);
       syncPage(this, component);
+      return undefined;
     };
     config.onShow = function () {
-      if (typeof component.OnShow === 'function') component.OnShow();
+      if (typeof component.OnShow === 'function') return invokeComponent(this, component, component.OnShow, []);
       syncPage(this, component);
+      return undefined;
     };
     return config;
+  }
+
+  function invokeComponent(page, component, fn, args) {
+    var out = fn.apply(component, args);
+    if (out && typeof out.then === 'function') {
+      return out.then(function (value) {
+        syncPage(page, component);
+        return value;
+      }, function (err) {
+        if (typeof console !== 'undefined' && console.error) console.error('[awa2wx] async component method failed:', err);
+        syncPage(page, component);
+        return undefined;
+      });
+    }
+    syncPage(page, component);
+    return out;
   }
 
   function syncPage(page, component) {
@@ -490,6 +607,8 @@
     parseNumber: parseNumber,
     parseBool: parseBool,
     Console: ConsoleApi,
+    Task: TaskApi,
+    wx: wxApi,
     toPlain: toPlain,
     toViewData: toViewData,
     createPage: createPage,

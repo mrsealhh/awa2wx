@@ -1,8 +1,8 @@
-@namespace AwaLens.MiniPages
+@namespace AwaLens.Pages
 
 @* Mobile overview page adapted from AwaLens MainView.awaui (MIT License).
-   Expressions target the JS-compatible subset accepted by awa2wx v0.1 (see docs/supported-subset.md). *@
-<div class="@(dark ? 'lens-root mp-root dark' : 'lens-root mp-root')">
+   No handwritten page JS: this page binds to C# OverviewPage (compiled to JS by awa2wx). *@
+<div class="@DarkClass">
 
     <div class="mp-header">
         <div class="mp-brand">
@@ -15,56 +15,56 @@
                     <text class="brand-name">AwaLens</text>
                     <span class="brand-dot">.</span>
                 </div>
-                <text class="mp-brand-sub">数据透视台 · MINI PROGRAM SPIKE</text>
+                <text class="mp-brand-sub">数据透视台 · C# → 小程序</text>
             </div>
         </div>
         <div class="mp-header-actions">
-            <span class="mp-platform">小程序 PoC</span>
+            <span class="mp-platform">C# → JS</span>
             <div class="icon-btn mp-theme-btn" role="button" tabindex="0" aria-label="切换主题" @onclick="ToggleTheme">
-                <AppIcon Name="@(dark ? 'sun' : 'moon')" Class="ic" />
+                <AppIcon Name="@(Dark ? 'sun' : 'moon')" Class="ic" />
             </div>
         </div>
     </div>
 
     <div class="mp-content">
         <div class="mp-samples">
-            @foreach (var s in samples)
+            @foreach (var s in Samples)
             {
-                <div @key="s.id" class="@s.chipClass" style="--dot: @s.accent" role="button" tabindex="0" @onclick="SelectSample(s.id)">
+                <div @key="s.Id" class="@s.ChipClass" style="--dot: @s.Accent" role="button" tabindex="0" @onclick="SelectSample(s.Id)">
                     <span class="mp-chip-dot"></span>
-                    <text class="mp-chip-name">@s.name</text>
+                    <text class="mp-chip-name">@s.Name</text>
                 </div>
             }
         </div>
 
-        @if (tab == 'overview')
+        @if (Tab == 'overview')
         {
             <div class="mp-tab-panel">
                 <div class="mp-hero">
                     <div class="eyebrow"><span class="eyebrow-line"></span><text>OVERVIEW · 数据体检报告</text></div>
-                    <div class="page-title mp-page-title">@active.name</div>
-                    <div class="page-desc mp-page-desc">@active.description</div>
+                    <div class="page-title mp-page-title">@Active.Name</div>
+                    <div class="page-desc mp-page-desc">@Active.Description</div>
                     <div class="hero-facts mp-facts">
-                        <span class="fact-chip"><AppIcon Name="table" Class="ic-xs" /><text>@active.rowsText</text></span>
-                        <span class="fact-chip"><AppIcon Name="layers" Class="ic-xs" /><text>@active.colsText</text></span>
-                        <span class="fact-chip"><AppIcon Name="database" Class="ic-xs" /><text>约 @active.sizeText</text></span>
-                        @if (active.parseWarnings > 0)
+                        <span class="fact-chip"><AppIcon Name="table" Class="ic-xs" /><text>@Active.RowsText</text></span>
+                        <span class="fact-chip"><AppIcon Name="layers" Class="ic-xs" /><text>@Active.ColsText</text></span>
+                        <span class="fact-chip"><AppIcon Name="database" Class="ic-xs" /><text>约 @Active.SizeText</text></span>
+                        @if (Active.ParseWarnings > 0)
                         {
-                            <span class="fact-chip fact-chip-warn"><AppIcon Name="alert" Class="ic-xs" /><text>@active.parseWarningsText</text></span>
+                            <span class="fact-chip fact-chip-warn"><AppIcon Name="alert" Class="ic-xs" /><text>@Active.ParseWarningsText</text></span>
                         }
                     </div>
 
                     <div class="quality-card mp-quality">
-                        <div class="@active.ringClass">
+                        <div class="@Active.RingClass">
                             <div class="ring-center">
-                                <text class="ring-num">@active.qualityScore</text>
+                                <text class="ring-num">@Active.QualityScore</text>
                                 <text class="ring-max">/100</text>
                             </div>
                         </div>
                         <div class="quality-copy mp-quality-copy">
-                            <div class="quality-title">数据质量 · @active.qualityLabel</div>
-                            <div class="quality-sub">@active.qualitySummary</div>
-                            <div class="quality-foot">@active.qualityFoot</div>
+                            <div class="quality-title">数据质量 · @Active.QualityLabel</div>
+                            <div class="quality-sub">@Active.QualitySummary</div>
+                            <div class="quality-foot">@Active.QualityFoot</div>
                         </div>
                     </div>
                 </div>
@@ -73,21 +73,21 @@
                     <div class="section-title">
                         <AppIcon Name="sparkles" Class="sec-ico" />
                         <text>自动洞察</text>
-                        <span class="section-badge">@active.insights.length</span>
+                        <span class="section-badge">@Active.Insights.length</span>
                     </div>
                     <text class="section-note">确定性规则引擎</text>
                 </div>
 
                 <div class="mp-insights">
-                    @foreach (var ins in active.insights)
+                    @foreach (var ins in Active.Insights)
                     {
-                        <div @key="ins.id" class="@ins.toneClass">
+                        <div @key="ins.Id" class="@ins.ToneClass">
                             <div class="insight-top">
-                                <span class="@ins.iconClass"><AppIcon Name="@ins.icon" Class="ic" /></span>
-                                <span class="@ins.tagClass">@ins.tag</span>
+                                <span class="@ins.IconClass"><AppIcon Name="@ins.Icon" Class="ic" /></span>
+                                <span class="@ins.TagClass">@ins.Tag</span>
                             </div>
-                            <div class="insight-title">@ins.title</div>
-                            <div class="insight-detail">@ins.detail</div>
+                            <div class="insight-title">@ins.Title</div>
+                            <div class="insight-detail">@ins.Detail</div>
                         </div>
                     }
                 </div>
@@ -96,44 +96,44 @@
                     <div class="section-title">
                         <AppIcon Name="table" Class="sec-ico" />
                         <text>字段画像</text>
-                        <span class="section-badge">@active.profiles.length</span>
+                        <span class="section-badge">@Active.Profiles.length</span>
                     </div>
-                    <text class="section-note">@profileCountText</text>
+                    <text class="section-note">@ProfileCountText</text>
                 </div>
 
                 <div class="mp-profiles">
-                    @foreach (var p in profiles)
+                    @foreach (var p in Profiles)
                     {
-                        <div @key="p.index" class="profile-card mp-profile">
+                        <div @key="p.Index" class="profile-card mp-profile">
                             <div class="profile-head">
                                 <div class="profile-name-wrap">
-                                    <span class="profile-name">@p.name</span>
-                                    <span class="@p.kindClass">@p.kindLabel</span>
+                                    <span class="profile-name">@p.Name</span>
+                                    <span class="@p.KindClass">@p.KindLabel</span>
                                 </div>
-                                <span class="mp-profile-index">#@p.index</span>
+                                <span class="mp-profile-index">#@p.Index</span>
                             </div>
                             <div class="histo mp-histo">
-                                @foreach (var b in p.bars)
+                                @foreach (var b in p.Bars)
                                 {
-                                    <span class="histo-bar" style="@b.style"></span>
+                                    <span class="histo-bar" style="@b.Style"></span>
                                 }
                             </div>
                             <div class="profile-stats mp-stats">
-                                @if (p.rangeText.length > 0)
+                                @if (p.HasRange)
                                 {
-                                    <div class="stat-line"><text class="stat-k">范围</text><text class="stat-v">@p.rangeText</text></div>
+                                    <div class="stat-line"><text class="stat-k">范围</text><text class="stat-v">@p.RangeText</text></div>
                                 }
-                                @if (p.statsText.length > 0)
+                                @if (p.HasStats)
                                 {
-                                    <div class="stat-line"><text class="stat-k">@p.statsKey</text><text class="stat-v">@p.statsText</text></div>
+                                    <div class="stat-line"><text class="stat-k">@p.StatsKey</text><text class="stat-v">@p.StatsText</text></div>
                                 }
-                                <div class="stat-line"><text class="stat-k">唯一值</text><text class="stat-v">@p.uniqueText</text></div>
-                                <div class="stat-line"><text class="stat-k">缺失</text><text class="@(p.missingOk ? 'stat-v stat-ok' : 'stat-v stat-warn')">@p.missingText</text></div>
+                                <div class="stat-line"><text class="stat-k">唯一值</text><text class="stat-v">@p.UniqueText</text></div>
+                                <div class="stat-line"><text class="stat-k">缺失</text><text class="@p.MissingClass">@p.MissingText</text></div>
                             </div>
-                            @if (p.flags.length > 0)
+                            @if (p.HasFlags)
                             {
                                 <div class="flag-row">
-                                    @foreach (var fl in p.flags)
+                                    @foreach (var fl in p.Flags)
                                     {
                                         <span class="flag-chip">@fl</span>
                                     }
@@ -143,17 +143,17 @@
                     }
                 </div>
 
-                @if (canShowMore || canCollapse)
+                @if (CanShowMore || CanCollapse)
                 {
                     <div class="profile-more mp-profile-more">
-                        <text class="profile-more-info mp-more-info">@profileCountText</text>
-                        @if (canShowMore)
+                        <text class="profile-more-info mp-more-info">@ProfileCountText</text>
+                        @if (CanShowMore)
                         {
                             <div class="btn btn-outline btn-sm" role="button" tabindex="0" @onclick="ShowMoreProfiles">
-                                <AppIcon Name="plus" Class="ic-xs" /><text>@showMoreText</text>
+                                <AppIcon Name="plus" Class="ic-xs" /><text>@ShowMoreText</text>
                             </div>
                         }
-                        @if (canCollapse)
+                        @if (CanCollapse)
                         {
                             <div class="btn btn-ghost btn-sm" role="button" tabindex="0" @onclick="CollapseProfiles">
                                 <text>收起</text>
@@ -164,17 +164,17 @@
 
                 <div class="mp-footnote">
                     <AppIcon Name="shield" Class="ic-xs" />
-                    <text>本地优先 · 数据来自 AwaLens.Core 示例集 · 页面由 .awaui 编译生成</text>
+                    <text>本地优先 · 页面状态与逻辑由 C#（OverviewPage.cs）编译为 JS</text>
                 </div>
             </div>
         }
-        else if (tab == 'table')
+        else if (Tab == 'table')
         {
             <div class="mp-tab-panel">
                 <div class="mp-search-wrap">
                     <AppIcon Name="search" Class="ic-xs mp-search-ico" />
-                    <input class="mp-search" id="mp-search-input" value="@search" placeholder="全列搜索，例如：华东 / 2025 / 退货" @oninput="OnSearchInput" />
-                    @if (search.length > 0)
+                    <input class="mp-search" id="mp-search-input" value="@Search" placeholder="全列搜索，例如：华东 / 2025 / 退货" @oninput="OnSearchInput" />
+                    @if (Search.length > 0)
                     {
                         <div class="mp-search-clear" role="button" tabindex="0" aria-label="清空搜索" @onclick="ClearSearch">
                             <AppIcon Name="x" Class="ic-xs" />
@@ -183,16 +183,16 @@
                 </div>
 
                 <div class="mp-table-meta">
-                    <text>@tableSummary</text>
-                    <text>@tableHint</text>
+                    <text>@Table.Summary</text>
+                    <text>@Table.Hint</text>
                 </div>
 
-                @if (table.rows.length == 0)
+                @if (Table.Rows.length == 0)
                 {
                     <div class="mp-empty">
                         <span class="empty-mark"><AppIcon Name="search" Class="ic" /></span>
                         <div class="mp-empty-title">没有匹配的行</div>
-                        <div class="mp-empty-desc">换个关键词试试；当前快照每份数据最多载入前 @snapshotRows 行。</div>
+                        <div class="mp-empty-desc">换个关键词试试；当前快照每份数据最多载入前 @SnapshotRows 行。</div>
                     </div>
                 }
                 else
@@ -201,18 +201,18 @@
                         <div class="mp-table">
                             <div class="mp-tr mp-thead">
                                 <text class="mp-th mp-idx">#</text>
-                                @foreach (var c in table.columns)
+                                @foreach (var c in Table.Columns)
                                 {
-                                    <text class="@c.cls">@c.name</text>
+                                    <text class="@c.Cls">@c.Name</text>
                                 }
                             </div>
-                            @foreach (var row in table.rows)
+                            @foreach (var row in Table.Rows)
                             {
                                 <div class="mp-tr">
-                                    <text class="mp-td mp-idx">@row.index</text>
-                                    @foreach (var cell in row.cells)
+                                    <text class="mp-td mp-idx">@row.Index</text>
+                                    @foreach (var cell in row.Cells)
                                     {
-                                        <text class="@cell.cls">@cell.text</text>
+                                        <text class="@cell.Cls">@cell.Text</text>
                                     }
                                 </div>
                             }
@@ -221,11 +221,11 @@
                 }
                 <div class="mp-footnote">
                     <AppIcon Name="info" Class="ic-xs" />
-                    <text>桌面端支持全量翻页与排序；小程序 PoC 用快照前 @snapshotRows 行验证列表渲染与搜索。</text>
+                    <text>桌面端支持全量翻页与排序；C# 控制器在小程序快照前 @SnapshotRows 行内执行搜索与表格构建。</text>
                 </div>
             </div>
         }
-        else if (tab == 'pivot')
+        else if (Tab == 'pivot')
         {
             <div class="mp-tab-panel">
                 <div class="mp-placeholder">
@@ -240,7 +240,7 @@
                 </div>
                 <div class="mp-footnote">
                     <AppIcon Name="info" Class="ic-xs" />
-                    <text>当前 PoC 范围：Overview 完整可用 + Table 快照搜索；Pivot / Trend 明确列为边界。</text>
+                    <text>当前 demo 范围：Overview + Table 由 C# 编译逻辑驱动；Pivot / Trend 明确列为边界。</text>
                 </div>
             </div>
         }
@@ -259,26 +259,26 @@
                 </div>
                 <div class="mp-footnote">
                     <AppIcon Name="info" Class="ic-xs" />
-                    <text>对应 AwAUI 的 Charts / DrawingSurface 能力，是本次路线验证暴露出的最大工作量项。</text>
+                    <text>对应 AwAUI 的 Charts / DrawingSurface 能力，是后续路线图的核心项。</text>
                 </div>
             </div>
         }
     </div>
 
     <div class="mp-tabbar">
-        <div class="@(tab == 'overview' ? 'mp-tab active' : 'mp-tab')" role="tab" @onclick="SwitchTab('overview')">
+        <div class="@(Tab == 'overview' ? 'mp-tab active' : 'mp-tab')" role="tab" @onclick="SwitchTab('overview')">
             <AppIcon Name="grid" Class="mp-tab-ico" />
             <text class="mp-tab-label">总览</text>
         </div>
-        <div class="@(tab == 'table' ? 'mp-tab active' : 'mp-tab')" role="tab" @onclick="SwitchTab('table')">
+        <div class="@(Tab == 'table' ? 'mp-tab active' : 'mp-tab')" role="tab" @onclick="SwitchTab('table')">
             <AppIcon Name="table" Class="mp-tab-ico" />
             <text class="mp-tab-label">数据表</text>
         </div>
-        <div class="@(tab == 'pivot' ? 'mp-tab active' : 'mp-tab')" role="tab" @onclick="SwitchTab('pivot')">
+        <div class="@(Tab == 'pivot' ? 'mp-tab active' : 'mp-tab')" role="tab" @onclick="SwitchTab('pivot')">
             <AppIcon Name="pivot" Class="mp-tab-ico" />
             <text class="mp-tab-label">透视</text>
         </div>
-        <div class="@(tab == 'trend' ? 'mp-tab active' : 'mp-tab')" role="tab" @onclick="SwitchTab('trend')">
+        <div class="@(Tab == 'trend' ? 'mp-tab active' : 'mp-tab')" role="tab" @onclick="SwitchTab('trend')">
             <AppIcon Name="trend-up" Class="mp-tab-ico" />
             <text class="mp-tab-label">趋势</text>
         </div>

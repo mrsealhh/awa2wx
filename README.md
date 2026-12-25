@@ -8,16 +8,21 @@
 
 [![CI](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml/badge.svg)](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml)
 
-## 当前状态：v0.3.0（实验性）
+## 当前状态：v0.4.0（实验性）
 
-**核心进展：C# → JS 真实编译已打通。** 基于 Roslyn 的受限 C# 编译器可将 C# 类、集合、LINQ、字符串/数学逻辑、页面组件直接编译为 JS，并自动生成小程序 Page 行为——`samples/todo-mini` 没有一行手写 JS behavior，全部状态与交互来自 `TodoPage.cs` / `TodoModels.cs`。
+**核心进展：真实 AwaLens 示例已整体切换到 C# → JS 编译驱动，无手写 JS behavior / runtime / data.js。**
+
+- **AwaLens 示例**（`samples/awalens-mini`）：`OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs`（3 个 C# 文件，12 个 C# 类型）经 awa2wx 编译为 `generated/csharp.js`；页面事件、示例切换、主题、字段画像分页、表格搜索/构建全部由 C# 逻辑执行。已删除原 `behavior/`、`runtime/`、`data/` 目录——这不再是「把 JS 逻辑搬进来」，而是用 C# 写的控制器直接编译到小程序。
+- **C# 运行时能力增强**：`async/await`、`Task.Delay/FromResult/CompletedTask`，以及内置 `Wx` 桥（`ShowToast / ShowLoading / HideLoading / SetStorage / GetStorage / RemoveStorage / SetClipboard / GetClipboard / VibrateShort / ShowModal`）在开发者工具调用真实 `wx.*`，在浏览器预览/Node 中自动走降级实现。
+- **C# 编译性能**：修复大对象/集合初始化器的语义查询热点后，编译 175KB 的 `SnapshotData.cs` 从 ~196s 降到 **~1.8s**（整个构建 ~2s）。
+- **AwaLens C# 页面已在微信开发者工具实测**：示例切换、输入「华东」搜索（匹配 174 行）、切 SaaS + 深色主题、Tab 切换全部通过，控制台 0 日志 / 0 异常。
 
 已通过真实验证：
 
-- **36 个单元测试**（含 C#→JS 编译、同源 .NET/JS 结果一致性、Todo C# 组件端到端）
+- **37 个单元测试**（含 C#→JS 编译、同源 .NET/JS 结果一致性、async/Wx 桥、AwaLens/Todo C# 组件端到端）
 - **一条命令本地复现**：`./scripts/verify.ps1`（或 `sh scripts/verify.sh`）完成 restore → build → test → pack → 构建三个示例 → Node 逻辑回归
 - **开箱即用的起点**：`awa2wx init my-app` 生成最小可运行项目；`awa2wx dev my-app --open` 构建并本地预览；`awa2wx serve dist --port 5173` 托管已有产物
-- **真实开发者工具验证 C# 页面**：`samples/todo-mini` 在微信开发者工具模拟器完成输入添加、切换完成、筛选，0 异常（见 `tools/devtools-verify/`）
+- **真实开发者工具验证 C# 页面**：`samples/awalens-mini` 与 `samples/todo-mini` 均在微信开发者工具模拟器完成真实点击/输入验证，0 异常
 
 > C# → JS 能力边界（支持的语法/BCL 子集、语义差异）详见 [docs/csharp-subset.md](docs/csharp-subset.md)。这不是把 .NET 运行时搬进小程序，而是把可覆盖的 C# 子集直接编译为 JS；不支持的构造会明确报错。
 - **AwaLens 示例**端到端构建：179 个元素、8 个 `@foreach`、10 个 `@if`、10 个事件、29 个 `<AppIcon>`；小程序源码包约 **187.8 KB**（主包上限 2 MB）
@@ -38,6 +43,8 @@
 | 初始状态（由 C# 构造函数初始化） | 切换完成后筛选（C# LINQ 计算） |
 | --- | --- |
 | ![Todo overview](docs/todo-overview.png) | ![Todo filter](docs/todo-filter.png) |
+
+**AwaLens 示例（`samples/awalens-mini`）现在同样由 C# 控制器编译驱动**：`OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs` → `generated/csharp.js`，页面行为由 `createPage()` 自动生成，演示目录内已无 JS behavior/runtime/data 文件。
 
 ## 快速开始
 
@@ -94,11 +101,11 @@ cli.bat preview --project dist/awalens-mini/miniprogram --token <token>
 
 ```powershell
 dotnet pack Awa2Wx.slnx -c Release -o artifacts/packages
-dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.3.0
-awa2wx build samples/todo-mini --out dist/todo-mini
+dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.4.0
+awa2wx build samples/awalens-mini --out dist/awalens-mini
 ```
 
-Release 页面同样会提供 `Awa2Wx.Cli.0.3.0.nupkg` 和 `Awa2Wx.Core.0.3.0.nupkg`，下载到同一目录后以上述 `--add-source` 方式安装即可。
+Release 页面同样会提供 `Awa2Wx.Cli.0.4.0.nupkg` 和 `Awa2Wx.Core.0.4.0.nupkg`，下载到同一目录后以上述 `--add-source` 方式安装即可。
 
 ### 分析现有 `.awaui`
 

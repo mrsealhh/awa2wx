@@ -9,6 +9,14 @@
     "backgroundColor": "#f7f4ee",
     "backgroundTextStyle": "light"
   },
+  "csharp": {
+    "sources": [
+      "logic/LensModels.cs",
+      "logic/OverviewPage.cs",
+      "logic/SnapshotData.cs"
+    ],
+    "output": "generated/csharp.js"
+  },
   "pages": [
     {
       "name": "overview",
@@ -41,9 +49,7 @@
         "stat-warn"
       ],
       "pageWxss": "styles/overview.wxss",
-      "behavior": "behavior/overview.page.js",
-      "runtime": "runtime/awaui-mp-runtime.js",
-      "data": "data/snapshots.js"
+      "component": "AwaLensMini.OverviewPage"
     }
   ]
 }

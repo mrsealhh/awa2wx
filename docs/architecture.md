@@ -139,7 +139,12 @@ CSharpEmitter（限制子集）
          每次事件后 syncPage() 读取 __view 成员 → toPlain → 仅 setData 变化字段
 ```
 
+- `async`/`await` 直接映射 JS 异步函数；`Task.Delay/FromResult/CompletedTask` 映射运行时 `__cs.Task`；`Task` 返回的组件方法由 `invokeComponent()` 在 Promise 完成后再次 `syncPage()`。
+- 编译时自动注入轻量 prelude（`namespace Awa2Wx { public static class Wx { ... } }`），`Wx.ShowToast/SetStorage/GetStorage/...` 调用会发射为 `__cs.wx.*`：
+  - 小程序中调用真实 `wx.*`（Promise 包装）
+  - 浏览器预览 / Node 中回退到内存存储、console、`confirm` 等模拟实现
 - 预览器把 `generated/csharp.js` 与 `runtime/awa2wx-runtime.js` 一起打进 `preview/modules.js`，因此浏览器预览与小程序共用同一份 C# 编译产物。
+- 真实示例 `samples/awalens-mini` 的 C# 数据（`logic/SnapshotData.cs`，175KB）由 `tools/snapshot-to-cs/snapshot_to_csharp.py` 从 AwaLens.Core 快照生成；`CSharpEmitter` 对大型对象/集合初始化器走语法快路径，整个 C# 编译约 1.4s。
 - 受限语法、BCL 子集与语义差异见 [csharp-subset.md](csharp-subset.md)。不支持项在编译期失败，不生成“看似可用”的错误代码。
 
 ## 4. 扩展点（面向演进）

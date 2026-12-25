@@ -1,6 +1,14 @@
 # 路线图
 
-## v0.5.0 — 现代 C# 语法子集 + 运行时语义修复（当前版本）
+## v0.6.0 — 导入与自动化（开发中）
+
+- [x] `awa2wx import <sourceDir> --out <targetDir> [--name <name>] [--force]`：扫描已有 AwAUI 项目，产出可构建骨架 + `IMPORT_REPORT.md` + `import-manifest.json`
+- [x] 导入器自动识别页面/样式/组件/逻辑，生成 `awa2wx.json`、C# 组件绑定或 JS 占位 behavior、逐页子集预检与自动构建尝试（失败原文如实上报）
+- [x] Gap 映射到 Issue #5（Canvas 图表）、#6（真机）、#9（BCL）、#10（`@code`/模板表达式）、#11（泛型/重载/接口）
+- [ ] `.awaui` `@code` 块 / 模板表达式 Roslyn 语义化（Issue #10）
+- [ ] 更多 BCL / 类型化 `Wx.*` 桥（Issue #9）
+
+## v0.5.0 — 现代 C# 语法子集 + 运行时语义修复
 
 主题：让真实 AwAUI / C# 业务代码更少改写就能编译，并修复评审发现的语义缺陷。
 

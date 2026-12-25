@@ -46,6 +46,9 @@ dotnet run --project src/Awa2Wx.Cli -- serve dist/awalens-mini --port 5173
 
 # 静态审计任意 .awaui（迁移工作量评估）
 dotnet run --project src/Awa2Wx.Cli -- analyze path/to/MainView.awaui
+
+# 从已有 AwAUI 项目生成 awa2wx 骨架 + 差距报告（IMPORT_REPORT.md）
+dotnet run --project src/Awa2Wx.Cli -- import path/to/AwAUIProject --out my-imported-app
 ```
 
 ### 作为 .NET Tool 安装
@@ -66,6 +69,7 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | `awa2wx build <projectDir> [--out <dir>] [--appid <id>] [--no-preview]` | 编译产出 `miniprogram/` + `preview/` + `REPORT.md` |
 | `awa2wx dev <projectDir> [--port 5173] [--open]` | 构建并启动本地预览服务器 |
 | `awa2wx serve <buildOutDir> [--port 5173] [--open]` | 托管已有预览 |
+| `awa2wx import <sourceDir> --out <targetDir> [--name <n>] [--force]` | 扫描已有 AwAUI 项目，生成骨架 + `IMPORT_REPORT.md` + `import-manifest.json`（如实记录 blocker 与构建状态） |
 | `awa2wx analyze <file.awaui...>` | 输出元素/指令/事件/迁移成本审计 |
 
 ## 示例
@@ -83,6 +87,7 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | 想了解 | 文档 |
 | --- | --- |
 | **AI / Agent 协作入口** | **[AGENTS.md](AGENTS.md)** |
+| 导入已有 AwAUI 项目（`awa2wx import`） | [docs/import.md](docs/import.md) |
 | 配置 `awa2wx.json` | [docs/configuration.md](docs/configuration.md) |
 | `.awaui` 支持语法 | [docs/supported-subset.md](docs/supported-subset.md) |
 | C# → JS 支持范围与差异 | [docs/csharp-subset.md](docs/csharp-subset.md) |

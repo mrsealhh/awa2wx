@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Awa2Wx.Core;
+using Awa2Wx.Core.Import;
 
 namespace Awa2Wx.Cli;
 
@@ -31,6 +32,7 @@ internal static class Program
                 case "dev": return RunDev(args.Skip(1).ToArray());
                 case "serve": return RunServe(args.Skip(1).ToArray());
                 case "init": return RunInit(args.Skip(1).ToArray());
+                case "import": return RunImport(args.Skip(1).ToArray());
                 case "analyze": return RunAnalyze(args.Skip(1).ToArray());
                 default:
                     Console.Error.WriteLine($"awa2wx: unknown command '{args[0]}'.");
@@ -185,6 +187,72 @@ internal static class Program
         return 0;
     }
 
+    private static int RunImport(string[] args)
+    {
+        if (args.Length == 0 || args[0].StartsWith("-", StringComparison.Ordinal))
+        {
+            Console.Error.WriteLine("Usage: awa2wx import <sourceDir> --out <targetDir> [--name <project-name>] [--force]");
+            return 2;
+        }
+        string sourceDir = args[0];
+        string? outDir = null;
+        string? name = null;
+        bool force = false;
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--out":
+                case "-o":
+                    if (i + 1 >= args.Length) { Console.Error.WriteLine("--out needs a directory."); return 2; }
+                    outDir = args[++i];
+                    break;
+                case "--name":
+                    if (i + 1 >= args.Length) { Console.Error.WriteLine("--name needs a value."); return 2; }
+                    name = args[++i];
+                    break;
+                case "--force":
+                    force = true;
+                    break;
+                default:
+                    Console.Error.WriteLine($"Unknown import option: {args[i]}");
+                    return 2;
+            }
+        }
+        if (string.IsNullOrWhiteSpace(outDir))
+        {
+            Console.Error.WriteLine("awa2wx import requires --out <targetDir>.");
+            return 2;
+        }
+        ImportResult result = ProjectImporter.Import(sourceDir, outDir, name, force);
+        int importedPages = result.Pages.Count(p => p.SourcePath.Length > 0);
+        int activeImported = result.Pages.Count(p => p.Active && p.SourcePath.Length > 0);
+        Console.WriteLine($"awa2wx import: {importedPages} .awaui page(s) imported ({activeImported} active), {result.LogicFiles.Count} C# source(s), {result.Styles.Files.Count} style(s) -> {result.TargetDirectory}");
+        if (result.PlaceholderPageEmitted)
+        {
+            Console.WriteLine("  note: no imported page passed the subset preflight; emitted placeholder page 'import-pending' (skeleton only, not a completed migration).");
+        }
+        if (result.BuildAttempted && result.BuildSucceeded)
+        {
+            Console.WriteLine($"  build: OK (skeleton built with {result.BuiltPageNames.Count} page(s), {(result.BuiltMiniProgramBytes / 1024.0).ToString("0.0", CultureInfo.InvariantCulture)} KB)");
+        }
+        else if (result.BuildAttempted)
+        {
+            string firstLine = (result.BuildError ?? "unknown error").Split('\n')[0].Trim();
+            Console.WriteLine("  build: FAILED — " + firstLine);
+            Console.WriteLine("  see IMPORT_REPORT.md for exact compile errors; skeleton emitted but not buildable yet.");
+        }
+        if (result.Blockers.Count > 0)
+        {
+            Console.WriteLine($"  blockers: {result.Blockers.Count} (see report: {string.Join(", ", result.Blockers.Select(b => b.Id))})");
+        }
+        Console.WriteLine($"  report: {result.ReportPath}");
+        Console.WriteLine($"  manifest: {result.ManifestPath}");
+        Console.WriteLine("Next steps:");
+        Console.WriteLine($"  awa2wx build \"{result.TargetDirectory}\" --out dist");
+        return 0;
+    }
+
     private static BuildResult BuildAndPrint(string projectDir, string? outDir, string? appId, bool? preview)
     {
         BuildResult result = Awa2WxCompiler.Build(projectDir, outDir, appId, preview);
@@ -247,6 +315,11 @@ internal static class Program
             "\n" +
             "  awa2wx serve <buildOutputDir> [--port 5173] [--open]\n" +
             "      Serve an already built output directory (preview/ or any folder with index.html).\n" +
+            "\n" +
+            "  awa2wx import <sourceDir> --out <targetDir> [--name <project-name>] [--force]\n" +
+            "      Scaffold an awa2wx project from an existing AwAUI project and write IMPORT_REPORT.md\n" +
+            "      with detected blockers, roadmap/issue mapping and build status.\n" +
+            "      Exits 0 when the skeleton + report were emitted (even if the build failed).\n" +
             "\n" +
             "  awa2wx analyze <file.awaui> [more.awaui ...]\n" +
             "      Print markup audit stats (elements, directives, events, C# dependency signals).\n" +

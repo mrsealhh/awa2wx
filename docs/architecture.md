@@ -39,6 +39,7 @@ src/Awa2Wx.Core/
   CssTools.cs         顶层 CSS 规则解析、Token/共享规则/keyframes 抽取、page→body 预览转换
   IconLibrary.cs      CSS mask 图标集合（base64 SVG，40+ 图标）
   ProjectAudit.cs     .awaui 静态审计（元素/指令/事件/C# 依赖信号），供 CLI analyze 使用
+  Import/             `awa2wx import`：ProjectImporter 扫描/筛选/骨架生成/构建尝试，ImportReport 写出 IMPORT_REPORT.md + import-manifest.json
   Scaffolding.cs      `awa2wx init` 最小 starter 模板
   CSharp/             受限 C# → JS 编译器（Roslyn 前端 + 语句/表达式发射器）
   TemplateAssets.cs   读取内嵌模板资源
@@ -46,10 +47,10 @@ src/Awa2Wx.Core/
   Awa2WxCompiler.cs   配置校验、C# 编译、两阶段构建、多页面预览打包、报告生成
 
 src/Awa2Wx.Cli/
-  Program.cs          awa2wx build / dev / serve / init / analyze；PackAsTool = awa2wx
+  Program.cs          awa2wx build / dev / serve / init / import / analyze；PackAsTool = awa2wx
   PreviewServer.cs    零依赖 TcpListener 静态预览服务器（127.0.0.1 only）
 
-tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS、端到端构建测试（42 个）
+tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS、端到端构建、import 导入测试（46 个）
 
 samples/awalens-mini/
   awa2wx.json

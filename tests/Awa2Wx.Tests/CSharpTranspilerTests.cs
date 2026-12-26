@@ -982,10 +982,10 @@ public sealed class CSharpTranspilerTests : IDisposable
         var userOutEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
             public class A
             {
-                public static bool TryX(string s, out int n) { n = 0; return true; }
+                public static bool TryX(string s, ref int n) { return true; }
             }
             """));
-        Assert.Contains("out", userOutEx.Message);
+        Assert.Contains("ref/in parameters", userOutEx.Message);
 
         var lambdaOutEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
             using System;

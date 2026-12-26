@@ -1,8 +1,8 @@
 # 路线图
 
-## v0.10.0 — 自定义组件 M3（当前切片，基于 v0.9.0）
+## v0.10.0 — 自定义组件 M3 + out 参数/元组/State shim（当前版本）
 
-主题：让自定义组件在真实小程序里具备独立实例状态、可用的异步/带参数事件 lambda、slot fallback 与动态 class 样式保留。
+主题：让自定义组件在真实小程序里具备独立实例状态与更强事件能力；补齐真实 `AwaLens.Core` 逻辑依赖的 `out` 参数/元组/解构和最小 AwAUI `State<T>`/`Reactive.Batch`/`PreferencesStore` 兼容层。
 
 ### 自定义组件 M3
 - [x] **真实小程序每实例 C# 状态隔离**：组件 JS 改为 `Component(__rt.createComponent(() => new __types["Ns.Component"]()))`；`createComponent` 接受工厂函数并按微信组件实例 `this`（`WeakMap`/列表映射）懒创建独立 C# 对象（props/data/observer/事件方法/`OnMount` 一次性标记/`triggerEvent` 全部按实例隔离）；仍兼容旧的 `createComponent(componentObject)` 共享对象形式
@@ -10,10 +10,18 @@
 - [x] **带参数组件事件 lambda + detail 类型推断**：`(e) => Handler(e)`、`e => ...`、`(e) => { ... }`、`async (e) => { ... }`、`(e) => _ = TaskCall(e)`；`ComponentEventDetailResolver` 扫描子组件 C# 类 `TriggerEvent("event", payload)` 调用并用 Roslyn 解析 payload 类型（string/数值/bool/char/object/枚举/源码 class/struct/record；无 payload 事件推断为 `object`），生成带类型参数的 `__evt_cN(type e)` 包装并在 `__bindings` 写入参数类型元数据；未知事件/动态事件名/多类型冲突/无 payload 混用/不支持类型/显式类型不匹配均带 `.awaui:行号` 报错
 - [x] **slot fallback content**：组件 `<slot>fallback</slot>` / `<slot name="x">fallback</slot>` 允许子标记（走模板 lowering 与组件作用域、class 参与 WXSS 抽取），WXML 输出 `<slot>fallback</slot>`；禁止 fallback 内嵌套 `<slot>`；浏览器预览 shim 在父级未传对应 slot 时渲染 fallback（真实微信 WXML 对 `<slot>` 子节点是否作 fallback 取决于基础库，已文档化说明）
 - [x] **组件 CSS 动态 class 字面量保留**：组件 WXSS 抽取前扫描组件 C# 类（`@code` 合成源/外部组件类）字符串字面量 token 加入 `UsedClasses`，保留 `.stat-badge-hot`/`.stat-badge-calm`/`.chip-on`/`.chip-off` 等运行期 class 规则（启发式，已文档化）
-- [x] **测试/示例/文档**：`tests/Awa2Wx.Tests/ComponentM3Tests.cs`（6 个用例：双实例独立状态 Node 验证、async lambda、参数化 lambda 推断与类型适配、错误与行号、slot fallback WXML+预览、动态 class CSS）；`samples/component-mini` 升级（两 StatBadge 独立 Taps 状态、参数化/异步块 lambda、slot fallback、动态 class 断言、Node+预览 smoke）；`docs/components.md`/`supported-subset.md`/`roadmap.md`/README/AGENTS 刷新
-- [ ] 仍未做：捕获 `@foreach` 变量的组件事件 lambda（保持明确报错）、多参数组件事件 lambda、`ref/out` 属性与活对象 prop、外部 JS `Component` behavior、真机/DevTools 多实例与 slot fallback 验证
+- [x] **测试/示例/文档**：`tests/Awa2Wx.Tests/ComponentM3Tests.cs`（6 个用例）；`samples/component-mini` 升级；`docs/components.md`/`supported-subset.md`/`roadmap.md`/README/AGENTS 刷新
+- [ ] 仍未做：捕获 `@foreach` 变量的组件事件 lambda（明确报错）、多参数组件事件 lambda、`ref/out` 属性与活对象 prop、外部 JS `Component` behavior、真机/DevTools 多实例与 slot fallback 验证
 
-## v0.9.0 — 语言语法 + comparer/BCL 对齐 + 平台能力适配（当前版本）
+### 用户自定义 out 参数 + 元组/解构 + AwAUI State shim
+- [x] **用户自定义 `out` 参数**：源码方法/局部函数 `out` 参数以额外回调槽（`$out_<name>`）编译；方法 prologue 声明局部默认值，方法内赋值与再次转传 `out` 调用同步回调调用方；调用方支持 `out var`/`out 类型 var`（提升到块级作用域）、`out existing`（局部/参数/字段）、`out _`、多个 `out`、`if`/`&&`/`||`/循环条件与命名/可选实参；带 `out` 参数方法不进入 `__methods` 事件元数据
+- [x] **元组 / ValueTuple 与解构**：元组字面量与命名元素、`(string Bg, string Fg)[]`/`List<(int,string)>` 等类型、`.ItemN`/命名访问、`==`/`!=` 元素递归比较、`default((int,string))`、`ValueTuple.Create`；局部 `var (a,b)`/`(int x,int y)`、交换赋值 `(a,b)=(b,a)`、丢弃 `_`、嵌套解构、`foreach (var (k,v) in dict)`（`KeyValuePair`）与元组集合；运行时数组 + 非枚举别名，`toPlain`/JSON 为数组
+- [x] **AwAUI 兼容 shim**：`AwAUI.UI.State<T>`（`new State<T>(v)`/目标类型 `new(v)`/`Value`/`Peek`/`Set`/`Update`，`toPlain` 取 `Value`）、`AwAUI.UI.Reactive.Batch`（同步执行无批合并）、`AwAUI.Platform.PreferencesStore`（`GetString/SetString` 等映射 `__cs.prefs` 同步内存 + `wx.getStorageSync/setStorageSync` / `localStorage`）
+- [x] **显式错误**：`ref`/`in` 参数、构造函数 `out` 参数、表达式体成员/表达式 Lambda 中的 `out var`/解构声明、自定义 `Deconstruct` 方法、8+ 元素元组、`params`+`out` 组合均抛带行号 `CompileException`
+- [x] **测试与文档**：新增 `tests/Awa2Wx.Tests/V010LanguageTests.cs`（Node 执行、.NET/JS 一致性、错误用例）；更新 `docs/csharp-subset.md`；真实 `AwaLens.Core` `CellParsers.cs` + `TimeSeriesMathImpl.cs` 冒烟编译通过
+- [ ] 剩余：ref/in 参数与 ref-return 传递、用户扩展方法（`this` 参数）、自定义 `Deconstruct`、元组按值复制语义/8+ 元素、`Range`/`Index` 值、集合/LINQ 自定义 `IComparer<T>`、AwAUI 细粒度响应式状态追踪与 `Computed`/`Inject`、`PreferencesStore.Changed` 事件（其余真实 AwaLens 文件仍可能受这些/其他 BCL 限制）
+
+## v0.9.0 — 语言语法 + comparer/BCL 对齐 + 平台能力适配（上一版本）
 
 主题：补齐 AwaLens.Core 等真实业务代码依赖的 C# 语法与 BCL 缺口，并保持不支持项显式报错。
 
@@ -25,7 +33,7 @@
 - [x] **StringComparer 与比较器感知集合/LINQ**：`StringComparer.Ordinal/OrdinalIgnoreCase/InvariantCulture*`；`Dictionary`/`HashSet`/`SortedDictionary`/`SortedSet` 构造比较器（容量/枚举/源字典 + comparer，忽略大小写保留原始键大小写）；`List.Sort(comparer/comparison)`/`GetRange`；LINQ `ThenBy/ThenByDescending` 与 `OrderBy*`/`Distinct`/`Contains`/`ToDictionary`/`GroupBy` 的 `StringComparer` 重载；其他自定义比较器显式报错
 - [x] **解析/格式一致性**：`tryParseNumber`/`tryParseInt` 尊重 `NumberStyles.AllowThousands`（默认严格）；`double/float.ToString("R")` 输出最短往返表示
 - [x] **测试与文档**：新增 `tests/Awa2Wx.Tests/LangParityTests.cs`（Node 执行、.NET/JS 同源一致性、错误用例）；刷新 `docs/csharp-subset.md` / `docs/roadmap.md`；真实 AwaLens `Contracts.cs`/`CsvParser.cs` 模式可编译
-- [ ] 剩余语法/BCL：元组/值元组与解构、用户自定义 `out`/`ref`/`in` 参数（阻塞真实 `AwaLens.Core` `QueryImpl`/`CellParsers`/`TimeSeriesContracts` 全量编译）、`Range`/`Index` 值、集合/LINQ 自定义 `IComparer<T>`、`BigInteger`、完整 `JsonSerializer` 选项、`DateTime` 完整时区/日历
+- [ ] 剩余语法/BCL：`Range`/`Index` 值、集合/LINQ 自定义 `IComparer<T>`、`BigInteger`、完整 `JsonSerializer` 选项、`DateTime` 完整时区/日历（元组/解构与用户自定义 `out` 参数已在 v0.10 完成基础切片，`ref`/`in` 与自定义 `Deconstruct` 等仍待后续）
 
 ## v0.8.0 — 模板 lowering M3 + BCL M3 + 配置 Schema / CLI DX（同批合入 v0.9.0）
 

@@ -1,6 +1,6 @@
-# C# → JS 编译子集（v0.9 语言语法 + comparer/BCL 对齐，实验性）
+# C# → JS 编译子集（v0.10 用户 out 参数 + 元组/解构 + AwAUI State shim，实验性）
 
-awa2wx 从 v0.3 起提供基于 **Roslyn** 的受限 C# → JavaScript 编译器；v0.4 用它把真实 AwaLens 示例 (`samples/awalens-mini`) 整体切换到 C# 驱动；v0.5 补齐现代 C# 常用语法（`?.`、`switch` 表达式与模式、局部函数、方法组、record `with`、异常类型语义、`override`）；v0.6 补齐常用 BCL（`DateTime`/`TimeSpan`/`StringBuilder`/`Regex`/`Convert`/`Stopwatch`）、`out var`/`TryParse`/`TryGetValue`、`[State]` 组件与模板表达式 lowering、组件 `TriggerEvent`/`createComponent` 运行时；v0.7 BCL M2 增加 `JsonSerializer`/`JsonDocument`/`JsonElement`、`Guid`、`HashSet`、`Enum` 辅助、`DateTime.ParseExact/TryParseExact` 与更完整的 LINQ；v0.8 BCL M3 增加 `DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet<T>`/`SortedDictionary<K,V>`、`TimeSpan.Parse/TryParse/ParseExact/TryParseExact`、`Encoding.UTF8` 与 Base64 转换；v0.9 补齐命名实参、集合表达式、范围/索引、异常子类与 `throw` 表达式、`StringComparer` 与比较器感知的集合/LINQ，以及 `Array`/`Enumerable`/浮点与 `char`/`string.Compare`/`Uri`/千分位 `TryParse`/`ToString("R")` 等 BCL 对齐。目标不是把整个 .NET 运行时搬进小程序，而是让**页面状态、事件方法、纯业务逻辑**直接用 C# 编写、编译为 JS 后在小程序 WebView / 浏览器预览 / 微信开发者工具中运行。
+awa2wx 从 v0.3 起提供基于 **Roslyn** 的受限 C# → JavaScript 编译器；v0.4 用它把真实 AwaLens 示例 (`samples/awalens-mini`) 整体切换到 C# 驱动；v0.5 补齐现代 C# 常用语法（`?.`、`switch` 表达式与模式、局部函数、方法组、record `with`、异常类型语义、`override`）；v0.6 补齐常用 BCL（`DateTime`/`TimeSpan`/`StringBuilder`/`Regex`/`Convert`/`Stopwatch`）、`out var`/`TryParse`/`TryGetValue`、`[State]` 组件与模板表达式 lowering、组件 `TriggerEvent`/`createComponent` 运行时；v0.7 BCL M2 增加 `JsonSerializer`/`JsonDocument`/`JsonElement`、`Guid`、`HashSet`、`Enum` 辅助、`DateTime.ParseExact/TryParseExact` 与更完整的 LINQ；v0.8 BCL M3 增加 `DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet<T>`/`SortedDictionary<K,V>`、`TimeSpan.Parse/TryParse/ParseExact/TryParseExact`、`Encoding.UTF8` 与 Base64 转换；v0.9 补齐命名实参、集合表达式、范围/索引、异常子类与 `throw` 表达式、`StringComparer` 与比较器感知的集合/LINQ，以及 `Array`/`Enumerable`/浮点与 `char`/`string.Compare`/`Uri`/千分位 `TryParse`/`ToString("R")` 等 BCL 对齐；v0.10 增加用户自定义 `out` 参数（回调槽实现）、元组/值元组与解构（局部、赋值、`foreach`、`KeyValuePair`），以及最小 `AwAUI.UI.State<T>` / `Reactive.Batch` / `AwAUI.Platform.PreferencesStore` 兼容 shim。目标不是把整个 .NET 运行时搬进小程序，而是让**页面状态、事件方法、纯业务逻辑**直接用 C# 编写、编译为 JS 后在小程序 WebView / 浏览器预览 / 微信开发者工具中运行。
 
 > 这是真正的源码级 C# → JS 转换：`samples/awalens-mini`（`OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs`）与 `samples/todo-mini`（`TodoPage.cs` + `TodoModels.cs`）**没有任何手写 JS behavior**。
 
@@ -89,7 +89,7 @@ public class NotePage
 - 方法：实例/静态、表达式体、可选参数、默认参数值、`params` 参数（数组/列表实参自动展开）、`async`/`await`、`virtual`/`override`/`abstract`。
 - 局部函数（箭头函数赋值，保留 `this` 捕获，支持递归与 `async`）；方法组可作委托传入（如 `xs.Select(Transform)`、`xs.Select(obj.Method)`）。
 - 构造函数：每个类型**至多一个**构造函数；支持 `: base(...)`，不支持 `: this(...)`。
-- 不支持：方法重载、泛型方法、`ref`/`out`/`in` 参数声明与调用（`TryParse`/`TryGetValue` 的 `out` 实参见下）、扩展方法（LINQ 内置除外）。
+- 不支持：方法重载、泛型方法、`ref`/`in` 参数声明与调用、构造函数 `out` 参数、扩展方法（LINQ 内置与 `CollectionExtensions.GetValueOrDefault`/`MemoryExtensions` 除外）。用户自定义 `out` 参数方法可用（见下）。
 
 ### 语句
 
@@ -115,8 +115,9 @@ public class NotePage
 - Lambda（表达式体与块体，支持 `async` lambda；块体与匿名对象返回均正确加括号）。
 - LINQ 子集：`Where`、`Select`、`SelectMany`、`OrderBy`、`OrderByDescending`、`ThenBy`、`ThenByDescending`、`GroupBy`、`ToDictionary`、`Count`、`Any`、`All`、`First`、`FirstOrDefault`、`Last`、`LastOrDefault`、`Single`、`SingleOrDefault`、`Take`、`Skip`、`TakeWhile`、`SkipWhile`、`ElementAt`、`ElementAtOrDefault`、`Contains`、`Reverse`、`Concat`、`DefaultIfEmpty`、`Sum`、`Min`、`Max`、`Average`、`ToList`、`ToArray`、`Distinct`、`Cast`；`FirstOrDefault`/`LastOrDefault`/`SingleOrDefault` 支持谓词与默认值重载。`Min`/`Max` 支持字符串比较，不依赖 `apply` 栈。`GroupBy` 返回分组对象数组，分组形如 `{ Key, Values }`（`Values` 为 `List`），支持 `.Key`、`.Count()`、`.Select(...)`、`foreach`/LINQ 枚举与 `ToArray()`。`OrderBy`/`OrderByDescending`/`ThenBy`/`ThenByDescending`/`Distinct`/`Contains`/`ToDictionary`/`GroupBy` 支持 `StringComparer` 重载；其他自定义比较器委托/类型编译期报 `CompileException`。`ThenBy` 依赖前一个 `OrderBy` 结果携带的排序条件（数组上隐藏属性），保持 LINQ 稳定排序语义。
 - `await`（映射为 JS `await`；`async Task` / `Task<T>` 方法映射为 JS `async` 函数 / Promise；`Task.WhenAll(a, b)` 正确收集为数组）。
-- `out` 实参：支持 `int/long/short/byte/sbyte/uint/ulong.TryParse`、`double/float/decimal.TryParse`、`bool.TryParse`、`DateTime.TryParse`、`DateTime.TryParseExact`、`Guid.TryParse`、`Enum.TryParse<TEnum>`、`JsonElement.TryGetProperty` 与 `Dictionary<K,V>.TryGetValue`。实参可为已声明变量（`out existing`）、`out var x`、`out int x` 或 `out _`；`out var`/`out int` 会被提升为所在语句块顶部的 `let x = default;`，因此可在 `if` 条件、`&&`、赋值表达式与普通表达式中使用。`TryParse` 的 `NumberStyles`、`CultureInfo`、`DateTimeStyles` 参数会被语义校验；数值 `TryParse`（int/long/short/byte/double/float/decimal）会尊重 `NumberStyles.AllowThousands`（如 `"1,234.5"` → `1234.5`，未设置时默认严格拒绝千分位），`CultureInfo` 与日期/时间样式仍按 invariant/常见格式解析。不支持用户自定义 `out`/`ref` 参数方法、`ref` 实参、`out` 数组元素、表达式 Lambda 或表达式体成员中的 `out var`（均抛带位置的 `CompileException`）。
-- 不支持：元组、`switch` 表达式中的 `when` 子句、`typeof`/`sizeof`、`Range`/`Index` 值（仅元素访问内可用）、`ref` 表达式、`checked`、`nameof` 之外的反射。
+- `out` 实参与用户自定义 `out` 参数：支持 BCL 内置 (`int/long/short/byte/sbyte/uint/ulong/double/float/decimal.TryParse`、`bool.TryParse`、`DateTime/DateTimeOffset/DateOnly/TimeOnly/TimeSpan.TryParse(Exact)`、`Guid.TryParse`、`Enum.TryParse<TEnum>`、`JsonElement.TryGetProperty`、`Dictionary/SortedDictionary.TryGetValue`) 以及**源码中声明的方法/局部函数**的 `out` 参数（支持任意多个 `out`、可选参数与命名实参）。实参可为已声明变量/字段（`out existing`）、`out var x`、`out int x` 或 `out _`；`out var`/`out int` 会提升为所在语句块顶部的 `let x = default;`，因此可在 `if` 条件、`&&`/`||`、赋值表达式、普通表达式与循环条件中使用。编译为 JS 时，每个 `out` 参数变成一个回调槽参数（`$out_<name>`），方法开头声明 `let <name> = default;`，方法内对 `out` 变量的赋值/写入（含再次转传给 BCL 或源码 `out` 调用）同时调用回调更新调用方；`out _` 传空操作回调。`TryParse` 的 `NumberStyles`、`CultureInfo`、`DateTimeStyles` 参数会被语义校验；数值 `TryParse` 会尊重 `NumberStyles.AllowThousands`（如 `"1,234.5"` → `1234.5`，未设置时默认严格拒绝千分位），`CultureInfo` 与日期/时间样式仍按 invariant/常见格式解析。带 `out` 参数的方法不进入组件 `__methods`/事件元数据。不支持 `ref`/`in` 参数或实参（含构造函数 `out` 参数）、表达式 Lambda 或表达式体成员中的 `out var`/解构声明（均抛带位置的 `CompileException`）；`params` 与用户 `out` 组合也显式报错。
+- **元组 / ValueTuple 与解构**：支持元组字面量 `(a, b)`、命名元素 `(x: 1, y: 2)`，元组类型用于局部、字段/属性、参数与返回值（如 `(string Bg, string Fg)[]`、`List<(int Rank, string Name)>`、`Dictionary<K, (int, string)>`）与集合表达式/数组/列表；元素访问 `.Item1..Item7` 与命名元素（`t.Name`）按语义模型映射到数组下标；`==`/`!=` 按元素递归比较（`__cs.tupleEq`）；`default((int, string))` 生成默认元素元组；`ValueTuple.Create(a, b, ...)`（1..7 个元素）映射为元组构造。运行时元组是 JS 数组 + 非枚举的 `ItemN`/命名别名（`__cs.tuple`），`toPlain`/JSON 保持数组形状。解构支持局部声明 `var (a, b) = expr;`、带类型 `(int x, int y) = expr;`、解构赋值 `(a, b) = (b, a);`（RHS 只求值一次）、丢弃 `_`、嵌套解构（`var (a, (b, c))`）、`foreach (var (k, v) in dict)`（`KeyValuePair` 取 `.Key/.Value`）与元组集合 `foreach`，以及 `var (k, v) = kvp`。限制：元组元素超过 7 个、自定义 `Deconstruct` 方法、解构到索引器、元组复制按值语义（JS 数组为引用）、`JsonSerializer.Deserialize<T>` 元组目标均显式 `CompileException`；解构声明只能在块体语句列表/块 Lambda 中使用（表达式体成员/表达式 Lambda 报错）。
+- 不支持：`switch` 表达式中的 `when` 子句、`typeof`/`sizeof`、`Range`/`Index` 值（仅元素访问内可用）、`ref` 表达式、`checked`、`nameof` 之外的反射；元组/解构的上述已注明限制。
 
 ## 3. 支持的 BCL / 运行时子集
 
@@ -144,9 +145,10 @@ public class NotePage
 - **调试**：`Console.WriteLine/Write`。
 - **异步 / 任务**：`async`/`await`、`Task.Delay(ms)`、`Task.FromResult(v)`、`Task.CompletedTask`、`Task.WhenAll(...)`。
 - **微信小程序 API 桥（内置 `Wx`）**：`ShowToast(title)`、`ShowLoading(title)`、`HideLoading()`、`SetStorage(key,value)`、`GetStorage(key)`、`RemoveStorage(key)`、`SetClipboard(text)`、`GetClipboard()`、`VibrateShort()`、`ShowModal(title,content)`、`Request(url)` / `Request(url, method, body)`（返回原始响应字符串，全部返回 `Task` / `Task<T>`，可 `await`）。在微信小程序里调用真实 `wx.*`；在浏览器预览 / Node 测试中走 localStorage/内存/console/fetch 降级实现。
+- **AwAUI 兼容 shim（最小集）**：`AwAUI.UI.State<T>` 在 prelude 中仅作语义桩（`State()` / `State(T)`、`T Value { get; set; }`、`Peek()`、`Set(T)`、`Update(Func<T,T>)`），对象创建编译为 `new __cs.State(initial)`（含目标类型 `new(initial)` 与 `new State<int>(0)`），运行时是普通 `.Value` 属性容器，**没有细粒度响应式依赖追踪**；后台/异步修改后需走事件方法、`await` 返回或 `Invalidate()` 触发刷新。`toPlain` 将 `State<T>` 序列化为当前 `Value`。`AwAUI.UI.Reactive.Batch(Action)` / `Batch<T>(Func<T>)` 编译为 `__cs.batch(fn)`，同步执行传入委托（无批处理合并）。`AwAUI.Platform.PreferencesStore` 为 prelude 语义桩，实例创建/成员调用映射到运行时 `__cs.prefs` 同步内存缓存（微信端尝试 `wx.getStorageSync/setStorageSync`，浏览器预览回退 `localStorage`，Node 仅内存；支持 `GetString/SetString` 及别名 `Get/Set`、`GetInt/SetInt`、`GetLong/SetLong`、`GetDouble/SetDouble`、`GetBool/SetBool`、`ContainsKey/Remove/Clear/Flush`）；不提供 `Changed` 事件/跨端文件持久化。
 - **能力桥接（v0.9）**：`Wx.NotifyForeground(title, content)`（前台提示 + 震动）、`Wx.RequestSubscribeMessage(templateId)`（订阅消息授权，需真实模板 ID）、`Wx.ExportCardPng(title, subtitle, body, fileName, saveToAlbum)`（Canvas 2D 纸面卡片 → 相册/下载/`data:` URL）、`Wx.ChooseTextFile(extensionsCsv)`（聊天文件读取文本存档）；`Awa2Wx.Capabilities.Supports("id")` 编译期折叠并可裁剪 `if`/三元不可达分支；`Awa2Wx.Platform.SetFloatingPet/SetTray/NotifyBackground` 在小程序目标下编译期拒绝并给出替代建议。`awa2wx.json` 的 `target`/`capabilities` 与生成的 `capabilities.json` 详见 [capabilities.md](capabilities.md)。
 - **数值**：整数除法与整数复合除使用截断（`Math.trunc`）；其余为 JS IEEE-754 数字。
-- 不支持：`HttpClient`、文件 IO、强类型请求头/鉴权封装、反射、精确十进制语义、`BigInteger`、完整 `Regex` 语法、`DateTime` 时区/日历/`ToBinary`/`ToFileTime` 等冷门成员、`JsonSerializer` 自定义 converter/源生成/`Serialize(value, Type)`/`Deserialize(string, Type)`/`JsonDocumentOptions`/`JsonElement.GetDateTime`/`Clone`、`JsonSerializerOptions` 的 `DefaultIgnoreCondition`/`Converters`/`MaxDepth` 等其他选项、`DateTimeOffset` 的 `FromUnixTimeSeconds`/`ToFileTime` 等冷门成员、`TimeOnly.ParseExact`/`DateOnly` 日历构造、`SortedSet`/`SortedDictionary`/集合构造的其他自定义 `IComparer<T>`（仅支持 `StringComparer`）、LINQ 自定义比较器委托/`IComparer<T>`、`SortedDictionary` 非 `string` 键的 JSON 反序列化、元组、用户自定义 `out`/`ref`/`in` 参数（访问未实现的 BCL 成员会抛带成员名与行号的 `CompileException`）。
+- 不支持：`HttpClient`、文件 IO、强类型请求头/鉴权封装、反射、精确十进制语义、`BigInteger`、完整 `Regex` 语法、`DateTime` 时区/日历/`ToBinary`/`ToFileTime` 等冷门成员、`JsonSerializer` 自定义 converter/源生成/`Serialize(value, Type)`/`Deserialize(string, Type)`/`JsonDocumentOptions`/`JsonElement.GetDateTime`/`Clone`/元组目标、`JsonSerializerOptions` 的 `DefaultIgnoreCondition`/`Converters`/`MaxDepth` 等其他选项、`DateTimeOffset` 的 `FromUnixTimeSeconds`/`ToFileTime` 等冷门成员、`TimeOnly.ParseExact`/`DateOnly` 日历构造、`SortedSet`/`SortedDictionary`/集合构造的其他自定义 `IComparer<T>`（仅支持 `StringComparer`）、LINQ 自定义比较器委托/`IComparer<T>`、`SortedDictionary` 非 `string` 键的 JSON 反序列化、自定义 `Deconstruct` 方法、8 个及以上元素的元组、用户自定义 `ref`/`in` 参数与构造函数 `out` 参数（访问未实现的 BCL 成员会抛带成员名与行号的 `CompileException`）。
 
 ## 4. 语义差异与注意事项
 
@@ -161,6 +163,8 @@ public class NotePage
 - **相等**：`==`/`!=` 编译为严格比较 `===`/`!==`（字符串值比较、数字/布尔、引用比较符合常规预期；不支持自定义 `operator ==`，record 仍是引用相等）。
 - **异常**：`try/catch` 捕获 JS `Error` 对象；用户异常子类继承 `Error` 并可 `: base(message)`；C# 异常类型层次/类型过滤不保留（单 catch，不按 `catch (XxxException)` 类型筛选），但 `Message`、用户异常子类构造与 `throw;` 语义正确。
 - **属性/字段访问**：类内非静态成员自动加 `this.`；lambda 与局部函数均保留 `this`。
+- **元组语义**：元组以 JS 数组表示，元素别名（`ItemN` 与命名别名）为不可枚举属性，`toPlain`/JSON 序列化为普通数组；元组变量复制共享同一数组（不模拟 ValueTuple 值复制），但元素读取/写入、相等性比较与解构按 C# 语义生成；元组字段默认值初始化为默认元素数组。
+- **AwAUI shim**：`State<T>`/`Reactive.Batch` 仅保证 API 形状与同步语义，不提供 AwAUI 的依赖追踪、批合并与自动重绘；`PreferencesStore` 为运行时单例缓存（不同实例共享同一存储），微信端使用同步 Storage API。`State<T>` 若作为 public 成员进入视图，`toPlain` 输出其 `Value`。
 - **JSON 形状**：`JsonSerializer` 序列化不输出 `null` 以外的额外元数据，键名默认保持 C# 名称（PascalCase），顺序为声明顺序（`Dictionary` 按插入顺序）；反序列化源码类型时按精确键名、camelCase policy 映射、大小写不敏感与首字母小写宽松匹配依次查找目标 public 属性/字段，因此后端 camelCase JSON 无需显式 options 也可填充，但复杂/不公开成员会被忽略；`DateTime` JSON 使用 ISO `yyyy-MM-ddTHH:mm:ss[.fffffff]`（无时区后缀，小数尾零省略），`DateTimeOffset` 为带偏移 ISO `yyyy-MM-ddTHH:mm:ss[.fffffff]+HH:mm`（小数尾零省略），`DateOnly` 为 `yyyy-MM-dd`，`TimeOnly` 为 `HH:mm:ss[.fffffff]`（小数尾零省略），`TimeSpan`/`StringBuilder`/`Regex` 走 `ToString()`，`HashSet`/`SortedSet` 为数组，`SortedDictionary` 为按键序对象，`JsonElement` 为原始 JSON 值。`GroupBy` 分组对象同时提供 `.Key`、`.Count()`、`.Values`（`List`）并可直接 `foreach`/LINQ/`ToArray()`。
 - **视图数据**：`toPlain()` 会把 `List`/`HashSet`/`SortedSet`/数组转数组、`Dictionary`/`SortedDictionary` 转普通对象、`Guid` 保持字符串、`DateTimeOffset`/`DateOnly`/`TimeOnly` 转 ISO 字符串、`JsonElement` 还原为普通 JSON 值、类/record 按 `__view` 元数据读取 public 成员；只打断**祖先循环引用**（变为 `null`），多个属性共享同一对象引用会分别正常序列化。
 - **生命周期与异步**：`createPage` 接入 `OnLoad(options)`（query 对象）、`OnShow`、`OnReady`、`OnHide`、`OnUnload`；异步方法在首个 `await` 前写入的状态会立即 flush 到页面，Promise 完成/失败后再次 `syncPage()` 并记录错误。继承 `AwAUI.UI.Component` 的组件可调用 `Invalidate()` 在定时器/后台异步回调中主动刷新视图（运行时通过 `__sync` 触发 `syncPage`，对应 `__cs.invalidate(this)`）。
@@ -172,7 +176,8 @@ public class NotePage
 不支持的 C# 构造会抛出带位置的 `CompileException`，例如：
 
 ```text
-awa2wx: error: Unsupported C# construct (TupleExpression) at line 12: Tuples are not supported yet.
+awa2wx: error: Unsupported C# construct (Parameter) at line 12: ref/in parameters are not supported yet.
+awa2wx: error: Unsupported C# construct (TupleExpression) at line 12: Tuples with more than 7 elements are not supported yet.
 awa2wx: error: Overloaded method 'Calculator.Add' is not supported yet ...
 awa2wx: error: C# compile error: Input.cs(3,5): ... [CS...]
 ```
@@ -187,6 +192,7 @@ awa2wx: error: C# compile error: Input.cs(3,5): ... [CS...]
   - 不支持语法的错误信息断言
 - `tests/Awa2Wx.Tests/BclM2Tests.cs` / `BclM3Tests.cs`：BCL 各切片的 Node 执行断言、错误用例与 .NET/JS 同源一致性（v0.8 新增 `DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet`/`SortedDictionary`、`TimeSpan` 解析、UTF-8/Base64）。
 - `tests/Awa2Wx.Tests/LangParityTests.cs`：v0.9 命名实参、集合表达式、范围/索引、异常子类与 `throw` 表达式、`StringComparer` 集合/LINQ、Array/Enumerable/浮点/`char`/`string.Compare`/`Uri`、千分位 `TryParse`、`ToString("R")` 的 Node 断言、.NET/JS 同源一致性与错误用例（含真实 AwaLens `Contracts.cs`/`CsvParser.cs` 模式片段）。
+- `tests/Awa2Wx.Tests/V010LanguageTests.cs`：v0.10 用户自定义 `out` 参数（多 out、`out existing`/`out _`/条件与 `&&`、字段目标）、元组（命名/Item 访问、相等性、嵌套、数组/列表、`ValueTuple.Create`、default）、解构（局部/类型声明/交换/丢弃/嵌套/foreach 字典与元组集合）、`State<T>`/`Reactive.Batch`/`PreferencesStore` shim、.NET/JS 一致性，以及 ref/in、构造函数 out、表达式体/表达式 Lambda `out var`、自定义 `Deconstruct`、超长元组的错误用例。
 - `samples/todo-mini/verify.js`：生成的页面 JS（`createPage` + `generated/csharp.js`）通过 Page stub 执行完整交互：输入、添加、切换完成、筛选、删除、清除已完成。
 - `tools/devtools-verify/verify.mjs --scenario todo`：在真实微信开发者工具模拟器中验证 C# 编译页面（输入添加、切换、筛选）通过，0 异常。
 - `tools/devtools-verify/verify.mjs --scenario awalens`：真实 AwaLens 页面的 C# 控制器（`OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs`）在开发者工具模拟器通过示例切换、搜索 174 行、主题切换，0 异常。
@@ -198,8 +204,9 @@ awa2wx: error: C# compile error: Input.cs(3,5): ... [CS...]
 - 模板 lowering（v0.8 M3 已补齐 `@for`/`@while`/`@switch`、循环内 `@{ ... }`、分支惰性语句块、顶层模式绑定单次求值缓存、事件包装捕获模式变量/块局部、顶层 `async` 块 lambda、循环内成员对象调用包装）；仍缺：多参数/循环内 `async` lambda、循环内模式绑定每项缓存、`@switch` `when`/范围/类型模式标签、`State<T>`/`Computed`/`Inject` 源生成器语义（Issue #10）；
 - 周期 `DateTime/TimeSpan/StringBuilder/Regex/Convert/Stopwatch` 与 `TryParse`/`TryGetValue`/`out var` 已作为 v0.6 BCL 切片落地，v0.7 BCL M2 已补充 `JsonSerializer`/`JsonDocument`、`Guid`、`HashSet`、`Enum` 辅助、`ParseExact`、LINQ 扩展、本地时区 `DateTime.Now/Today` 与 `Invalidate()`；v0.8 BCL M3 已补充 `DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet<T>`/`SortedDictionary<K,V>`、`TimeSpan.Parse/ParseExact`、`Encoding.UTF8` 与 Base64；v0.9 补齐命名实参、集合表达式、范围/索引、异常子类/`throw` 表达式、`StringComparer` 集合/LINQ、Array/Enumerable/数值/`char`/`Uri` 等 BCL 对齐；
 - 完整 BCL（`HttpClient`/强类型网络、`BigInteger`、`DateTime` 完整时区/日历、完整 `JsonSerializer` 选项与自定义 converter、流式 JSON、完整 `Regex`、`TimeOnly.ParseExact`、集合/LINQ 自定义比较器、`Range`/`Index` 作为一等值等，Issue #9）；
-- 元组/值元组与解构（AwaLens `QueryImpl` 仍有元组排序项）、用户自定义 `out`/`ref`/`in` 参数（AwaLens `CellParsers`/`TimeSeriesContracts` 仍有 `out` 辅助签名）；
-- 泛型方法/泛型类实例化、重载、接口多态、反射、自定义 `operator`、用户自定义 `out`/`ref` 参数与 `in` 参数（Issue #11）；
+- 元组/值元组与解构、用户自定义 `out` 参数已在 v0.10 落地基础切片；仍缺 `Deconstruct` 自定义方法、8+ 元素元组、元组按值复制语义、`ref`/`in` 参数与 ref-return 传递、用户扩展方法（`this` 参数）。
+- 泛型方法/泛型类实例化、重载、接口多态、反射、自定义 `operator`（Issue #11）；
+- AwAUI 响应式 `State<T>` 的细粒度依赖追踪/批合并/自动重绘（当前仅值容器 + `Invalidate()` 手动刷新；`Computed`/`Inject` 源生成器仍未实现）；
 - record 值相等/`ToString` 合成与 `with` 之外的不可变语义；
 - 强类型 `Wx.Request`（headers/JSON/错误模型）、WebSocket/文件/设备 API；
 - 增量/路径级 `setData` 与虚拟列表优化。

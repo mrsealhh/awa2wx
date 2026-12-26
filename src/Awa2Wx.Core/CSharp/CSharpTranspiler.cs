@@ -400,6 +400,10 @@ public static class CSharpTranspiler
         foreach (var pair in overloads)
         {
             if (pair.Value.Count <= 1) continue;
+            if (pair.Value.Select(m => m.ContainingType).Distinct(SymbolEqualityComparer.Default).Count() > 1)
+            {
+                throw new CompileException($"Overloaded method '{type.Name}.{pair.Key}' across inheritance is not supported yet; keep overloads in a single type (or use override).");
+            }
             List<(int Min, int Max)> ranges = pair.Value.Select(EffectiveArity).OrderBy(r => r.Min).ThenBy(r => r.Max).ToList();
             for (int i = 1; i < ranges.Count; i++)
             {

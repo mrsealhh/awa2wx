@@ -103,6 +103,9 @@
   }
 
   function parseTemplate(wxml) {
+    // HTML's textarea is a raw-text element, not void. Close WXML's
+    // self-closing textarea explicitly or HTML parsing consumes its siblings.
+    wxml = wxml.replace(/<textarea\b((?:"[^"]*"|'[^']*'|[^"'<>])*)\/>/gi, '<textarea$1></textarea>');
     var doc = new DOMParser().parseFromString('<body>' + wxml + '</body>', 'text/html');
     return doc.body.childNodes;
   }
@@ -200,7 +203,8 @@
 
   function isKnownPreviewTag(tag) {
     return tag === 'view' || tag === 'text' || tag === 'span' || tag === 'input' || tag === 'button'
-      || tag === 'image' || tag === 'img' || tag === 'scroll-view' || tag === 'block' || tag === 'awa-chart';
+      || tag === 'image' || tag === 'img' || tag === 'scroll-view' || tag === 'block' || tag === 'awa-chart'
+      || tag === 'textarea' || tag === 'label' || tag === 'swiper' || tag === 'swiper-item' || tag === 'picker';
   }
 
   // Fallback for custom components that have no preview definition/module: a labeled placeholder.
@@ -527,6 +531,10 @@
       domEl.style.objectFit = 'contain';
     }
     else domEl = document.createElement(tag === 'app-icon' ? 'span' : domTag);
+    if (tag === 'swiper' || tag === 'swiper-item' || tag === 'picker') {
+      // Structural preview only; native carousel/picker UI belongs to WeChat.
+      domEl.style.display = 'block';
+    }
 
     var dataset = {};
     var bindings = [];
@@ -551,7 +559,7 @@
         domEl.setAttribute('style', interpText(raw, scope));
       } else if (name === 'value') {
         var value = interpValue(raw, scope);
-        if (tag === 'input') domEl.value = value == null ? '' : String(value);
+        if (tag === 'input' || tag === 'textarea') domEl.value = value == null ? '' : String(value);
         else domEl.setAttribute('value', value == null ? '' : String(value));
       } else if (name === 'src' || name === 'id' || name === 'placeholder' || name === 'type' || name === 'disabled') {
         domEl.setAttribute(name, interpText(raw, scope));
@@ -581,7 +589,7 @@
       }
     });
 
-    if (tag !== 'input') {
+    if (tag !== 'input' && tag !== 'textarea') {
       renderNodes(domEl, el.childNodes, scope, { host: ctx.host, pathPrefix: nodeKey, slots: ctx.slots });
     }
     parentDom.appendChild(domEl);

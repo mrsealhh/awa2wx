@@ -21,6 +21,10 @@ awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不�
 | `<scroll-view ...>` | `<scroll-view ...>` | 例如 `scroll-x="true"` |
 | `<image ... />` | `<image ... />` | `src / mode` |
 | `<button ...>` | `<button ...>` | — |
+| `<textarea ... />` | `<textarea ... />` | 与 input 类似，空的成对写法也输出自闭合；内容通过 `value`，不允许子节点 |
+| `<label ...>` | `<label ...>` | 保留 children 和 `for` |
+| `<swiper ...>` / `<swiper-item ...>` | 同名标签 | 保留嵌套、循环和事件 |
+| `<picker ...>` | `<picker ...>` | 保留触发器 children，透传选择器相关属性 |
 | `<AppIcon Name="..." Class="..." />` | `<view class="app-icon ai ai-<name> ...">` | 内置 CSS mask 图标；`Name` 可为静态或动态表达式 |
 | `<Chart ... />` | `<awa-chart ...>` | 内置 Canvas 2D 图表组件；需要 `usingComponents`，见第 7 节 |
 | `<StatBadge ... />` 等大写标签 | `<stat-badge ...></stat-badge>` | 自定义组件（`awa2wx.json.components` 或自动发现 `components/<Tag>.awaui`）；支持 props、事件（含 `async`/带参数 lambda）、slot/children 与 fallback、嵌套组件、真实小程序每实例独立 C# 状态；详见 [components.md](components.md) |
@@ -32,6 +36,12 @@ awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不�
 ## 2. 属性
 
 - 支持：`class`、`style`（支持 `@expr` / `@(expr)` 混合插值，如 `style="height: @(b.h)%"`）、`id`、`placeholder`、`value`、`type`、`maxlength`、`disabled`、`name`、`password`、`placeholder-class`、`placeholder-style`、`confirm-type`、`scroll-x`、`scroll-y`、`enhanced`、`show-scrollbar`、`src`、`mode`、`slot`（静态 slot 名，用于自定义组件 children 的命名 slot 分发，透传到 WXML）。
+- 新增组件专用属性（支持同样的插值，仅对应标签）：
+  - `textarea`：`auto-height`、`focus`、`fixed`、`cursor-spacing`、`cursor`、`show-confirm-bar`、`selection-start`、`selection-end`、`adjust-position`。
+  - `label`：`for`。
+  - `swiper`：`indicator-dots`、`indicator-color`、`indicator-active-color`、`autoplay`、`current`、`current-item-id`、`interval`、`duration`、`circular`、`vertical`、`previous-margin`、`next-margin`、`display-multiple-items`；`swiper-item`：`item-id`。
+  - `picker`：`range`、`range-key`、`start`、`end`、`fields`、`custom-item`（`mode` / `value` / `disabled` 已在通用列表）。
+- 浏览器 preview 中 textarea / label 使用 HTML 对应元素（支持 textarea 的初始 value 与 input 事件），swiper / swiper-item / picker 仅保留结构、属性与 children；轮播手势、选择弹层及小程序特有事件需要微信环境验证，preview 不模拟。
 - 明确丢弃（桌面/a11y 属性）：`role`、`tabindex`、`aria-*`、`title`、`alt`、`loading`、`decoding`（计入构建统计）。
 - 其他未知属性：编译错误。`@key` 仅用于推导 `wx:key`，不会输出到 WXML。
 - 文本/属性值中的 `& < >` 会自动转义。
@@ -65,7 +75,7 @@ awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不�
 
 ## 5. 事件
 
-- `@onclick` 对应 `bindtap`；`@oninput` → `bindinput`；还支持 `@onchange`、`@onconfirm`、`@onblur`、`@onfocus`、`@onlongpress`、`@onlongtap`。其他事件（如 `@onwheel`）编译报错。
+- `@onclick` 对应 `bindtap`；`@oninput` → `bindinput`；还支持 `@onchange`、`@onconfirm`、`@onblur`、`@onfocus`、`@onlongpress`、`@onlongtap`。还支持原生组件的 `@onlinechange`、`@onkeyboardheightchange`（textarea）、`@onanimationfinish`、`@ontransition`（swiper）、`@oncancel`、`@oncolumnchange`（picker），映射为同名 `bind...`。其他事件（如 `@onwheel`）编译报错。
 - 处理器两种写法：
 
 ```html

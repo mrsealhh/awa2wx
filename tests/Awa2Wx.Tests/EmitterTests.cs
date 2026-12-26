@@ -88,6 +88,89 @@ public sealed class EmitterTests
         Assert.Equal(1, stats.IfBlocks);
     }
 
+    [Fact]
+    public void Emits_textarea_as_a_leaf_with_value_and_events()
+    {
+        var (wxml, stats) = Emit("""
+            <div>
+              <textarea id="note" value="@note" auto-height="true" maxlength="120" @oninput="Edit" @onlinechange="Resize" />
+              <text>After textarea</text>
+              <textarea focus="@focused"></textarea>
+            </div>
+            """);
+        Assert.Contains("<textarea id=\"note\" value=\"{{note}}\" auto-height=\"true\" maxlength=\"120\" bindinput=\"Edit\" bindlinechange=\"Resize\" />", wxml);
+        Assert.Contains("<text>After textarea</text>", wxml);
+        Assert.Contains("<textarea focus=\"{{focused}}\" />", wxml);
+        Assert.Equal(2, stats.Events);
+    }
+
+    [Fact]
+    public void Emits_label_with_nested_control()
+    {
+        var (wxml, _) = Emit("""
+            <label for="note"><text>Note</text><textarea id="note" /></label>
+            """);
+        Assert.Contains("<label for=\"note\">", wxml);
+        Assert.Contains("<text>Note</text>", wxml);
+        Assert.Contains("<textarea id=\"note\" />", wxml);
+        Assert.Contains("</label>", wxml);
+    }
+
+    [Fact]
+    public void Emits_swiper_items_preserving_children_and_events()
+    {
+        var (wxml, stats) = Emit("""
+            <swiper current="@selected" indicator-dots="true" autoplay="false" circular="true" interval="3000" @onchange="Slide" @onanimationfinish="Finished">
+              @foreach (var slide in slides) {
+                <swiper-item @key="slide.id" item-id="@slide.id"><text>@slide.title</text></swiper-item>
+              }
+            </swiper>
+            """);
+        Assert.Contains("<swiper current=\"{{selected}}\" indicator-dots=\"true\" autoplay=\"false\" circular=\"true\" interval=\"3000\" bindchange=\"Slide\" bindanimationfinish=\"Finished\">", wxml);
+        Assert.Contains("wx:for=\"{{slides}}\"", wxml);
+        Assert.Contains("wx:key=\"id\"", wxml);
+        Assert.Contains("<swiper-item item-id=\"{{slide.id}}\">", wxml);
+        Assert.Contains("<text>{{slide.title}}</text>", wxml);
+        Assert.Contains("</swiper-item>", wxml);
+        Assert.Equal(2, stats.Events);
+    }
+
+    [Fact]
+    public void Emits_picker_modes_and_child_trigger()
+    {
+        var (wxml, stats) = Emit("""
+            <picker mode="selector" range="@options" range-key="name" value="@choice" @onchange="Pick" @oncancel="Cancel"><button>Select</button></picker>
+            <picker mode="date" start="2026-01-01" end="2026-12-31" fields="day"><text>Date</text></picker>
+            """);
+        Assert.Contains("<picker mode=\"selector\" range=\"{{options}}\" range-key=\"name\" value=\"{{choice}}\" bindchange=\"Pick\" bindcancel=\"Cancel\">", wxml);
+        Assert.Contains("<button>Select</button>", wxml);
+        Assert.Contains("<picker mode=\"date\" start=\"2026-01-01\" end=\"2026-12-31\" fields=\"day\">", wxml);
+        Assert.Contains("<text>Date</text>", wxml);
+        Assert.Equal(2, stats.Events);
+    }
+
+    [Theory]
+    [InlineData("textarea")]
+    [InlineData("label")]
+    [InlineData("swiper")]
+    [InlineData("swiper-item")]
+    [InlineData("picker")]
+    public void Recognizes_new_tags_as_builtin(string tag)
+    {
+        Assert.True(WxmlEmitter.IsBuiltinTag(tag));
+    }
+
+    [Theory]
+    [InlineData("<textarea>unexpected child</textarea>", "child")]
+    [InlineData("<textarea unknown=\"x\" />", "Unsupported attribute")]
+    [InlineData("<swiper range=\"x\"></swiper>", "Unsupported attribute")]
+    [InlineData("<picker @onwheel=\"Handler\"></picker>", "Unsupported event")]
+    public void Rejects_unsupported_native_container_markup(string markup, string expected)
+    {
+        var ex = Assert.Throws<CompileException>(() => Emit(markup));
+        Assert.Contains(expected, ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [InlineData("<div class=\"@(Store.Data.Value.Name)\"></div>", "Store.")]
     [InlineData("<div @onclick=\"() => Tap()\"></div>", "event expression")]

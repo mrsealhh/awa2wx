@@ -9,6 +9,9 @@ namespace Awa2Wx.Core;
 /// <summary>Emits WeChat WXML from the parsed AwAUI markup AST.</summary>
 public sealed class WxmlEmitter
 {
+    /// <summary>Runtime dispatch method emitted for <c>@ondblclick</c> (double-tap detector).</summary>
+    public const string DoubleClickHandler = "__awa2wx_dblclick";
+
     private static readonly Dictionary<string, string> TagMap = new(StringComparer.Ordinal)
     {
         ["div"] = "view",
@@ -79,6 +82,7 @@ public sealed class WxmlEmitter
     private readonly List<string> _warnings;
     private readonly IReadOnlyDictionary<string, ComponentBinding>? _components;
     private readonly bool _isComponentMarkup;
+    private int _dblclickSeq;
 
     public WxmlEmitter(CompileStats stats, List<string> warnings)
         : this(stats, warnings, null, false)
@@ -382,6 +386,10 @@ public sealed class WxmlEmitter
             throw new CompileException($"AppIcon without Name at line {element.Line}.");
         }
         nameRaw = nameRaw.Trim();
+        if (!nameRaw.StartsWith("@", StringComparison.Ordinal) && !IconLibrary.Names.Contains(nameRaw))
+        {
+            throw new CompileException($"Unknown AppIcon Name '{nameRaw}' at line {element.Line}. Available icons: {string.Join(", ", IconLibrary.Names)}.");
+        }
         string namePart = nameRaw.StartsWith("@", StringComparison.Ordinal)
             ? ConvertInterpolations(nameRaw, element.Line, isAttribute: true)
             : EscapeAttr(nameRaw);
@@ -801,12 +809,24 @@ public sealed class WxmlEmitter
         return expr.Replace("\"", "&quot;").Replace("<", "&lt;").Replace(">", "&gt;");
     }
 
+    private static string SupportedEvents() =>
+        string.Join(", ", EventMap.Keys.Select(k => "@on" + k).Concat(new[] { "@ondblclick" }));
+
     private void EmitEvent(MarkupAttr attr, MarkupElement element, List<string> eventAttrs)
     {
         string key = attr.Name[3..]; // after @on
+        if (key == "dblclick")
+        {
+            EmitDoubleClickEvent(attr, element, eventAttrs);
+            return;
+        }
+        if (key == "wheel")
+        {
+            throw new CompileException($"Unsupported event '@onwheel' at line {element.Line}. WXML has no wheel event: mini programs do not dispatch desktop mouse wheel/trackpad scroll events, and WheelEvent.DeltaY/PreventDefault have no native equivalent. Replace @onwheel with explicit buttons (for example @onclick zoom +/- buttons) or a purpose-built touch/custom component. Supported events: {SupportedEvents()}.");
+        }
         if (!EventMap.TryGetValue(key, out string? wxmlEvent))
         {
-            throw new CompileException($"Unsupported event '{attr.Name}' at line {element.Line}. Supported: {string.Join(", ", EventMap.Keys.Select(k => "@on" + k))}.");
+            throw new CompileException($"Unsupported event '{attr.Name}' at line {element.Line}. Supported: {SupportedEvents()}.");
         }
         wxmlEvent ??= string.Empty;
         string handler = attr.Value.Trim();
@@ -837,6 +857,52 @@ public sealed class WxmlEmitter
             _stats.Events++;
             var sb = new StringBuilder();
             sb.Append($"bind{wxmlEvent}=\"__event\" data-evt=\"{method}\"");
+            for (int i = 0; i < args.Count; i++)
+            {
+                string argExpr = Expr.Validate(args[i], $"event {attr.Name} at line {element.Line}");
+                sb.Append($" data-arg{i}=\"{{{{{argExpr}}}}}\"");
+            }
+            eventAttrs.Add(sb.ToString());
+            return;
+        }
+        throw new CompileException($"Unsupported event expression '{attr.Name}=\"{handler}\"' at line {element.Line}. Only Method or Method(arg, ...) are supported; move lambdas into behavior JS.");
+    }
+
+    private void EmitDoubleClickEvent(MarkupAttr attr, MarkupElement element, List<string> eventAttrs)
+    {
+        string handler = attr.Value.Trim();
+        if (handler.Length == 0)
+        {
+            throw new CompileException($"Empty event handler for '{attr.Name}' at line {element.Line}.");
+        }
+        string targetId = "dc" + (++_dblclickSeq).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (Regex.IsMatch(handler, @"^[A-Za-z_][A-Za-z0-9_]*$"))
+        {
+            _stats.EventHandlers.Add(handler);
+            _stats.Events++;
+            eventAttrs.Add($"bindtap=\"{DoubleClickHandler}\" data-dblclick=\"{handler}\" data-dblclick-id=\"{targetId}\"");
+            return;
+        }
+        var call = Regex.Match(handler, @"^([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)$", RegexOptions.Singleline);
+        if (call.Success)
+        {
+            string method = call.Groups[1].Value;
+            var args = Expr.SplitArgs(call.Groups[2].Value);
+            if (args.Count == 0)
+            {
+                _stats.EventHandlers.Add(method);
+                _stats.Events++;
+                eventAttrs.Add($"bindtap=\"{DoubleClickHandler}\" data-dblclick=\"{method}\" data-dblclick-id=\"{targetId}\"");
+                return;
+            }
+            if (args.Count > 4)
+            {
+                throw new CompileException($"Event call '{handler}' at line {element.Line} passes more than 4 arguments; the spike runtime supports up to 4.");
+            }
+            _stats.EventHandlers.Add(method + "(via __event)");
+            _stats.Events++;
+            var sb = new StringBuilder();
+            sb.Append($"bindtap=\"{DoubleClickHandler}\" data-dblclick=\"__event\" data-dblclick-id=\"{targetId}\" data-evt=\"{method}\"");
             for (int i = 0; i < args.Count; i++)
             {
                 string argExpr = Expr.Validate(args[i], $"event {attr.Name} at line {element.Line}");

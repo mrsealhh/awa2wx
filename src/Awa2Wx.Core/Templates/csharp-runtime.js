@@ -1335,6 +1335,87 @@
     return null;
   }
 
+  // @ondblclick lowering: WXML has no dblclick event, so bindtap calls __awa2wx_dblclick
+  // with data-dblclick="<handler>" and the second tap within DBLCLICK_WINDOW_MS invokes
+  // that handler through the normal host/__event dispatch path. A single tap never calls it.
+  var DBLCLICK_WINDOW_MS = 320;
+  var dblclickStates = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+
+  function getDblclickState(host) {
+    if (!host) return null;
+    if (dblclickStates) return dblclickStates.get(host) || null;
+    return host.__awa2wxDblclickPending || null;
+  }
+
+  function setDblclickState(host, state) {
+    if (!host) return;
+    if (dblclickStates) {
+      if (state) dblclickStates.set(host, state);
+      else dblclickStates.delete(host);
+    } else {
+      host.__awa2wxDblclickPending = state || null;
+    }
+  }
+
+  function clearDblclickState(host) {
+    var state = getDblclickState(host);
+    if (state && state.timer) clearTimeout(state.timer);
+    setDblclickState(host, null);
+  }
+
+  function dblclickTargetKey(e) {
+    var cur = e && e.currentTarget ? e.currentTarget : null;
+    var tgt = e && e.target ? e.target : null;
+    var source = cur || tgt || {};
+    var ds = source.dataset || (tgt && tgt.dataset) || {};
+    var parts = [];
+    Object.keys(ds).sort().forEach(function (k) {
+      if (k === 'dblclick') return;
+      var v = ds[k];
+      try {
+        parts.push(k + '=' + (v && typeof v === 'object' ? JSON.stringify(v) : String(v)));
+      } catch (_) {
+        parts.push(k + '=' + String(v));
+      }
+    });
+    var id = source.id || (tgt && tgt.id) || '';
+    return String(id) + '|' + parts.join('&');
+  }
+
+  function dispatchDblclick(host, e) {
+    if (!host || !e) return undefined;
+    var cur = e.currentTarget || e.target || {};
+    var ds = cur.dataset || (e.target && e.target.dataset) || {};
+    var handler = ds.dblclick;
+    if (!handler) return undefined;
+    var key = String(handler) + '|' + dblclickTargetKey(e);
+    var now = Date.now();
+    var state = getDblclickState(host);
+    if (state && state.key === key && (now - state.at) <= DBLCLICK_WINDOW_MS) {
+      if (state.timer) clearTimeout(state.timer);
+      setDblclickState(host, null);
+      var fn = host[handler];
+      if (typeof fn !== 'function') {
+        if (typeof console !== 'undefined' && console.warn) console.warn('[awa2wx] missing @ondblclick handler:', handler);
+        return undefined;
+      }
+      var evt = e;
+      try {
+        evt = {};
+        Object.keys(e).forEach(function (k) { evt[k] = e[k]; });
+        evt.type = 'dblclick';
+      } catch (_) { evt = e; }
+      return fn.call(host, evt);
+    }
+    if (state && state.timer) clearTimeout(state.timer);
+    var pending = { key: key, at: now, timer: null };
+    pending.timer = setTimeout(function () {
+      if (getDblclickState(host) === pending) setDblclickState(host, null);
+    }, DBLCLICK_WINDOW_MS);
+    setDblclickState(host, pending);
+    return undefined;
+  }
+
   function dispatchDatasetEvent(host, component, methods, bindings, e) {
     var ds = e && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset : {};
     var name = ds.evt;
@@ -1394,6 +1475,9 @@
     config.__event = function (e) {
       return dispatchDatasetEvent(this, component, methods, bindings, e);
     };
+    config.__awa2wx_dblclick = function (e) {
+      return dispatchDblclick(this, e);
+    };
 
     function bindSync(host) {
       return function () { syncPage(host, component); };
@@ -1438,6 +1522,7 @@
     };
     config.onHide = function () {
       var page = this;
+      clearDblclickState(page);
       var fn = findLifecycle(component, 'OnHide', 'onHide');
       if (fn) return invokeComponent(page, component, fn, []);
       syncPage(page, component);
@@ -1445,6 +1530,7 @@
     };
     config.onUnload = function () {
       var page = this;
+      clearDblclickState(page);
       var results = [];
       var fn = findLifecycle(component, 'OnUnload', 'onUnload');
       if (fn) results.push(invokeComponent(page, component, fn, []));
@@ -1577,6 +1663,9 @@
       if (host) st.host = host;
       return dispatchDatasetEvent(host, st.component, methods, bindings, e);
     };
+    config.methods.__awa2wx_dblclick = function (e) {
+      return dispatchDblclick(this, e);
+    };
 
     function applyInitialProps(host, st) {
       if (!host || !host.properties || typeof host.properties !== 'object') return;
@@ -1632,6 +1721,7 @@
     };
     config.lifetimes.detached = function () {
       var host = this;
+      clearDblclickState(host);
       var st = stateFor(host);
       var comp = st.component;
       var results = [];

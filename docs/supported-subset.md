@@ -75,7 +75,7 @@ awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不�
 
 ## 5. 事件
 
-- `@onclick` 对应 `bindtap`；`@oninput` → `bindinput`；还支持 `@onchange`、`@onconfirm`、`@onblur`、`@onfocus`、`@onlongpress`、`@onlongtap`。还支持原生组件的 `@onlinechange`、`@onkeyboardheightchange`（textarea）、`@onanimationfinish`、`@ontransition`（swiper）、`@oncancel`、`@oncolumnchange`（picker），映射为同名 `bind...`。其他事件（如 `@onwheel`）编译报错。
+- `@onclick` 对应 `bindtap`；`@oninput` → `bindinput`；还支持 `@onchange`、`@onconfirm`、`@onblur`、`@onfocus`、`@onlongpress`、`@onlongtap`。还支持原生组件的 `@onlinechange`、`@onkeyboardheightchange`（textarea）、`@onanimationfinish`、`@ontransition`（swiper）、`@oncancel`、`@oncolumnchange`（picker），映射为同名 `bind...`。v0.14 新增 `@ondblclick`：WXML 无原生 dblclick，降级为 `bindtap="__awa2wx_dblclick"` + `data-dblclick`/`data-dblclick-id`，每个 host 维护待定 tap（320ms 窗口），单次 tap 不触发，第二次匹配触发一次并传入 `type="dblclick"` 事件；不同 handler/目标不串触发；C# 页面/组件在 `hide/unload/detach` 清理，JS behavior 页面仅在用到时包装 `Page(config)`，预览两次 click 同样生效。自定义组件标签上的 `@ondblclick` 仍走原 `bind:dblclick` 组件事件路径。`@onwheel` 无 WXML 等价事件，保留明确编译错误并说明 `WheelEvent.DeltaY/PreventDefault` 无原生语义，不静默降级。
 - 处理器两种写法：
 
 ```html
@@ -156,9 +156,9 @@ __event: function (e) {
 ## 6. `<AppIcon>` 图标库
 
 - `Name` 为图标键（静态字符串或动态表达式），`Class` 为附加样式类。
-- 编译器内置 40+ 线性图标（`lens / upload / download / grid / table / pivot / trend-up / trend-down / sparkles / layers / database / clock / alert / filter / sun / moon / shield / refresh / x / plus / minus / check / chevron-* / search / bookmark / star / info / sliders / target / pie / file / globe / arrow-* / copy / eye`）。
+- 编译器内置 45+ 线性图标（`lens / upload / download / grid / table / pivot / trend-up / trend-down / sparkles / layers / database / clock / alert / filter / sun / moon / shield / refresh / x / plus / minus / check / chevron-* / search / bookmark / star / info / sliders / target / pie / file / globe / arrow-* / arrow-down-right / arrow-up-right / edit / more / sort / trash / copy / eye`）。
 - 实现为 `.app-icon.ai.ai-<name>`：16px 基准、继承 `currentColor`，使用 base64 SVG `mask-image`（在微信开发者工具模拟器已实测；真机 / Skyline 兼容性仍待验证）。
-- 不存在的图标名不会报错，但渲染为空白。
+- 静态 `<AppIcon Name="...">` 会校验图标名，不存在的图标在编译期明确报错；动态表达式名（`@...`）运行时为空时仍渲染空白。
 
 ## 7. `<Chart>` 图表组件（Canvas 2D）
 
@@ -191,6 +191,12 @@ __event: function (e) {
 
 - 饼图/环形图简便写法：`{ "kind": "pie", "labels": ["小程序", "App", "网页"], "values": [46, 28, 18] }`（或 `slices` + `labels`）。C# 侧用普通 class/record（如 `ChartPayload` + `ChartSeriesView`）经 `toPlain()` 序列化即可，示例见 `samples/chart-mini/`。
 - 预览器会把 `<awa-chart>` 渲染为 HTML `<canvas>` 并复用同一 `awa2wx-canvas.js` 绘制与点击命中测试。
+- **AwAUI.Charts 标签（v0.14）**：`<PieChart>`、`<LineChart>`、`<BarChart>` 内建识别并同样降级为 `<awa-chart>`（不生成未知自定义组件）；C# 侧支持 `AwAUI.Color`、`AwAUI.Charts.PieSlice`/`ChartSeries`/`ChartPoint`/`ChartPadding`。
+  - `PieChart`：`Slices` → slices；`InnerRadiusRatio > 0` 选 `kind="donut"` 并传 `inner-radius-ratio`；支持 `ShowSliceLabels`、`ShowLegend`、`Padding`、`UsePortalTooltip`、`Height`、`Width`（响应式 100%）、`@ontap`。
+  - `LineChart`：`Series` → series，`XLabels` → x-labels；接受 `Smooth`、`ShowGridLines`、`ShowCrosshair`、`MaxRenderPoints`、`ShowLegend`、`Padding`、`UsePortalTooltip`、`Height`、`Width`、`@ontap`。
+  - `BarChart`：`Series` → series，`Categories`（必填）→ categories；接受 `ShowGridLines`、`ShowValueLabels`、`CornerRadius`、`ShowLegend`、`Padding`、`UsePortalTooltip`、`Height`、`Width`、`@ontap`。
+  - 多序列 `ChartSeries` 支持 `Points`/`Values`、`Color`、`IsVisible`（隐藏系列不渲染）；`awa2wx-canvas.js` 支持 `Slices` 逐片颜色、环形孔洞命中、padding、网格/值标签/圆角柱；旧 payload 形状保持兼容。
+  - 限制：`ShowSliceLabels`/`UsePortalTooltip`/`Smooth`/`ShowCrosshair`/`MaxRenderPoints`/`Width` 接收但当前渲染为 no-op；`<DonutChart>` 及 `RadarChart`/`ScatterChart`/`CandlestickChart`/`StreamingLineChart` 等不支持；`BarChart` 的 `Title`/`StartAngleDegrees`/`YMin/YMax` 等未支持属性明确拒绝；`AwAUI.Color` 为 CSS 字符串（`WithAlpha/R/G/B/A` 未映射）。
 
 ## 8. CSS 抽取（`styleSheet`）
 

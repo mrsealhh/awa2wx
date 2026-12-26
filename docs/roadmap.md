@@ -1,6 +1,31 @@
 # 路线图
 
-## v0.13.0 — 真实 LensStore 零改写编译 + C# 正确性门禁（当前版本）
+## v0.14.0 — 活 Store prop + State 跨组件刷新 + AwAUI.Charts/图标/双击事件 + import 报告（当前版本）
+
+主题：把 v0.13 的真实 LensStore 接入真实 `FilterBar.awaui`，实现活 C# 对象 prop 与 `State<T>` 变更刷新；补齐 AwAUI.Charts 标签/模型到内建 Canvas 2D 图表的适配、AwaLens 缺失图标与 `@ondblclick` 双击语义，并刷新 `awa2wx import` 差距报告。
+
+### 运行时接线：活对象 prop / State / 真实 FilterBar
+- [x] **活 C# 对象 prop（v0.14）**：`CSharpTranspiler` 为源类型组件属性在 `__props` 标记 `"live": true`；新增 `LivePropAnalysis.cs` + `Components.cs` 识别简单 owner 路径（`Store` / `Store.Sub` / `@Store` / `@(Store)`）；`WxmlEmitter` 对 live prop 输出保留 token（`__awa2wx_live__:<path>`），普通字符串/字面量属性不误判；非路径表达式给警告并回退 JSON 拷贝；`TemplateLowering` 在 C# 模板页阻止 `@(...)`/`__tpl_*` 改写吞掉 live 路径
+- [x] **运行时解析与降级**：`csharp-runtime.js` 在组件 attached/observer 时通过 `selectOwnerComponent()`（页面根组件回退 `getCurrentPages()`/pageId）解析 owner C# 实例上的真实对象；支持嵌套组件 owner 链、父级替换 Store 后重新下发、detach 清理；无法解析时打印明确警告并保留旧值；live prop 不进入组件序列化视图 data
+- [x] **`State<T>` 通知与跨 host 刷新**：`State<T>` 改为访问器存储 + 订阅表，`Set`/`Update`/直接 `.Value =` 在值实际变化时通知（`Peek` 不通知；`NaN`/相等值抑制）；`Reactive.Batch`/`__cs.batch` 支持嵌套合并；`createPage`/`createComponent` 的 view sync 读取 State 时登记 host 依赖，变更在事件/批处理结束后自动刷新受影响 host（并非细粒度属性 diff，coarse host-level + 既有 JSON diff 跳过相同数据）
+- [x] **预览 shim**：`wxml-shim.js` 组件实例暴露 `__owner`/`selectOwnerComponent()`，渲染时建立/更新父子 host 关系；预览中活 prop 与 State 自动刷新同样生效
+- [x] **真实 FilterBar 样本**：`samples/awalens-store-mini` 新增字节级复制上游 `components/FilterBar.awaui`（MIT，SHA-256 记录在 `logic/UPSTREAM.md`）；页面控制器暴露 `public LensStore Store`、渲染 `<FilterBar Store="Store" />`；`verify.js` 用 fake WeChat host 驱动真实编译组件验证唯一共享 Store 实例、选择列/操作符/输入/Add 后页面与组件视图自动刷新、直接改 State 无需事件/`Invalidate()`、字符串 prop 不被 token 化；原 23 场景 LensStore .NET parity 继续通过
+- [ ] 限制：真实微信 `selectOwnerComponent()` 对页面根组件返回 `null`，实现依赖 `getCurrentPages()`/pageId 回退，**尚未真机/DevTools 验证**（Issue #6）；非简单路径表达式回退 JSON 拷贝；`Store` 作为 public 只读视图属性仍会进入 page.data（约 80KB，生产可用 internal/private 引用规避）
+
+### AwAUI.Charts 兼容与标签降级
+- [x] **C# 模型兼容（`AwauiPrelude.cs`）**：`AwAUI.Color`（`FromRgb/FromRgba/Parse/Black/White/Transparent`）、`AwAUI.Charts.PieSlice`（`Label/Value/Color`）、`ChartSeries`（`Name/Color/Points/IsVisible/...`）、`ChartPoint`、`ChartPadding`；`MarkupCSharpSynthesizer` 隐式 `using AwAUI.Charts`；`CSharpEmitter` 将构造/对象初始化器/颜色静态成员映射到运行时 `chartsApi` helper
+- [x] **标签 lowering（`WxmlEmitter`/`TemplateLowering`/`Awa2WxCompiler`）**：内建识别 `<PieChart>`/`<LineChart>`/`<BarChart>` 输出既有 `awa-chart` 组件（不产生未知自定义组件）；支持 `f` 后缀数值、布尔、路径、`@expr`/`@(...)`/语句块局部；缺失必填属性/未知属性/子节点/错误 `@ontap`/未知 AwAUI 图表标签（`RadarChart`/`ScatterChart` 等）明确报错；原 `<Chart>` 输出字节级保持不变
+- [x] **数据与后端**：`awa-chart.js`/`wxml-shim.js` 透传 `slices`/`series`/`xLabels`/`categories`/`kind=donut` 等属性；`awa2wx-canvas.js` 向后兼容支持 `Slices` 对象数组（逐片颜色）、`Series.Points/Values`、`IsVisible`、环形内半径与孔洞命中、padding、grid/value labels/圆角柱；多序列柱状/折线、饼/环形渲染与命中回归
+- [ ] 限制/未生效参数：`Width` 仅响应式 100%、`ShowSliceLabels`/`UsePortalTooltip`/`Smooth`/`ShowCrosshair`/`MaxRenderPoints` 接收但不改变渲染（十字线/缩放/平移/局部重绘仍属 Issue #5）；完整 AwAUI.Charts 控件/颜色成员未模拟；标题、Y 轴范围等未支持属性明确拒绝
+
+### 图标 / 事件 / import 报告
+- [x] **IconLibrary 补齐**：新增 `arrow-down-right`、`arrow-up-right`、`edit`、`more`、`sort`、`trash`；静态 `<AppIcon Name="...">` 名称校验（未知图标明确报错，动态名保持不变）；覆盖 WXML/app.wxss mask/预览模板测试
+- [x] **`@ondblclick` 双击/双 tap**：WXML 无原生 dblclick，降级为 `bindtap="__awa2wx_dblclick"` + `data-dblclick`/`data-dblclick-id`（320ms 窗口，每个 host 一个待定 tap，不同 handler/目标不串触发；第二次匹配触发一次并传入 `type="dblclick"` 事件）；C# 页面/组件注册 `__awa2wx_dblclick` 并在 hide/unload/detach 清理；JS behavior 页面仅在用到时包装 `Page(config)`；预览两次 click 同样工作；自定义组件标签上的 `@ondblclick` 仍走原 `bind:dblclick` 路径（上游用于原生 div，不受影响）
+- [x] **`@onwheel` 决策**：保留明确 `CompileException` 并在错误中说明 WXML 无 wheel 事件、`WheelEvent.DeltaY/PreventDefault` 无等价语义，建议显式按钮或专用触摸组件；不静默伪造触摸事件
+- [x] **`awa2wx import` 报告刷新**：新增 `onDblClickEvents`/`onWheelEvents`/`externalCoreReferences`/`externalCoreNamespaces` 与 `externalCoreProjects`；新增 blocker `onwheel-event`/`external-core-dependencies`，`reactive-state-and-store` 改为 partial；报告区分 v0.13/v0.14 已支持能力与仍为 manual 的活 Store/State 细粒度/Charts/事件/泛型等，针对真实 AwaLens 给出 `samples/awalens-store-mini` 迁移路径；真实 `F:\gitlab\awa-lens` dry import 记录 10 个 blocker（图表标签仍为真实构建 blocker，报告明确解释）
+- [x] **测试/文档**：新增 `V014LiveBindingTests.cs`（4 用例）、`V014ChartsTests.cs`（5 用例）、`V014IconEventTests.cs`（5 用例）并扩展 `ImportTests.cs`（+1），总计 **205 tests**；`scripts/verify.ps1` 9 示例 + Node 回归全绿；更新 README/AGENTS/llms/roadmap/architecture/csharp-subset/supported-subset/components/import/CHANGELOG、`THIRD-PARTY-NOTICES.md` 与 `samples/awalens-store-mini/{README,logic/UPSTREAM.md}`
+
+## v0.13.0 — 真实 LensStore 零改写编译 + C# 正确性门禁（上一版本）
 
 主题：把审计发现的真实 `AwaLens.LensStore` 编译阻塞全部打通（保留诚实报错边界），以惰性静态初始化消除源码顺序导致的 TDZ/跨类型初始化隐患，并补齐按参数个数分派的非泛型重载与模板属性值嵌套引号/`Store.*` 简单路径问题。
 
@@ -13,7 +38,7 @@
 
 ### 模板与真实页面迁移
 - [x] **属性值嵌套引号与 `Store.*` 简单路径包装（v0.13）**：`AwauiParser` 属性扫描支持 `@Identifier(...)`/`@Obj.Fn(...)` 简写调用内嵌与属性同引号的 C# 字符串/字符字面量（如 `class="@PickerClass("col")"`），不再误判 `Unterminated method call`；C# 模板模式下含 `Store.`/`LensText.`/`Invariant` 等禁止 token 的顶层简单成员路径不再走 `KeepSimple` 原样输出，而是生成 `__tpl_*`/`__tpl_cond_*` 包装属性（WXML 输出 `{{__tpl_N}}`，生成组件内按 `Store` 求值）；普通 JS 兼容子集页面的禁止 token 报错保持不变；`V013TemplateFilterTests` 3 个用例，上游 `FilterBar.awaui` 原始 markup 在最小桩逻辑下完整通过模板编译（WXML 无原始 `Store.`/`LensText.`）
-- [ ] 仍未做（真实页面迁移后续，跟踪 Issue #13）：活 AwAUI 对象/共享 `Store` prop、`State<T>` 细粒度依赖追踪与跨组件刷新、`@onwheel`/`@ondblclick` 事件、AwAUI.Charts API → `<Chart>` 适配、AwAUI 图标库扩展；`FilterBar` 原始 markup+`@code` 已可在桩逻辑下编译，但不等同完整 `MainView` 自动迁移；详见 Issue #13
+- [x] **v0.14 已落地（见上）**：活 AwAUI 对象/共享 `Store` prop、`State<T>` 主机级依赖刷新、`@ondblclick` 双击与 `@onwheel` 明确诊断、AwAUI.Charts 模型与 `<PieChart>/<LineChart>/<BarChart>` 降级、AwaLens 缺失图标补齐；完整 `MainView` 自动迁移仍是非目标
 
 ## v0.12.0 — CssTools 嵌套 CSS & `@media`（Issue #4）+ 动态 class 推导（Issue #2）（上一版本）
 

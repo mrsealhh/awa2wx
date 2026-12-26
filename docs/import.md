@@ -40,10 +40,11 @@ awa2wx import <sourceDir> --out <targetDir> [--name <project-name>] [--force]
 | Gap | 检测方式 | Roadmap / Issue | 处理方式 |
 | --- | --- | --- | --- |
 | `@code` 块 | `.awaui` 中 `@code {` | Issue #10（v0.6 `@code`/模板表达式） | 逻辑迁到 C# 组件（`logic/`）或 JS behavior；含 `@code` 的页面保持未启用 |
-| 模板 C# 表达式/helper 调用 | `@(...)` 内出现 `=>`/`ToString`/`string.`/`Store.`/`Invariant` 等，`@Fn(...)` | Issue #10（v0.13 支持属性值内 `@Fn("...")` 嵌套引号与 `Store.*` 简单路径自动包装为 `__tpl_*`） | 仍需人工处理复杂/不支持表达式；模板组件内部需活对象绑定时改写为 JS 兼容子集或预处理字段 |
-| `[State]` / `State<T>` / `Computed` / `Inject` / `Component` 基类 / `Store.*` | `.awaui` 与 `.cs` 文本统计 | 路线图响应式状态 + Issue #10 | 映射为组件 public 属性/方法，替换 Store 访问 |
-| 自定义组件/标签（`<FilterBar>`、`<LineChart>` 等） | 非内置 PascalCase 标签 | 路线图自定义组件（`usingComponents`/slot） | 拆分为内联模板或等待组件支持 |
-| 图表 `LineChart/BarChart/PieChart/ChartSeries/DisplayList` | `.awaui`/`.cs` 标识符 | Issue #5（Canvas 2D 后端） | 暂以占位/数据列表替代 |
+| 模板 C# 表达式/helper 调用 | `@(...)` 内出现 `=>`/`ToString`/`string.`/`Store.`/`Invariant` 等，`@Fn(...)` | Issue #10（v0.13 嵌套引号 + `Store.*` 简单路径包装；v0.14 活 Store prop/State 刷新） | 复杂/不支持表达式仍需人工处理；导入的 skeleton 页面仍不会自动完成共享 Store 连接，可按 `samples/awalens-store-mini` 接入真实 `FilterBar` |
+| `[State]` / `State<T>` / `Computed` / `Inject` / `Component` 基类 / `Store.*` | `.awaui` 与 `.cs` 文本统计 | v0.14 `State<T>` 访问器/订阅/批处理与 host 级读取依赖刷新；`Computed`/`Inject` 源生成器仍为 Issue #10 | 不再只是值与手动刷新；仍为粗粒度 host 同步，骨架页面通常需手工整理 Store/public 视图与组件 prop |
+| 自定义组件/标签（`<FilterBar>`、`<LineChart>` 等） | 非内置 PascalCase 标签 | 自定义组件自动发现（`usingComponents`/slot/props） + v0.14 图表标签内建 | `<FilterBar>` 等 `.awaui` 组件归入 `components/`；`<PieChart>/<LineChart>/<BarChart>` v0.14 起直接降级为 `awa-chart`，其他自定义标签仍需人工接入 |
+| 图表 `LineChart/BarChart/PieChart/ChartSeries/DisplayList` | `.awaui`/`.cs` 标识符 | v0.14 AwAUI.Charts 模型/标签 → `awa-chart`；DisplayList/交互属 Issue #5 | `<PieChart>/<LineChart>/<BarChart>` + `PieSlice/ChartSeries/Padding/Color` 可直接编译；完整 Charts 控件、十字线/缩放/局部重绘与 DisplayList 仍需适配 |
+| 事件 `@ondblclick` / `@onwheel` | `.awaui` 扫描 | v0.14：`@ondblclick` 双击包装；`@onwheel` 明确诊断 | 双击可直接迁移；`@onwheel` 需改为显式按钮/专用触摸组件（WXML 无 wheel 事件） |
 | BCL（`DateTime/Regex/JSON/StringBuilder` 等）与文件 IO/网络 | `.cs` 文本统计 | Issue #9（BCL 扩展） | 改用受支持子集、`Wx.*` 桥或服务端接口 |
 | `Platform.*` / P/Invoke / `Process` | `.awaui`/`.cs` 文本统计 | 路线图 PlatformServices 适配层 / Issue #9 | 替换为 `Wx.*` 能力或移除 |
 | 泛型/重载/接口多态 | 构建错误原文（如有） | Issue #11（v0.13 支持按参数个数分派的重载） | 简化泛型/接口/参数个数重叠或仅类型不同的重载；真实 `LensStore` 已可零改写编译 |
@@ -58,7 +59,8 @@ awa2wx import F:\gitlab\awa-lens --out artifacts\import-awalens --name awaui-len
 以 AwaLens 为例（实际结果取决于源项目版本）：
 
 - 自动完成：复制 `Pages/MainView.awaui` → `pages/MainView.awaui`（page `mainview`，未启用）、`Styles/app.css` → `styles/app.css`（`styleSheet`）、`LensStore.cs`/`LensStore.Trend.cs` → `logic/`；`Components/*.awaui` 归入 `components/`；跳过 `App.cs`、`MainPage.cs`、`UpdateHost.cs`、`Updates/` 与 `AwaLens.Core` 等。
-- 报告中记录的 blocker：`@code`、模板 C# 表达式/helper、`[State]`/`Store.*`、`Platform.*`、自定义组件 `<FilterBar>/<LineChart>/<BarChart>/<PieChart>`、图表与 `ChartSeries`、BCL API；v0.13 起真实 `LensStore.cs`/`LensStore.Trend.cs` 在补齐 `AwaLens.Core` 源码与最小 `Workbook*` 桩后可零改写编译并运行核心流程（见 `samples/awalens-store-mini`），但 `import` 仍跳过 `AwaLens.Core` 等文件，生成的骨架不会自动完成该补齐。
+- 报告中记录的 blocker：`@code`、模板 C# 表达式/helper、`[State]`/`Store.*`、`Platform.*`、自定义组件/标签、BCL/IO、事件（`@onwheel` 等）与外部 Core 依赖等；v0.13+ 真实 `LensStore.cs`/`LensStore.Trend.cs`、`AwaLens.Core` 与 `FilterBar.awaui` 已可零改写编译（见 `samples/awalens-store-mini`），但 `import` 仍跳过 `AwaLens.Core` 等文件，生成的骨架不会自动补齐 Core/Workbook 桩或页面活 Store 接线；v0.14 起 `import-manifest.json` 额外包含 `externalCoreProjects` 与事件/图表相关计数，报告新增 `onwheel-event`/`external-core-dependencies` blocker 并给出 `samples/awalens-store-mini` 迁移路径。
+- 真实 AwaLens dry import 以 `MainView` 的复杂页面/平台依赖或图表交互为剩余构建 blocker（具体错误原文随源项目版本变化）；`<PieChart>/<LineChart>/<BarChart>` 本身在 v0.14 已内建降级，不再需要作为未知组件占位。
 - 没有可编译的导入页面时只生成占位页 `import-pending`；骨架的构建状态与导入页面的可迁移状态在报告中分别列出。
 
 ## 下一步

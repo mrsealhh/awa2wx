@@ -324,18 +324,18 @@ public static class ImportReportWriter
         sb.AppendLine($"| 事件 lambda（`@on*=...=>...`） | {f.EventLambdas} | 简单事件 lambda 由 lowering 支持；复杂块 lambda 需改写 |");
         sb.AppendLine($"| 事件：`@ondblclick` / `@onwheel` | {f.OnDblClickEvents} / {f.OnWheelEvents} | `@ondblclick` 由 v0.14 double-tap lowering 支持；`@onwheel` 在 WXML 无滚轮事件，v0.14 显式报错，需改为显式按钮/触摸手势 |");
         sb.AppendLine($"| 标记/代码中的 `=>` 总数 | {f.LambdaCount} | — |");
-        sb.AppendLine($"| `[State]` / `State<T>` | {f.StateAttributes} / {f.StateGenericReferences} | `[State] _name` 生成 PascalCase 属性；`State<T>` 由 prelude shim 编译（v0.13 真实 LensStore 已验证）；页面 live 绑定与细粒度依赖追踪需人工（Issue #13） |");
+        sb.AppendLine($"| `[State]` / `State<T>` | {f.StateAttributes} / {f.StateGenericReferences} | `[State] _name` 生成 PascalCase 属性；`State<T>` 由 prelude shim 编译，v0.13 真实 LensStore 已验证；v0.14 支持访问器订阅、批处理合并与 host 级读取依赖自动刷新（非精确属性级 diff），骨架页面仍可能需人工接线 |");
         sb.AppendLine($"| `Computed` / `Inject` 成员 | {f.ComputedReferences} / {f.InjectMemberReferences} | 源生成器语义未支持 |");
         sb.AppendLine($"| `Component` 基类 | {f.ComponentBaseClasses} | v0.6 提供 `AwAUI.UI.Component` 最小 stub；其它外部基类需拆解 |");
-        sb.AppendLine($"| `Store.*` 引用 | {f.StoreReferences} | v0.13 可编译真实 `LensStore` 等 Store 类（模板中顶层简单路径自动降级为 `__tpl_*`）；导入骨架不会自动接入 live Store，需手工绑定（Issue #13） |");
+        sb.AppendLine($"| `Store.*` 引用 | {f.StoreReferences} | v0.13 可编译真实 `LensStore` 等 Store 类（模板中顶层简单路径自动降级为 `__tpl_*`）；v0.14 源类型组件 prop 的简单 owner 路径（如 `<FilterBar Store=\"Store\" />`）可 live 绑定到父级真实对象并随 `State<T>` 变化刷新（见 `samples/awalens-store-mini`）；非简单路径/循环项仍回退 JSON 拷贝，导入骨架不会自动重写为 live 接线 |");
         sb.AppendLine($"| `Platform.*` 引用 | {f.PlatformReferences} | 平台服务需走 `Wx.*` 桥 / PlatformServices 适配层 |");
         string externalCoreProjectsCell = result.ExternalCoreProjects.Count == 0
             ? "（未定位到独立 Core 工程）"
             : "（工程：" + string.Join("、", result.ExternalCoreProjects.Select(p => "`" + p + "`")) + "）";
         sb.AppendLine($"| 外部 Core 依赖（`using *.Core` / 上游 Core 工程） | {f.ExternalCoreReferences}{externalCoreProjectsCell} | import 只复制 UI 工程根；真实 LensStore 可参考 `samples/awalens-store-mini` 补齐 Core 源码与 `StubWorkbook.cs` |");
-        sb.AppendLine($"| `using AwAUI...` | {f.AwauiUsings} | v0.13 prelude 提供 `AwAUI.UI`（`Component`/`State<T>`/`Reactive`）与 `AwAUI.Platform.PreferencesStore` 最小 shim；其它 AwAUI 类型（Charts/Graphics/控件）仍需适配或移除 |");
-        sb.AppendLine($"| 图表引用（LineChart/BarChart/PieChart/ChartSeries/DisplayList） | {f.ChartReferences} | AwAUI.Charts/自绘图表 API 当前不会自动映射到内建 `<Chart>`/`awa-chart`；可手工适配数据到 `<Chart>`（bar/line/pie）或等待 Issue #5/#13 图表适配器；明细分项：{(f.Charts.Count == 0 ? "无" : string.Join("、", f.Charts.Select(p => $"{p.Key}×{p.Value}")))} |");
-        sb.AppendLine($"| 自定义标签/组件 | {f.CustomTags.Values.Sum()} | {(f.CustomTags.Count == 0 ? "无" : string.Join("、", f.CustomTags.Select(p => $"`<{p.Key}>`×{p.Value}" + (ProjectImporter.IsChartTag(p.Key) ? "（图表标签，需转内建 `<Chart>`）" : string.Empty))))} |");
+        sb.AppendLine($"| `using AwAUI...` | {f.AwauiUsings} | v0.14 prelude 提供 `AwAUI.UI`（`Component`/`State<T>`/`Reactive`）、`AwAUI.Platform.PreferencesStore`、`AwAUI.Color` 与 `AwAUI.Charts` 模型（`PieSlice`/`ChartSeries`/`ChartPadding`）最小 shim；其它 AwAUI 类型（完整 Charts/Graphics/控件）仍需适配或移除 |");
+        sb.AppendLine($"| 图表引用（LineChart/BarChart/PieChart/ChartSeries/DisplayList） | {f.ChartReferences} | v0.14 自动：`<PieChart>/<LineChart>/<BarChart>` + `AwAUI.Color`/`PieSlice`/`ChartSeries`/`ChartPadding` 降级到 `awa-chart`（多序列/逐片颜色/环形/圆角等）；仍需人工：完整 AwAUI.Charts 控件/交互、DisplayList、十字线/缩放/拖拽及 `ShowSliceLabels`/`Smooth`/`UsePortalTooltip` 等 no-op 选项；明细分项：{(f.Charts.Count == 0 ? "无" : string.Join("、", f.Charts.Select(p => $"{p.Key}×{p.Value}")))} |");
+        sb.AppendLine($"| 自定义标签/组件 | {f.CustomTags.Values.Sum()} | {(f.CustomTags.Count == 0 ? "无" : string.Join("、", f.CustomTags.Select(p => $"`<{p.Key}>`×{p.Value}" + (ProjectImporter.IsChartTag(p.Key) ? "（v0.14 内建图表标签，降级到 `awa-chart`）" : string.Empty))))} |");
         sb.AppendLine($"| C# 文件 IO / 网络 | {f.FileIoReferences} / {f.NetworkReferences} | 小程序需改为 `Wx.*` / 云端/本地存储能力（Issue #9） |");
         sb.AppendLine($"| BCL 高风险 API（DateTime/Regex/JSON/StringBuilder 等） | {f.BclRiskyReferences} | 未支持或部分支持（Issue #9） |");
         sb.AppendLine($"| P/Invoke / Process 等原生互操作 | {f.NativeInteropReferences} | 小程序不可用，必须重写 |");
@@ -400,10 +400,10 @@ public static class ImportReportWriter
         sb.AppendLine("| --- | ---: | --- | --- |");
         sb.AppendLine($"| `@code` 块 | {f.CodeBlocks} | Issue #10 / Issue #13（v0.6 已支持；v0.13 验证真实 LensStore） | 自动：`@namespace` + `@code` 编译为 C# 组件；需人工补齐外部 Core/控件/Platform 依赖与页面 live 绑定 |");
         sb.AppendLine($"| 模板 C# 表达式 / helper 调用 | {f.TemplateCSharpExpressions + f.TemplateHelperCalls} | Issue #10 / Issue #13（v0.6 + v0.13 模板 lowering） | 自动：顶层与单层 `@foreach` 内表达式/`@if`/简单事件 lambda；v0.13 支持简写属性嵌套引号（`class=\"@PickerClass(\"col\")\"`）与顶层简单 `Store.*`/`LensText.*`/`Invariant` 路径的 `__tpl_*` 包装。部分/需人工：导入骨架尚未自动接入 live Store，复杂/嵌套模板表达式与跨组件依赖仍需改写（Issue #13） |");
-        sb.AppendLine($"| `[State]`/`State<T>`/`Computed`/`Inject`/`Component`/`Store.*` | {f.StateAttributes + f.StateGenericReferences + f.ComputedReferences + f.InjectMemberReferences + f.ComponentBaseClasses + f.StoreReferences} | Issue #13 + 路线图响应式状态 | 部分自动：`[State] _field` 生成属性；`AwAUI.UI.Component`/`State<T>`/`Reactive` 由 prelude shim 提供，v0.13 已让真实 `LensStore` 原样编译。需人工：把页面/组件绑定到 live Store（prop 仍按 JSON 值传递）、`State<T>` 细粒度依赖追踪与跨组件刷新、`Computed`/`Inject` 源码生成器语义 |");
+        sb.AppendLine($"| `[State]`/`State<T>`/`Computed`/`Inject`/`Component`/`Store.*` | {f.StateAttributes + f.StateGenericReferences + f.ComputedReferences + f.InjectMemberReferences + f.ComponentBaseClasses + f.StoreReferences} | Issue #13 + 路线图响应式状态 | 部分自动：`[State] _field` 生成属性；`AwAUI.UI.Component`/`State<T>`/`Reactive` 由 prelude shim 提供，v0.13 已让真实 `LensStore` 原样编译，v0.14 支持源类型组件 live prop（简单 owner 路径）与 `State<T>` 访问器/批处理/host 级读取依赖自动刷新。需人工：骨架页的非简单路径/循环项 live 接线、精确属性级依赖与 `Computed`/`Inject` 源生成器语义 |");
         sb.AppendLine($"| 事件：`@ondblclick` / `@onwheel` | {f.OnDblClickEvents} / {f.OnWheelEvents} | Issue #13 / v0.14 事件 lowering | `@ondblclick` 自动：v0.14 降级为 `bindtap` double-tap detector（支持方法与参数化 handler）；`@onwheel` 需人工：WXML 没有滚轮事件，v0.14 显式报错，改为显式按钮/触摸手势或自定义组件 |");
-        sb.AppendLine($"| 自定义组件/标签 | {f.CustomTags.Values.Sum()} | v0.6 自定义组件 M1（`usingComponents`） / Issue #13 | 基础 props/events 可由组件管线生成；slot/children/对象引用传递需人工；`<LineChart>`/`<BarChart>`/`<PieChart>` 等图表标签需转换为内建 `<Chart>`（见下） |");
-        sb.AppendLine($"| 图表（LineChart/BarChart/PieChart/ChartSeries/DisplayList） | {f.ChartReferences} | Issue #5 / Issue #13（内建 `<Chart>`/`awa-chart` 数据适配） | 需适配/转换：AwAUI.Charts 类型与自绘图表标签当前不会自动映射到内建 `<Chart>`；可手工把数据适配为 `<Chart Data=\"...\" Kind=\"line|bar|pie\">`，或等待 Issue #5/#13 图表适配器；交互/像素还原需人工 |");
+        sb.AppendLine($"| 自定义组件/标签 | {f.CustomTags.Values.Sum()} | v0.6 自定义组件 M1 + v0.14 图表标签内建 / Issue #13 | 基础 props/events 可由组件管线生成，源类型简单 owner 路径可 live 绑定（v0.14）；slot/children/非简单路径对象/ref/out prop 需人工；`<PieChart>`/`<LineChart>`/`<BarChart>` v0.14 自动降级为 `awa-chart`，其他自定义标签需确认组件定义 |");
+        sb.AppendLine($"| 图表（LineChart/BarChart/PieChart/ChartSeries/DisplayList） | {f.ChartReferences} | Issue #5 / Issue #13（v0.14 图表标签与模型降级） | 自动（v0.14）：`<PieChart>/<LineChart>/<BarChart>` 与 `Color`/`PieSlice`/`ChartSeries`/`ChartPadding` 降级到 `awa-chart`（多序列/逐片颜色/环形/圆角/网格/值标签）；需人工：完整 AwAUI.Charts 控件/交互、DisplayList、十字线/缩放/拖拽与 no-op 选项（`ShowSliceLabels`/`Smooth`/`MaxRenderPoints`/`UsePortalTooltip`）；其它图表类型需适配为内建 `<Chart>` |");
         sb.AppendLine($"| BCL（DateTime/Regex/JSON/StringBuilder）+ 文件 IO/网络 | {f.BclRiskyReferences + f.FileIoReferences + f.NetworkReferences} | Issue #9（v0.6 BCL 扩展） | 部分自动：DateTime/TimeSpan/StringBuilder/Regex/Convert/Stopwatch 已支持；JSON/文件 IO/网络需人工改用 `Wx.*` 或受支持子集 |");
         sb.AppendLine($"| `Platform.*` / 原生互操作 | {f.PlatformReferences + f.NativeInteropReferences} | 路线图 PlatformServices 适配层 / Issue #9 | 需人工：替换为 `Wx.*` 能力或删除平台专属逻辑（常用 `AwAUI.Platform` prelude shim 除外） |");
         sb.AppendLine("| 重载/泛型/接口多态 | 见构建错误（如有） | Issue #11 | 自动：按参数个数分派的非泛型重载（v0.13，如 `LoadSample(string)` / `LoadSample(string, bool)`）；需人工：同参数个数仅类型不同/跨继承的重载、泛型方法/泛型类型、接口多态 |");
@@ -418,12 +418,12 @@ public static class ImportReportWriter
         sb.AppendLine("- 逐页执行 `.awaui` 子集预检，失败的页面保留在 `pages/` 但暂不启用，避免阻断其他页面；");
         sb.AppendLine("- 自动执行 `Awa2WxCompiler.Build`（输出到临时目录）并把真实构建结果/错误写入本报告与 `import-manifest.json`；");
         sb.AppendLine("- v0.13：按参数个数分派的非泛型重载、模式匹配、多 catch、懒静态初始化、`AwAUI.UI`/`AwAUI.Platform` 常用 prelude shim、模板简写属性嵌套引号、顶层简单 `Store.*`/`LensText.*`/`Invariant` 路径的 `__tpl_*` 包装（真实 `LensStore` + `AwaLens.Core` 见 `samples/awalens-store-mini`）；");
-        sb.AppendLine("- v0.14：`@ondblclick` double-tap lowering（`@onwheel` 仍为显式诊断，需手工替换）。");
+        sb.AppendLine("- v0.14：源类型组件属性简单 owner 路径 live binding + `State<T>` 访问器/批处理/host 级读取依赖自动刷新（真实 `FilterBar.awaui` + `LensStore` 样本）；`AwAUI.Color`/`AwAUI.Charts` 模型与 `<PieChart>/<LineChart>/<BarChart>` → `awa-chart`；AwaLens 缺失图标；`@ondblclick` double-tap lowering（`@onwheel` 仍为显式诊断，需手工替换）。");
         sb.AppendLine();
 
         if (hasExternalCore || awaLens)
         {
-            sb.AppendLine("### 上游 Core / Store 依赖说明（v0.13 能力边界）");
+            sb.AppendLine("### 上游 Core / Store 依赖说明（v0.13/v0.14 能力边界）");
             sb.AppendLine();
             if (hasExternalCore)
             {
@@ -436,10 +436,11 @@ public static class ImportReportWriter
                 sb.AppendLine($"- 检测到 UI 工程根之外的 Core 依赖：命名空间 {namespaces}、Core 工程 {projects}；`import` 只复制 UI 工程根内的 C#，不会自动带入这些源码（见 Blocker `external-core-dependencies`）。");
             }
             sb.AppendLine("- **已支持（v0.13）**：真实上游 `LensStore.cs` + `LensStore.Trend.cs` 在补齐 `AwaLens.Core` 源码与最小 `StubWorkbook.cs` 后可不修改直接编译；`samples/awalens-store-mini` 验证了按参数个数分派的重载（`LoadSample(string)` / `LoadSample(string, bool)`）、模式匹配、多 catch、懒静态初始化、模板简写属性嵌套引号（`class=\"@PickerClass(\"col\")\"`）与顶层简单 `Store.*`/`LensText.*`/`Invariant` 路径的 `__tpl_*` 包装。");
-            sb.AppendLine("- **仍需人工（Issue #13）**：导入骨架不会自动把 `MainView.awaui`/`FilterBar.awaui` 接到 live `LensStore`；组件 prop 仍按 JSON 值传递，`State<T>` 无细粒度依赖追踪，`AwAUI.Charts`/`<LineChart>` 等图表 API 尚未映射到内建 `<Chart>`（需适配/转换或等待适配器）。");
+            sb.AppendLine("- **v0.14 已支持**：源类型组件属性简单 owner 路径的 live 绑定（`<FilterBar Store='Store' />` 经内部 token 解析父级真实 C# 实例）与 `State<T>` 访问器/订阅/批处理/host 级读取依赖自动刷新；真实 `FilterBar.awaui` 已接入 `samples/awalens-store-mini` 并在 Node 验证页面+组件联动；`AwAUI.Color`/`AwAUI.Charts` 与 `<PieChart>/<LineChart>/<BarChart>` 自动降级到 `awa-chart`；AwaLens 缺失图标与 `@ondblclick` double-tap 已支持。");
+            sb.AppendLine("- **仍需人工（Issue #13 / #5 / #6）**：导入骨架不会自动把 `MainView.awaui` 接到 live `LensStore`，非简单路径/循环项 live prop 回退 JSON 拷贝；`State<T>` 为 host 级粗粒度刷新而非精确属性 diff；`@onwheel` 因 WXML 无滚轮事件保留显式诊断；AwAUI.Charts 交互选项（`ShowCrosshair`/`Smooth`/`MaxRenderPoints`/`ShowSliceLabels`/portal tooltip）为 no-op，DisplayList/缩放/局部重绘未实现；页面 `Store` 作为 public 属性会进入 page.data（可用 internal/private 引用规避）；真机/DevTools 未验证。");
             if (awaLens)
             {
-                sb.AppendLine("- **LensStore 基线**：以 `samples/awalens-store-mini` 为基线，将 `src/AwaLens.Core` 所需源码复制到 `logic/` 并加入 `awa2wx.json` 的 `csharp.sources`（`SampleCatalog.cs` 的反射/嵌入资源换成 `AwaLensSamples.cs` 适配器），补 `StubWorkbook.cs`（XLS/XLSX/CFB Workbook 解析不在 C# 子集内），添加最小页面/控制器（参考 `LensStorePage.cs` + `pages/Store.awaui`），再手工迁移 `FilterBar`/`MainView` 或等待 Issue #13 live binding/charts adapters。");
+                sb.AppendLine(@"- **LensStore/FilterBar 基线**：以 `samples/awalens-store-mini` 为基线，已包含真实 `LensStore.cs`/`LensStore.Trend.cs`/`FilterBar.awaui`、`AwaLens.Core` 源码副本 + `AwaLensSamples.cs` 适配器 + `StubWorkbook.cs`；迁移页面时可直接使用 `public LensStore Store` + `<FilterBar Store='Store' />` 的 live prop 模式（目录与控制器参考 `LensStorePage.cs` + `pages/Store.awaui`），复杂 MainView/Update Center 仍需人工拆解。");
             }
             else
             {
@@ -485,8 +486,8 @@ public static class ImportReportWriter
             sb.AppendLine();
             sb.AppendLine("1. **LensStore 基线**：使用 `samples/awalens-store-mini` 作为 LensStore 基线；真实上游 `LensStore.cs` + `LensStore.Trend.cs` + `AwaLens.Core` 在补齐 `StubWorkbook.cs` 后可由 v0.13 原样编译，不要在 Store 层重写。");
             sb.AppendLine("2. **补齐 Core / 桩**：将 `src/AwaLens.Core` 所需源码复制到 `logic/` 并加入 `awa2wx.json` 的 `csharp.sources`；`SampleCatalog.cs` 的反射/嵌入资源需替换为 `AwaLensSamples.cs` 适配器，并补 `StubWorkbook.cs`（XLS/XLSX/CFB Workbook 解析不在 C# 子集内）。");
-            sb.AppendLine("3. **页面迁移**：`import` 生成的 `MainView.awaui`/`FilterBar.awaui` 骨架未接入 live Store；请手工迁移 FilterBar/MainView，或先添加最小页面/控制器（参考 `LensStorePage.cs` + `pages/Store.awaui`），或等待 Issue #13 的 live binding / `State<T>` 细粒度响应式 / charts adapters。");
-            sb.AppendLine("4. **图表与事件**：把 `<LineChart>`/`<BarChart>`/`<PieChart>` 等转换为内建 `<Chart>`（bar/line/pie 数据）或等待 Issue #5/#13；`@onwheel` 需改为显式按钮/触摸手势（WXML 无 wheel 事件，v0.14 显式诊断），`@ondblclick` 已由 v0.14 double-tap lowering 支持。");
+            sb.AppendLine("3. **页面迁移**：`import` 生成的 `MainView.awaui` 骨架未自动接到 live Store；可在迁移后采用 `samples/awalens-store-mini` 的 `public LensStore Store` + `<FilterBar Store=\"Store\" />` live prop 模式（v0.14 支持简单 owner 路径与 `State<T>` 自动刷新），或保留最小页面/控制器先验证 Store/FilterBar 链路；复杂 MainView/Update Center 仍需人工拆解。");
+            sb.AppendLine("4. **图表与事件**：`<LineChart>`/`<BarChart>`/`<PieChart>` 已由 v0.14 自动降级为 `awa-chart`（`ShowCrosshair`/`Smooth`/`MaxRenderPoints`/`ShowSliceLabels`/portal tooltip 为 no-op，交互/缩放/DisplayList 见 Issue #5）；`@onwheel` 需改为显式按钮/触摸手势（WXML 无 wheel 事件，v0.14 显式诊断），`@ondblclick` 已由 v0.14 double-tap lowering 支持。");
             sb.AppendLine();
         }
         else if (hasExternalCore || f.OnWheelEvents > 0 || f.ChartReferences > 0)
@@ -499,7 +500,7 @@ public static class ImportReportWriter
             }
             if (f.ChartReferences > 0)
             {
-                sb.AppendLine("- 将 `<LineChart>`/`<BarChart>`/`<PieChart>` 等图表标签转换为内建 `<Chart>`（数据适配为 bar/line/pie）或等待 Issue #5/#13 图表适配器。");
+                sb.AppendLine("- `<PieChart>/<LineChart>/<BarChart>` 已在 v0.14 自动降级为 `awa-chart`（多序列/环形等）；其它图表类型或完整 Charts 交互需适配为内建 `<Chart>` 或等待 Issue #5；`@ondblclick` 已自动支持，`@onwheel` 需改显式按钮/触摸手势。");
             }
             if (f.OnWheelEvents > 0)
             {

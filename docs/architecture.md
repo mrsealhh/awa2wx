@@ -38,11 +38,11 @@ src/Awa2Wx.Core/
   WxmlEmitter.cs      AST → WXML；标签映射、span 降级、AppIcon、事件 dataset、wx:key 推导
   CssTools.cs         CSS 规则树解析、嵌套规则/`@media` 扁平化、Token/共享规则/keyframes 抽取、at-rule 诊断、page→body 预览转换
   ClassInference.cs   动态 class 启发式推导（JS/C# 字面量 token 提取、CSS class 选择器提取（含嵌套）、与 styleSheet 求交）
-  IconLibrary.cs      CSS mask 图标集合（base64 SVG，40+ 图标）
+  IconLibrary.cs      CSS mask 图标集合（base64 SVG，45+ 图标，v0.14 补 AwaLens 缺失图标与静态名校验）
   ProjectAudit.cs     .awaui 静态审计（元素/指令/事件/标签/class/C# 依赖信号/迁移提示）+ JSON 报告 DTO（analyze --json）
   Import/             `awa2wx import`：ProjectImporter 扫描/筛选/骨架生成/构建尝试，ImportReport 写出 IMPORT_REPORT.md + import-manifest.json
   Scaffolding.cs      `awa2wx init` 最小 starter 模板
-  CSharp/             受限 C# → JS 编译器（Roslyn 前端 + 发射器 + @code 合成 + AwAUI prelude stub）
+  CSharp/             受限 C# → JS 编译器（Roslyn 前端 + 发射器 + @code 合成 + AwAUI/Charts prelude stub + v0.14 LivePropAnalysis）
   Components.cs       自定义组件发现/命名/props 绑定（usingComponents）
   TemplateAssets.cs   读取内嵌模板资源
   Templates/          csharp-runtime.js / wxml-shim.js / preview-boot.js / awa2wx-canvas.js / awa-chart.* / TemplateLowering.cs
@@ -54,7 +54,7 @@ src/Awa2Wx.Cli/
 
 schema/awa2wx.schema.json   awa2wx.json JSON Schema（draft 2020-12），编辑器校验/补全
 
-tests/Awa2Wx.Tests/   解析、生成、CSS/表达式（含 v0.12 嵌套 CSS 与 `@media`）、C#→JS（v0.9 语法/BCL 对齐 + v0.10 out/元组/State shim + v0.13 正确性门禁/重载/静态惰性初始化）、模板 lowering（M3 + v0.13 嵌套引号/Store 包装）、BCL/out/JSON/Guid/HashSet/Enum/DateTimeOffset/DateOnly/Sorted*、Chart、组件（M3）、真实 AwaLens.Core 逻辑 parity、原生 WXML 容器标签（PR #12）、动态 class 推导（v0.12）、capabilities、配置 DX、import 与端到端构建测试（190 个）
+tests/Awa2Wx.Tests/   解析、生成、CSS/表达式（含 v0.12 嵌套 CSS 与 `@media`）、C#→JS（v0.9 语法/BCL 对齐 + v0.10 out/元组/State shim + v0.13 正确性门禁/重载/静态惰性初始化 + v0.14 live binding/State 刷新）、模板 lowering（M3 + v0.13 嵌套引号/Store 包装 + v0.14 双击/Charts 标签）、BCL/out/JSON/Guid/HashSet/Enum/DateTimeOffset/DateOnly/Sorted*、Chart（v0.14 AwAUI.Charts 模型/多序列/环形）、组件（M3 + v0.14 活对象 prop）、真实 AwaLens.Core/LensStore/FilterBar parity、原生 WXML 容器标签（PR #12）、动态 class 推导（v0.12）、图标/事件（v0.14）、capabilities、配置 DX、import 与端到端构建测试（205 个）
 
 samples/awalens-mini/
   awa2wx.json
@@ -112,8 +112,9 @@ samples/awalens-mini/
 
 ### 3.7 图标库
 
-- `IconLibrary` 内置 40+ 图标的手写/改编 SVG 路径（造型参考 Lucide，ISC），以 base64 data-URI 写进 WXSS `mask-image`，通过 `background-color: currentColor` 继承文字颜色。
+- `IconLibrary` 内置 45+ 图标的手写/改编 SVG 路径（造型参考 Lucide，ISC），以 base64 data-URI 写进 WXSS `mask-image`，通过 `background-color: currentColor` 继承文字颜色。v0.14 补 `arrow-down-right`/`arrow-up-right`/`edit`/`more`/`sort`/`trash`，静态 `<AppIcon Name="...">` 未知名称编译期报错。
 - 选择 mask 而不是 iconfont/PNG：无需额外字体与图片资源、任意颜色、单一 CSS 文件；风险是 Skyline / 低版本 WebView 的支持度需要真机验证（模拟器已通过）。
+- v0.14 图表：`AwAUI.Prelude` 提供 `AwAUI.Color`/`PieSlice`/`ChartSeries`/`ChartPoint`/`ChartPadding` 语义与运行时 `chartsApi` helper；`WxmlEmitter` 将 `<PieChart>/<LineChart>/<BarChart>` 降级到同一 `awa-chart`（`awa-chart.js`/`wxml-shim.js` 透传 slices/series/xLabels/categories/kind=donut 等，`awa2wx-canvas.js` 保持旧 payload 兼容并新增多序列/环形/圆角/值标签/padding）。
 
 ### 3.8 模板内嵌
 
@@ -135,8 +136,10 @@ CSharpEmitter（限制子集）
    │          → __cs.cat / __cs.idiv / __cs.linq.* / __cs.math.* / __cs.s(...)
    └─ 输出 generated/csharp.js（CommonJS，require("./runtime/awa2wx-runtime.js")）
    │
-   ├─ runtime/awa2wx-runtime.js：List / Dictionary / LINQ / 字符串 / Math / 格式 / toPlain
-   │      + createPage(component) + syncPage()（顶层 JSON diff → setData）
+   ├─ runtime/awa2wx-runtime.js：List / Dictionary / LINQ / 字符串 / Math / 格式 / toPlain / chartsApi
+   │      + v0.14 State<T> 访问器/订阅/批处理 + host 级读取依赖刷新
+   │      + createPage(component) + syncPage()（顶层 JSON diff → setData）+ live prop 解析
+   │      + @ondblclick 双击包装（__awa2wx_dblclick）
    │
    └─ 页面 component 模式：
          pages/<name>/<name>.js = Page(__rt.createPage(new __types["Ns.Component"]()))
@@ -158,8 +161,8 @@ CSharpEmitter（限制子集）
 | 扩展点 | 位置 | 计划 |
 | --- | --- | --- |
 | 语法/语义前端 | `AwauiParser` / `Expr` | 将 `.awaui` 模板表达式也交给 Roslyn 语义模型（当前模板表达式仍为 JS 兼容子集） |
-| C# → JS | `CSharp/CSharpTranspiler.cs` / `CSharpEmitter.cs` | 扩展 BCL、`async/await`、WX API 桥、方法重载分派（v0.13 参数个数分派）、泛型/接口支持 |
-| 组件/模板复用 | `Awa2WxCompiler.DiscoverComponents` / `WxmlEmitter` 组件注册表 / `Templates/ComponentEventLowering.cs` / `csharp-runtime.js createComponent` / `wxml-shim.js` 组件实例运行时 | M2 自定义组件已完成（props/事件/slot+children/事件 lambda 包装/有状态预览）；活对象 ref prop、组件 CSS 动态 class、真实小程序多实例隔离待后续 |
+| C# → JS | `CSharp/CSharpTranspiler.cs` / `CSharpEmitter.cs` / `LivePropAnalysis.cs` | 扩展 BCL、`async/await`、WX API 桥、方法重载分派（v0.13 参数个数分派）、v0.14 源类型 live prop 元数据、泛型/接口支持 |
+| 组件/模板复用 | `Awa2WxCompiler.DiscoverComponents` / `WxmlEmitter` 组件注册表 / `Templates/ComponentEventLowering.cs` / `csharp-runtime.js createComponent` / `wxml-shim.js` 组件实例运行时 | 自定义组件（props/事件/slot+children/事件 lambda 包装/有状态预览）+ v0.14 live 对象 prop（简单 owner 路径）、`State<T>` 跨 host 刷新、`@ondblclick`；待后续：非简单路径 live、ref/out prop、组件 CSS 动态 class、真机多实例验证 |
 | CSS 处理 | `CssTools.Analyze` | 嵌套规则与 `@media` 已完成（v0.12，Issue #4）；`rpx` 转换、更多 CSS 兼容诊断待做 |
 | 数据与样式推断 | `ClassInference` / `Awa2WxCompiler` | v0.12 已实现页面动态 class 字面量推导（JS/C#/@code ∩ styleSheet class，`InferredClasses`/`InferenceWarnings`）；后续：跨表达式拼接/模板片段推导与更多源 |
 | 多页与预览 | `Awa2WxCompiler` | 每页独立 preview；共享 layout/app 级样式 |

@@ -7,7 +7,7 @@
 > **AI / Agent 请先读 [AGENTS.md](AGENTS.md)**（仓库地图、命令、改动指南、验证清单与边界）。
 
 [![CI](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml/badge.svg)](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml)
-[最新版本 v0.13.0](https://github.com/mrsealhh/awa2wx/releases/tag/v0.13.0)
+[最新版本 v0.14.0](https://github.com/mrsealhh/awa2wx/releases/tag/v0.14.0)
 
 ## 现在能做什么
 
@@ -23,7 +23,10 @@
 - **平台能力适配（v0.9）**：`awa2wx.json` 的 `target`/`capabilities` → `capabilities.json` 与编译期 usage（mapped/degraded/rejected）；`Wx.ExportCardPng`（Canvas 2D 纸面卡片→相册/下载）、`Wx.NotifyForeground`、`Wx.RequestSubscribeMessage`、`Wx.ChooseTextFile`、`Awa2Wx.Capabilities.Supports` 编译期折叠裁剪；`Platform.SetFloatingPet/SetTray/NotifyBackground` 在微信目标编译期拒绝；详见 [docs/capabilities.md](docs/capabilities.md)。
 - **语言/组件 v0.10**：用户自定义 `out` 参数、元组/ValueTuple 与解构（`var (a,b)`/交换/`foreach (var (k,v) in dict)`）、`AwAUI.UI.State<T>`/`Reactive.Batch`/`PreferencesStore` 最小兼容层；自定义组件 M3（真实小程序每实例独立状态、`async`/带参组件事件 lambda + detail 类型推断、slot fallback、动态 class CSS 保留）；新增 **`samples/awalens-logic-mini`**：11 个字节级复制且零修改的真实 `AwaLens.Core` MIT 源文件（CSV 解析/数据集画像/洞察/查询透视/时间序列/数学）编译为 JS，并与 .NET `expected.json` 做 32 项视图 × 6 场景 parity 回归（0 diff）。
 - **真实 AwaLens.Core 逻辑示例（v0.10）**：`samples/awalens-logic-mini` 直接编译未修改的 AwaLens.Core（MIT，commit `0744bff`）CSV 解析/画像/洞察/查询/时间序列源码为 JS；`verify.js` 对 6 个交互场景的 32 个视图成员与 .NET 上游运行生成的 `expected.json` 逐字段比对，并测试真实导出类型、`CsvParser` 解析与 `<Chart>` 渲染。
-- **真实 AwaLens 逻辑零改写（v0.13）**：`samples/awalens-store-mini` 字节级复制真实上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，零修改）与 11 个 `AwaLens.Core` 文件，经修复后的编译器直接编译为 JS；`expected.json` 由仓库外 .NET 10 harness 引用真实上游源码生成，`verify.js` 在 Node 中对比 23 个场景（两种 `LoadSample` 重载、筛选、透视、分页、CSV/JSON 导出、视图保存/应用、趋势窗口/粒度/归一化/周期、CSV 导入异常分支、`ImportBytes` stub 异常）并做容差 parity；`samples/awalens-logic-mini` 继续提供 6 场景 × 32 视图成员的 .NET parity。
+- **AwAUI 运行时接线（v0.14，Issue #13）**：源类型组件属性在 `__props` 标记 `live`，`<FilterBar Store="Store" />` 等简单 owner 路径通过内部 token 在组件 attached/observer 时解析为父级真实 C# 对象（`selectOwnerComponent()`，页面根回退 `getCurrentPages()`；预览 shim 建立父子 host 关联），不再序列化 JSON 拷贝；`State<T>` 为访问器 + 订阅，`Set`/`Update`/`.Value =` 变化通知，`Reactive.Batch` 合并；`createPage`/`createComponent` 的视图同步按读取依赖登记 host，共享 Store 在子组件/兄弟组件变化后自动刷新相关视图；`samples/awalens-store-mini` 已接入真实上游 `FilterBar.awaui` 并在 Node 验证共享 Store 与自动刷新。限制：host 级粗粒度跟踪；非简单路径回退 JSON 拷贝并告警；真机/DevTools 尚未验证。
+- **AwAUI.Charts 兼容（v0.14）**：支持 `AwAUI.Color`、`AwAUI.Charts.PieSlice`/`ChartSeries`/`ChartPoint`/`ChartPadding` 语义与运行时对象；`<PieChart>`/`<LineChart>`/`<BarChart>` 自动降级到内建 `awa-chart` Canvas 2D 组件（slices/series/xLabels/categories、多序列、环形、颜色、图例、圆角柱、命中提示），原 `<Chart>` 保持不变；`Width` 响应式 100%，`ShowCrossline`/`Smooth`/`MaxRenderPoints` 等选项暂为 no-op（见 `samples/chart-mini/AWAUI_CHARTS.md`）。
+- **图标 / 双击 / import（v0.14）**：`IconLibrary` 新增 `arrow-down-right`/`arrow-up-right`/`edit`/`more`/`sort`/`trash`，静态 `<AppIcon Name>` 未知名称明确报错；`@ondblclick` 通过 320ms 双 tap 运行时包装（C# 页面/组件与 JS behavior 页面、预览均适用）；`@onwheel` 保留明确诊断并说明 WXML 无 wheel 语义；`awa2wx import` 新增外部 Core 依赖/`@ondblclick`/`@onwheel` 检测与 v0.14 差距报告/迁移路径。
+- **真实 AwaLens 逻辑零改写（v0.13）**：`samples/awalens-store-mini` 字节级复制真实上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，零修改）、11 个 `AwaLens.Core` 文件与 `FilterBar.awaui`，经修复后的编译器直接编译为 JS；`expected.json` 由仓库外 .NET 10 harness 引用真实上游源码生成，`verify.js` 在 Node 中对比 23 个场景（两种 `LoadSample` 重载、筛选、透视、分页、CSV/JSON 导出、视图保存/应用、趋势窗口/粒度/归一化/周期、CSV 导入异常分支、`ImportBytes` stub 异常）并做容差 parity，另验证真实 FilterBar 活 Store 绑定与自动刷新；`samples/awalens-logic-mini` 继续提供 6 场景 × 32 视图成员的 .NET parity。
 - **真实示例**：`samples/awalens-mini`、`samples/todo-mini` 与 `samples/pigdesk-mini` **均无手写 JS behavior**，已在微信开发者工具模拟器验证 0 异常（PigDesk 含会员证 PNG 导出链路）。
 
 ## 快速开始
@@ -70,7 +73,7 @@ dotnet run --project src/Awa2Wx.Cli -- import path/to/AwAUIProject --out my-impo
 从 [Releases](https://github.com/mrsealhh/awa2wx/releases) 下载 `Awa2Wx.Cli.*.nupkg` + `Awa2Wx.Core.*.nupkg` 到同一目录（或本地 `dotnet pack` 生成）：
 
 ```powershell
-dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.13.0
+dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.14.0
 awa2wx build samples/awalens-mini --out dist/awalens-mini
 ```
 
@@ -95,7 +98,7 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | --- | --- |
 | [`samples/awalens-mini`](samples/awalens-mini/README.md) | **旗舰**：AwaLens 真实界面/数据；`OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs` 编译为 JS，无手写 JS 逻辑文件 |
 | [`samples/awalens-logic-mini`](samples/awalens-logic-mini/README.md) | **真实 AwaLens.Core 逻辑**：字节级复制上游 11 个 MIT 源码（CSV 解析/画像/洞察/透视/时间序列）直接编译为 JS，`expected.json` 由 .NET 上游运行生成并在 `verify.js` 逐字段 parity（6 场景 × 32 视图成员） |
-| [`samples/awalens-store-mini`](samples/awalens-store-mini/README.md) | **真实 LensStore 零改写编译**：字节级复制上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，零修改）与真实 AwaLens.Core 逻辑；`.NET` `expected.json` 23 场景容差 parity（重载/筛选/透视/分页/导出/视图/趋势/导入异常），外加 Workbook 桩与持久化回归 |
+| [`samples/awalens-store-mini`](samples/awalens-store-mini/README.md) | **真实 LensStore + FilterBar 零改写编译**：字节级复制上游 `LensStore.cs` + `LensStore.Trend.cs` + `FilterBar.awaui`（MIT，零修改）与真实 AwaLens.Core 逻辑；`.NET` `expected.json` 23 场景容差 parity + 真实组件活 Store 绑定/State 自动刷新/Workbook 桩/持久化回归 |
 | [`samples/todo-mini`](samples/todo-mini/README.md) | 最小 C# → JS 页面组件（`TodoPage.cs` + `TodoModels.cs`），无手写 JS |
 | [`samples/hello-mini`](samples/hello-mini/README.md) | `awa2wx init` 生成的最小 starter（JS behavior 模式） |
 | `samples/notes-mini` | **纯 `@code` 单文件示例**（`Notes.awaui` 内嵌 C# + 模板表达式/循环包装/lambda 事件）；演示 `[State]`、嵌套 record/class、`Regex`、`int.TryParse(out var)`、`StringBuilder`、`DateTime`、async 事件、`Wx` 存储持久化 |
@@ -121,16 +124,16 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | 参与贡献 / 认领方向 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 真实 DevTools 自动化验证 | [tools/devtools-verify/README.md](tools/devtools-verify/README.md) |
 
-## 当前边界（v0.13.0）
+## 当前边界（v0.14.0）
 
 - C# 是**受限子集**而非完整 .NET：不支持泛型方法/泛型类型、仅按参数类型区分或参数个数重叠/跨继承的重载、接口实现/外部基类（`AwAUI.UI.Component` 与 BCL `Exception` 子类除外）、record 值相等/`ToString` 合成、`yield`/`using var`、`ref`/`in` 参数与自定义 `Deconstruct`、`Range`/`Index` 作为一等值、集合/LINQ 自定义 `IComparer<T>`；`as` 仅类型擦除透传；BCL 缺少文件 IO/网络、`BigInteger`、自定义 `JsonConverter`、流式 JSON、`DateTime` 完整时区/日历、部分 `Regex` 高级语法（Issue #9/#11）。真实 `LensStore`/`LensStore.Trend` 已可零改写编译运行，但 `AwaLens.Core` 的反射资源加载/Workbook 二进制解析仍需 adapter/桩。
-- **真实 AwaLens 页面迁移仍未自动化**：模板属性值内 `@PickerClass("col")` 嵌套引号与 `Store.*` 简单路径已支持（v0.13，复杂表达式/循环内依赖仍可能报错）；组件/页面 `Store` 等对象 prop 仍按 JSON 值传递而非活对象，`State<T>` 无细粒度响应式依赖追踪，`@onwheel/@ondblclick` 与 AwAUI.Charts 类型尚未映射到 `<Chart>`，内置 `<AppIcon>` 图标库有限；完整 `MainView` 一键迁移仍是非目标（见路线图与跟踪 Issue #13）。
+- **实时 AwAUI 运行时仍有边界**：活对象 prop 仅支持源类型组件属性 + 简单 owner 路径（`Store`/`Store.Sub`）；非简单路径/循环项路径告警并回退 JSON 拷贝；`State<T>` 为 host 级粗粒度依赖刷新（读取时登记 host，非精确属性依赖/diff），`Computed`/`Inject` 源生成器仍未实现；真实微信页面根 owner 解析依赖 `getCurrentPages()` 回退，**未在真机/DevTools 验证**。`@onwheel` 因 WXML 无原生 wheel 事件保留明确诊断（替代方案见文档）；AwAUI.Charts 标签已映射到 `<Chart>`，但 `ShowCrosshair`/`Smooth`/`MaxRenderPoints`/`ShowSliceLabels`/portal tooltip 为 no-op，缩放/拖拽/局部重绘仍待 Issue #5；完整 `MainView`（Update Center 等）一键迁移仍是非目标（Issue #13 跟踪剩余项）。
 - `@code` 与模板 C# 表达式（v0.8 M3）：支持 `@namespace` + `@code` 组件、`@State` 字段包装、顶层/嵌套 `@foreach`/`@for`/`@while` 循环与 `@switch` 分支、`@if` 模式变量绑定（顶层单次求值缓存）、顶层/分支/循环内 `@{ ... }` 语句块（条件分支惰性执行）、块 lambda/事件 lambda/顶层 `async` 块 lambda、事件包装捕获模式变量与块局部、循环内成员对象调用包装、`e => ...` 输入事件；**仍不支持多参数/循环内 `async` lambda、循环内多语句块 lambda 与依赖循环变量的成员接收者、循环内模式绑定每项缓存、`@switch` `when`/范围/类型模式标签、`State<T>`/`Computed`/`Inject` 源生成器语义**；详见 [docs/supported-subset.md](docs/supported-subset.md) 与 [docs/csharp-subset.md](docs/csharp-subset.md)。
 - **日期时间** 的 `Now`/`Today` 使用设备本地时区墙钟（与 .NET 一致），`UtcNow` 使用 UTC；`DateTimeOffset` 保存 UTC 时刻 + 偏移（`toPlain`/JSON 为带偏移 ISO 8601），`DateOnly`/`TimeOnly` 为纯值对象；无完整时区/夏令时换算。数值格式支持 `0.##` 可选小数位与 `00` 补零。`AwAUI.UI.Component.Invalidate()` 可在异步/定时器回调后手动刷新页面数据。`Guid` 以规范字符串表示并支持 `NewGuid/Parse/TryParse/Empty/ToString`。`JsonSerializer`/`JsonDocument`、`HashSet`/`SortedSet`/`SortedDictionary`、`TimeSpan.Parse/ParseExact`、`Encoding.UTF8`/Base64、`Enum` 辅助与扩展 LINQ 见 [docs/csharp-subset.md](docs/csharp-subset.md)。
 - `Wx.Request(url[, method, body])` 返回原始响应字符串，强类型 JSON/请求头/错误模型封装待补。
 - **平台能力适配**：`target` + `capabilities` 配置与 `capabilities.json` 报告；`Wx.ExportCardPng`（Canvas 2D 纸面卡片 → 相册/下载）、`Wx.NotifyForeground`、`Wx.RequestSubscribeMessage`（需真实模板 ID）、`Wx.ChooseTextFile` 桥接；`Capabilities.Supports` 编译期折叠 + 分支裁剪，`Platform.SetFloatingPet/SetTray/NotifyBackground` 在微信目标下编译期拒绝；详见 [docs/capabilities.md](docs/capabilities.md)。AwA.Arc/C# fluent UI 仍需手工移植为 `.awaui` 或自定义组件，不做自动整页翻译。
-- 图表为 M1：柱状/折线/饼图/环形（`<Chart>` → `awa-chart` + Canvas 2D 渲染器）；更多图表类型、缩放/拖拽、局部重绘与真机 iOS/Android/Skyline 验证待做（Issue #5/#6）。
-- 自定义组件为 M3：支持 props/事件/`usingComponents`/嵌套组件/自动发现、slot/children（默认/命名，含 fallback）、组件事件零参/`async`/带参数 lambda（带参数需能从子组件 `TriggerEvent` 静态推断 detail 类型；捕获 `@foreach` 变量与多参数 lambda 仍明确报错；JS behavior 页面仍仅纯方法名）、真实小程序每实例独立 C# 状态、组件 C# 字符串字面量动态 class 的 WXSS 保留、有状态浏览器预览；**仍不支持对象引用按活对象传递、ref/out 属性、外部 JS `Component` behavior；slot fallback 在真实小程序 WXML 的渲染取决于基础库（未真机验证，预览保证渲染）**；详见 [docs/components.md](docs/components.md)。
+- 图表：Canvas 2D 后端 M1（柱状/折线/饼图/环形）并支持 AwAUI `<PieChart>/<LineChart>/<BarChart>` 标签与 `PieSlice`/`ChartSeries`/`ChartPadding`/`Color` 模型（v0.14）；更多图表类型、取消/十字线/缩放/拖拽、局部重绘与真机 iOS/Android/Skyline 验证待做（Issue #5/#6）。
+- 自定义组件为 M3+：支持 props/事件/`usingComponents`/嵌套组件/自动发现、slot/children（默认/命名，含 fallback）、组件事件零参/`async`/带参数 lambda（带参数需能从子组件 `TriggerEvent` 静态推断 detail 类型；捕获 `@foreach` 变量与多参数 lambda 仍明确报错；JS behavior 页面仍仅纯方法名）、真实小程序每实例独立 C# 状态、源对象活 prop（v0.14 简单 owner 路径）、`State<T>` 跨 host 自动刷新、组件 C# 字符串字面量动态 class 的 WXSS 保留、有状态浏览器预览；**仍不支持非简单路径活对象（回退 JSON 拷贝）、ref/out 属性、外部 JS `Component` behavior；slot fallback 在真实小程序 WXML 的渲染取决于基础库（未真机验证，预览保证渲染）**；详见 [docs/components.md](docs/components.md)。
 - **动态 class 推导（v0.12）为启发式**：只匹配 `styleSheet` 中实际存在的 class 选择器，不执行项目代码、不做表达式求值/跨变量传播，也不拼接插值或字符串拼接片段（`$"tone-{state}"`、`` `tone-${state}` ``、`"tone-" + state` 不会推导为 `tone-warning`）；未加引号的 JS 对象键与按空白分词后的带标点文本不扫描；此类动态类名请写完整字面量或保留在 `extraClasses`。`BuildResult.InferenceWarnings` 与 `PageBuildResult.InferredClasses` 独立于配置警告，不会导致 `--strict` 失败。
 - WXML/WXSS 由微信重新排版，设计语言一致但非像素级还原。
 

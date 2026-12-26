@@ -1012,7 +1012,7 @@ public static class ProjectImporter
                 Issue = "路线图自定义组件（usingComponents/slot） / Issue #13",
                 Roadmap = "自定义组件映射；图表标签转换为内建 `<Chart>`",
                 Status = "manual",
-                Detail = string.Join("、", f.CustomTags.Select(p => $"`<{p.Key}>`×{p.Value}" + (IsChartTag(p.Key) ? "（图表标签，需转换为内建 `<Chart>`，见 charts-canvas）" : string.Empty))),
+                Detail = string.Join("、", f.CustomTags.Select(p => $"`<{p.Key}>`×{p.Value}" + (IsChartTag(p.Key) ? "（v0.14 起图表标签内建降级到 `awa-chart`，不再作为未知组件）" : string.Empty))),
             });
         }
         if (f.ChartReferences > 0)
@@ -1025,9 +1025,9 @@ public static class ProjectImporter
                 Title = "图表 / DisplayList",
                 Count = f.ChartReferences,
                 Issue = "Issue #5 / Issue #13",
-                Roadmap = "内建 `<Chart>`/`awa-chart` 数据适配（当前仅 bar/line/pie 数据，AwAUI.Charts API 与自绘标签尚未自动映射）",
-                Status = "manual",
-                Detail = string.Join("、", f.Charts.Select(p => $"{p.Key}×{p.Value}")) + chartTagNote + "；AwAUI.Charts/自绘图表引用目前不会自动映射到内建 `<Chart>`。可手工把数据适配为 `<Chart Data=\"...\" Kind=\"line|bar|pie\">`，或等待 Issue #5/#13 图表适配器；交互/像素还原仍需人工。",
+                Roadmap = "v0.14 内建 `<PieChart>/<LineChart>/<BarChart>` → `awa-chart`（多序列/环形等）；DisplayList/完整交互 Charts 库仍属 Issue #5",
+                Status = "partial",
+                Detail = string.Join("、", f.Charts.Select(p => $"{p.Key}×{p.Value}")) + chartTagNote + "；v0.14 已自动降级 `<PieChart>/<LineChart>/<BarChart>` 及 `AwAUI.Color`/`PieSlice`/`ChartSeries`/`ChartPadding` 到 `awa-chart`（`ShowCrosshair`/`Smooth`/`MaxRenderPoints`/`ShowSliceLabels`/portal tooltip 为 no-op）；完整 AwAUI.Charts 控件、DisplayList、十字线/缩放/拖拽与部分图表类型（雷达/散点等）仍需人工适配（Issue #5/#13）。",
             });
         }
         if (f.OnWheelEvents > 0)

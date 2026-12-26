@@ -60,7 +60,8 @@ M3 在 M2（slot/children、组件事件 lambda、有状态预览）之上新增
   - 值包含 `@...` / `@(...)` 插值时转换为 `{{...}}`（如 `Count="@Apples"` → `count="{{Apples}}"`）。
   - 字面量：目标 prop 为数值/布尔类型且可解析时输出 `{{3}}` / `{{true}}`；否则转义为普通字符串属性（`Label="Apple"` → `label="Apple"`）。
 - `createComponent` 为每个 prop 生成 `type: null`（接受任意 JSON）、`value: undefined`、`observer(newVal)`：非 null/undefined 时写入**当前小程序实例对应的 C# 实例**并按简单类型做基础转换（string/number/bool），然后 `syncPage` 刷新该实例视图。`attached` 时还会把 `this.properties` 中的初始值补写进该实例的 C# 对象。
-- 支持简单类型（string/bool/数值）与 JSON 形态的数组/对象；**不支持把 C# 对象引用作为可变的“活对象”跨组件传递**（跨边界只有 JSON 值拷贝）。
+- 支持简单类型（string/bool/数值）与 JSON 形态的数组/对象；**v0.14 支持源类型组件的活对象 prop**：当组件 C# 属性类型是编译源码中的类（如 `public LensStore Store { get; set; }`）且标签属性是父级 owner 的简单路径（`Store="Store"`，也接受 `@Store`/`@(Store)`/`Store.Sub`）时，`CSharpTranspiler` 在 `__props` 标记 `"live": true`，`WxmlEmitter` 输出内部 live token（`__awa2wx_live__:<path>`）而不是 JSON 拷贝；组件运行时在 `attached`/`observer` 阶段通过 `selectOwnerComponent()` 解析父级真实 C# 对象（页面根组件回退 `getCurrentPages()`/pageId；预览 shim 用 `__owner` 建立父子关联），支持嵌套组件 owner 链与父级替换 Store 后重新下发；live prop 不进入序列化视图 data，组件 `State<T>` 变化可触发页面/组件视图自动刷新。
+- **活对象 prop 的限制**：仅支持源类型组件属性 + 简单 owner 路径；非简单路径表达式（如循环项 `item.Store`）会在编译/运行时告警并回退 JSON 拷贝（不是活引用）；无法解析 owner/path 时打印明确警告并保留旧值，不静默置空；普通 string prop 不会被误判为 live token；`ref`/`out` 属性、外部 JS `Component` behavior 仍不支持；真实微信页面根 owner 解析依赖 `getCurrentPages()` 回退，**尚未真机/DevTools 验证**。`State<T>` 采用 host 级读取依赖刷新（读取 State 的 host 在变化时 sync），不是精确属性级 diff。
 
 ## 3. Slots / children（v0.10 M3：支持 fallback）
 

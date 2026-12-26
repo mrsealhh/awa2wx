@@ -4879,9 +4879,47 @@
     Flush: function () { }
   };
 
+  // Exception helper: BCL exception constructors carry their type name so multi-catch
+  // clauses can dispatch (source `class X : Exception` instances match by constructor name).
+  function csError(typeName, message) {
+    var text = message !== undefined && message !== null && typeof message !== 'object' ? String(message) : '';
+    var err = new Error(text);
+    err.csType = typeName;
+    try { err.name = typeName; } catch (_) { /* ignore */ }
+    return err;
+  }
+
+  function csIsException(err, typeName) {
+    if (err === null || err === undefined) return false;
+    if (!typeName) return true;
+    var shortName = typeName.indexOf('.') >= 0 ? typeName.slice(typeName.lastIndexOf('.') + 1) : typeName;
+    if (shortName === 'Exception' || shortName === 'SystemException' || shortName === 'Object' || shortName === 'object') return true;
+    if (err.csType === shortName || err.name === shortName) return true;
+    var cur = err;
+    while (cur && cur !== Object.prototype) {
+      var ctor = cur.constructor;
+      if (ctor && ctor.name === shortName) return true;
+      cur = Object.getPrototypeOf(cur);
+    }
+    // Common BCL exception hierarchy approximations.
+    if (shortName === 'ArgumentException' && (err.csType === 'ArgumentNullException' || err.csType === 'ArgumentOutOfRangeException')) return true;
+    if (shortName === 'IOException' && (err.csType === 'FileNotFoundException' || err.csType === 'DirectoryNotFoundException')) return true;
+    if (shortName === 'SystemException') return true;
+    return false;
+  }
+
+  function ensureStatic(cls) {
+    if (cls && typeof cls.__awa2wxInitStatic === 'function' && !cls.__awa2wxStaticReady) {
+      cls.__awa2wxInitStatic();
+    }
+  }
+
   var api = {
     str: str,
     fmt: fmt,
+    error: csError,
+    isException: csIsException,
+    ensureStatic: ensureStatic,
     cat: cat,
     iter: iter,
     tuple: tuple,

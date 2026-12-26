@@ -24,7 +24,20 @@ internal sealed class CSharpEmitter
     private int _tempCounter;
     private readonly HashSet<DeclarationExpressionSyntax> _hoistedOutNodes = new();
     private readonly HashSet<SyntaxNode> _hoistedDeconstructNodes = new();
+    private readonly HashSet<VariableDesignationSyntax> _hoistedPatternDesignations = new();
     private readonly List<Dictionary<IParameterSymbol, string>> _outParamScopes = new();
+    private readonly List<DeferredStaticInit> _deferredStaticInits = new();
+
+    private sealed class DeferredStaticInit
+    {
+        public string OwnerJs { get; init; } = "";
+        public int Order { get; init; }
+        // Direct assignments safe to run eagerly after all class declarations (compile-time constants).
+        public List<(string Target, string Expr)> DirectAssignments { get; } = new();
+        // Non-constant static fields are initialized lazily on first access so source order and
+        // transitive static-method calls can never observe uninitialized storage.
+        public List<(string Target, string Name, string Expr, string Default)> LazyInits { get; } = new();
+    }
     // Synthetic expression nodes (e.g. omitted optional arguments) mapped to pre-rendered JS.
     private readonly Dictionary<SyntaxNode, string> _syntheticExprs = new(ReferenceEqualityComparer.Instance);
     private CapabilityProfile _capabilities = CapabilityProfile.CreateDefault();
@@ -52,6 +65,7 @@ internal sealed class CSharpEmitter
             EmitType(type);
             _sb.AppendLine();
         }
+        EmitDeferredStaticInits();
         foreach (CSharpTypeMetadata meta in _metadata)
         {
             if (meta.Kind == "enum") continue;
@@ -256,22 +270,30 @@ internal sealed class CSharpEmitter
 
     private string EmitEnumStaticInvocation(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
     {
-        if (method.TypeArguments.Length == 0)
+        ITypeSymbol? enumType = null;
+        int valueOffset = 0;
+        if (method.TypeArguments.Length > 0)
         {
-            throw new CompileException($"Unsupported non-generic Enum.{method.Name} at line {GetLine(invocation)}; use Enum.{method.Name}<TEnum>(...).");
+            enumType = method.TypeArguments[0];
         }
-        ITypeSymbol enumType = method.TypeArguments[0];
+        else if (args.Count > 0 && args[0] is TypeOfExpressionSyntax typeOf)
+        {
+            // Non-generic Enum.Parse/IsDefined/GetName/IsDefined(typeof(TEnum), ...) overloads.
+            enumType = _ctx.Model(typeOf).GetTypeInfo(typeOf.Type).Type;
+            valueOffset = 1;
+        }
         if (enumType is not INamedTypeSymbol namedEnum || namedEnum.TypeKind != TypeKind.Enum || !_ctx.IsSourceType(namedEnum))
         {
-            throw new CompileException($"Unsupported enum type '{enumType.ToDisplayString()}' in Enum.{method.Name} at line {GetLine(invocation)}; only enums declared in the compiled sources are supported.");
+            throw new CompileException($"Unsupported enum type '{enumType?.ToDisplayString() ?? "unknown"}' in Enum.{method.Name} at line {GetLine(invocation)}; only enums declared in the compiled sources are supported (pass typeof(EnumType) or use the generic overload).");
         }
         string enumJs = _ctx.JsName(namedEnum);
-        string Arg(int i) => EmitExpression(args[i]);
+        string Arg(int i) => EmitExpression(args[valueOffset + i]);
+        int valueCount = args.Count - valueOffset;
         switch (method.Name)
         {
             case "Parse":
-                if (args.Count < 1) throw Unsupported(invocation, "Enum.Parse requires a value.");
-                return args.Count >= 2
+                if (valueCount < 1) throw Unsupported(invocation, "Enum.Parse requires a value.");
+                return valueCount >= 2
                     ? $"__cs.enumParse({enumJs}, {Arg(0)}, {Arg(1)})"
                     : $"__cs.enumParse({enumJs}, {Arg(0)})";
             case "GetNames":
@@ -279,10 +301,10 @@ internal sealed class CSharpEmitter
             case "GetValues":
                 return $"__cs.enumValues({enumJs})";
             case "IsDefined":
-                if (args.Count < 1) throw Unsupported(invocation, "Enum.IsDefined requires a value.");
+                if (valueCount < 1) throw Unsupported(invocation, "Enum.IsDefined requires a value.");
                 return $"__cs.enumIsDefined({enumJs}, {Arg(0)})";
             case "GetName":
-                if (args.Count < 1) throw Unsupported(invocation, "Enum.GetName requires a value.");
+                if (valueCount < 1) throw Unsupported(invocation, "Enum.GetName requires a value.");
                 return $"__cs.enumName({enumJs}, {Arg(0)})";
             default:
                 throw new CompileException($"Unsupported BCL static member 'System.Enum.{method.Name}' at line {GetLine(invocation)}.");
@@ -543,13 +565,69 @@ internal sealed class CSharpEmitter
         _indent--;
         Line("}");
 
+        var group = new DeferredStaticInit
+        {
+            OwnerJs = jsName,
+            Order = _deferredStaticInits.Count,
+        };
         foreach (var init in staticInits)
         {
             string expr = init.IsConst
                 ? ConstantLiteral(init.ConstValue, init.Type)
                 : init.Init != null ? EmitExpression(init.Init) : DefaultForType(init.Type);
-            Line($"{init.Target} = {expr};");
+            if (init.IsConst)
+            {
+                group.DirectAssignments.Add((init.Target, expr));
+            }
+            else
+            {
+                string name = init.Target[(init.Target.LastIndexOf('.') + 1)..];
+                group.LazyInits.Add((init.Target, name, expr, DefaultForType(init.Type)));
+            }
         }
+        if (group.DirectAssignments.Count > 0 || group.LazyInits.Count > 0) _deferredStaticInits.Add(group);
+    }
+
+    /// <summary>
+    /// Emits static field/property initialization after all classes have been declared so that
+    /// source file order can never leave a class in the JavaScript temporal dead zone.
+    /// Compile-time constants are assigned directly; all other static fields use lazy accessors and
+    /// an idempotent initializer triggered on first static field/method access, which preserves C#
+    /// initialization order even across transitive cross-type static calls.
+    /// </summary>
+    private void EmitDeferredStaticInits()
+    {
+        if (_deferredStaticInits.Count == 0) return;
+        foreach (DeferredStaticInit init in _deferredStaticInits.OrderBy(i => i.Order))
+        {
+            foreach ((string target, string expr) in init.DirectAssignments)
+            {
+                _sb.Append(target).Append(" = ").Append(expr).AppendLine(";");
+            }
+            if (init.LazyInits.Count == 0) continue;
+            string owner = init.OwnerJs;
+            _sb.Append("Object.defineProperty(").Append(owner).Append(", \"__awa2wxStatic\", { value: { ");
+            _sb.Append(string.Join(", ", init.LazyInits.Select(f => $"{f.Name}: {f.Default}")));
+            _sb.AppendLine(" } });");
+            _sb.Append("Object.defineProperty(").Append(owner).AppendLine(", \"__awa2wxStaticReady\", { value: false, writable: true });");
+            _sb.Append("Object.defineProperty(").Append(owner).AppendLine(", \"__awa2wxInitStatic\", { value: function () {");
+            _sb.Append("  if (").Append(owner).AppendLine(".__awa2wxStaticReady) return;");
+            _sb.Append("  ").Append(owner).AppendLine(".__awa2wxStaticReady = true;");
+            foreach ((string target, _, string expr, _) in init.LazyInits)
+            {
+                _sb.Append("  ").Append(target).Append(" = ").Append(expr).AppendLine(";");
+            }
+            _sb.AppendLine("} });");
+            foreach ((_, string name, _, _) in init.LazyInits)
+            {
+                _sb.Append("Object.defineProperty(").Append(owner).Append(", ").Append(JsonSerializer.Serialize(name)).AppendLine(", {");
+                _sb.AppendLine("  enumerable: true, configurable: true,");
+                _sb.Append("  get: function () { __cs.ensureStatic(").Append(owner).Append("); return ").Append(owner).Append(".__awa2wxStatic.").Append(name).AppendLine("; },");
+                _sb.Append("  set: function (value) { ").Append(owner).Append(".__awa2wxStatic.").Append(name).AppendLine(" = value; }");
+                _sb.AppendLine("});");
+            }
+        }
+        _sb.AppendLine();
     }
 
     private static List<INamedTypeSymbol> GetBaseChain(INamedTypeSymbol type)
@@ -696,6 +774,7 @@ internal sealed class CSharpEmitter
             {
                 Line($"{(isStatic ? "static " : string.Empty)}get {name}() {{");
                 _indent++;
+                if (isStatic) Line($"__cs.ensureStatic({_ctx.JsName(_currentType!)});");
                 Line("return " + EmitExpression(prop.ExpressionBody.Expression) + ";");
                 _indent--;
                 Line("}");
@@ -718,6 +797,7 @@ internal sealed class CSharpEmitter
                 }
                 Line($"{(isStatic ? "static " : string.Empty)}{keyword} {name}({(keyword == "set" ? "value" : string.Empty)}) {{");
                 _indent++;
+                if (isStatic) Line($"__cs.ensureStatic({_ctx.JsName(_currentType!)});");
                 if (accessor.Body != null)
                 {
                     EmitStatementList(accessor.Body.Statements);
@@ -753,6 +833,7 @@ internal sealed class CSharpEmitter
             string paramList = EmitParameterList(method.ParameterList, model, outParams, allowOut: true, method);
             Line($"{(isStatic ? "static " : string.Empty)}{(isAsync ? "async " : string.Empty)}{name}({paramList}) {{");
             _indent++;
+            if (isStatic) Line($"__cs.ensureStatic({_ctx.JsName(_currentType!)});");
             _outParamScopes.Add(outParams);
             try
             {
@@ -828,6 +909,14 @@ internal sealed class CSharpEmitter
             CollectHoistedOutDeclarations(forEachVar.Statement, into);
             return;
         }
+        if (node is IsPatternExpressionSyntax isPattern)
+        {
+            // Pattern variables are scoped to the enclosing block; hoist `let x = default;`
+            // and let EmitIsPattern assign them conditionally when the pattern matches.
+            CollectPatternDesignations(isPattern.Pattern, into);
+            CollectHoistedOutDeclarations(isPattern.Expression, into);
+            return;
+        }
         if (node is DeclarationExpressionSyntax decl)
         {
             if (decl.Designation is SingleVariableDesignationSyntax single)
@@ -872,6 +961,179 @@ internal sealed class CSharpEmitter
         else if (designation is ParenthesizedVariableDesignationSyntax pvd)
         {
             foreach (VariableDesignationSyntax v in pvd.Variables) CollectDeconstructionVariables(v, into);
+        }
+    }
+
+    private void CollectPatternDesignations(PatternSyntax pattern, List<(string Name, string Default)> into)
+    {
+        void AddDesignation(VariableDesignationSyntax? designation)
+        {
+            if (designation is not SingleVariableDesignationSyntax single) return;
+            _hoistedPatternDesignations.Add(designation);
+            string name = JsNames.Identifier(single.Identifier.Text);
+            if (into.Any(h => h.Name == name)) return;
+            SemanticModel model = _ctx.Model(single);
+            ITypeSymbol? type = (model.GetDeclaredSymbol(single) as ILocalSymbol)?.Type
+                ?? (model.GetSymbolInfo(single).Symbol as ILocalSymbol)?.Type;
+            into.Add((name, DefaultForType(type)));
+        }
+
+        switch (pattern)
+        {
+            case DeclarationPatternSyntax declaration:
+                AddDesignation(declaration.Designation);
+                break;
+            case VarPatternSyntax varPattern:
+                AddDesignation(varPattern.Designation);
+                break;
+            case RecursivePatternSyntax recursive:
+                if (recursive.Designation != null) AddDesignation(recursive.Designation);
+                if (recursive.PositionalPatternClause != null)
+                {
+                    foreach (SubpatternSyntax sub in recursive.PositionalPatternClause.Subpatterns) CollectPatternDesignations(sub.Pattern, into);
+                }
+                if (recursive.PropertyPatternClause != null)
+                {
+                    foreach (SubpatternSyntax sub in recursive.PropertyPatternClause.Subpatterns) CollectPatternDesignations(sub.Pattern, into);
+                }
+                break;
+            case UnaryPatternSyntax unary:
+                CollectPatternDesignations(unary.Pattern, into);
+                break;
+            case BinaryPatternSyntax binary:
+                CollectPatternDesignations(binary.Left, into);
+                CollectPatternDesignations(binary.Right, into);
+                break;
+            case ParenthesizedPatternSyntax paren:
+                CollectPatternDesignations(paren.Pattern, into);
+                break;
+        }
+    }
+
+    private static bool PatternHasDesignations(PatternSyntax pattern)
+    {
+        return pattern switch
+        {
+            DeclarationPatternSyntax { Designation: SingleVariableDesignationSyntax } => true,
+            VarPatternSyntax { Designation: SingleVariableDesignationSyntax } => true,
+            RecursivePatternSyntax recursive => recursive.Designation is SingleVariableDesignationSyntax
+                || (recursive.PositionalPatternClause?.Subpatterns.Any(s => PatternHasDesignations(s.Pattern)) ?? false)
+                || (recursive.PropertyPatternClause?.Subpatterns.Any(s => PatternHasDesignations(s.Pattern)) ?? false),
+            UnaryPatternSyntax unary => PatternHasDesignations(unary.Pattern),
+            BinaryPatternSyntax binary => PatternHasDesignations(binary.Left) || PatternHasDesignations(binary.Right),
+            ParenthesizedPatternSyntax paren => PatternHasDesignations(paren.Pattern),
+            _ => false,
+        };
+    }
+
+    private void CollectPatternDesignationNodes(PatternSyntax pattern, List<SingleVariableDesignationSyntax> into)
+    {
+        switch (pattern)
+        {
+            case DeclarationPatternSyntax declaration:
+                if (declaration.Designation is SingleVariableDesignationSyntax d1) into.Add(d1);
+                break;
+            case VarPatternSyntax varPattern:
+                if (varPattern.Designation is SingleVariableDesignationSyntax d2) into.Add(d2);
+                break;
+            case RecursivePatternSyntax recursive:
+                if (recursive.Designation is SingleVariableDesignationSyntax d3) into.Add(d3);
+                if (recursive.PositionalPatternClause != null)
+                {
+                    foreach (SubpatternSyntax sub in recursive.PositionalPatternClause.Subpatterns) CollectPatternDesignationNodes(sub.Pattern, into);
+                }
+                if (recursive.PropertyPatternClause != null)
+                {
+                    foreach (SubpatternSyntax sub in recursive.PropertyPatternClause.Subpatterns) CollectPatternDesignationNodes(sub.Pattern, into);
+                }
+                break;
+            case UnaryPatternSyntax unary:
+                CollectPatternDesignationNodes(unary.Pattern, into);
+                break;
+            case BinaryPatternSyntax binary:
+                CollectPatternDesignationNodes(binary.Left, into);
+                CollectPatternDesignationNodes(binary.Right, into);
+                break;
+            case ParenthesizedPatternSyntax paren:
+                CollectPatternDesignationNodes(paren.Pattern, into);
+                break;
+        }
+    }
+
+    /// <summary>Builds a pattern condition that performs pattern-variable assignments inline (guarded by the subpattern that binds them).</summary>
+    private string BuildPatternWithAssignments(PatternSyntax pattern, string valueExpr)
+    {
+        static string AssignName(VariableDesignationSyntax? designation)
+        {
+            if (designation is SingleVariableDesignationSyntax single) return JsNames.Identifier(single.Identifier.Text);
+            return string.Empty;
+        }
+
+        switch (pattern)
+        {
+            case DiscardPatternSyntax:
+                return "true";
+            case ConstantPatternSyntax constant:
+                return $"({valueExpr} === {EmitExpression(constant.Expression)})";
+            case RelationalPatternSyntax relational:
+                return $"({valueExpr} {SyntaxFacts.GetText(relational.OperatorToken.Kind())} {EmitExpression(relational.Expression)})";
+            case VarPatternSyntax varPattern:
+            {
+                string name = AssignName(varPattern.Designation);
+                return name.Length == 0 ? "true" : $"(({name} = {valueExpr}), true)";
+            }
+            case DeclarationPatternSyntax declaration:
+            {
+                string check = TypeCheck(declaration.Type, valueExpr);
+                string name = AssignName(declaration.Designation);
+                return name.Length == 0 ? check : $"({check} && (({name} = {valueExpr}), true))";
+            }
+            case TypePatternSyntax typePattern:
+                return TypeCheck(typePattern.Type, valueExpr);
+            case UnaryPatternSyntax unary when unary.IsKind(SyntaxKind.NotPattern):
+                return $"(!({BuildPatternWithAssignments(unary.Pattern, valueExpr)}))";
+            case BinaryPatternSyntax binary:
+            {
+                string left = BuildPatternWithAssignments(binary.Left, valueExpr);
+                string right = BuildPatternWithAssignments(binary.Right, valueExpr);
+                return "(" + left + (binary.IsKind(SyntaxKind.AndPattern) ? " && " : " || ") + right + ")";
+            }
+            case ParenthesizedPatternSyntax paren:
+                return "(" + BuildPatternWithAssignments(paren.Pattern, valueExpr) + ")";
+            case RecursivePatternSyntax recursive:
+            {
+                var parts = new List<string>();
+                if (recursive.Type != null) parts.Add(TypeCheck(recursive.Type, valueExpr));
+                else parts.Add($"({valueExpr} !== null && {valueExpr} !== undefined)");
+                if (recursive.PositionalPatternClause != null)
+                {
+                    for (int i = 0; i < recursive.PositionalPatternClause.Subpatterns.Count; i++)
+                    {
+                        parts.Add(BuildPatternWithAssignments(recursive.PositionalPatternClause.Subpatterns[i].Pattern, valueExpr + "[" + i + "]"));
+                    }
+                }
+                if (recursive.PropertyPatternClause != null)
+                {
+                    foreach (SubpatternSyntax subpattern in recursive.PropertyPatternClause.Subpatterns)
+                    {
+                        string? memberName = subpattern.NameColon?.Name.Identifier.Text;
+                        if (memberName == null && subpattern.ExpressionColon?.Expression is IdentifierNameSyntax exprId) memberName = exprId.Identifier.Text;
+                        if (memberName == null) throw Unsupported(subpattern, "Only simple property patterns are supported.");
+                        string memberAccess = memberName switch
+                        {
+                            "Length" => valueExpr + ".length",
+                            "Count" => "__cs.size(" + valueExpr + ")",
+                            _ => valueExpr + "." + JsNames.Identifier(memberName),
+                        };
+                        parts.Add(BuildPatternWithAssignments(subpattern.Pattern, memberAccess));
+                    }
+                }
+                string condition = "(" + string.Join(" && ", parts) + ")";
+                string name = AssignName(recursive.Designation);
+                return name.Length == 0 ? condition : $"({condition} && (({name} = {valueExpr}), true))";
+            }
+            default:
+                throw Unsupported(pattern, $"Pattern '{pattern.Kind()}' is not supported yet.");
         }
     }
 
@@ -973,24 +1235,89 @@ internal sealed class CSharpEmitter
                 }
                 break;
             case TryStatementSyntax tryStmt:
-                if (tryStmt.Catches.Count > 1) throw Unsupported(tryStmt, "Multiple catch clauses are not supported yet.");
+                foreach (CatchClauseSyntax filterCheck in tryStmt.Catches)
+                {
+                    if (filterCheck.Filter != null) throw Unsupported(filterCheck, "Exception filters are not supported yet.");
+                }
                 Line("try {");
                 _indent++;
                 EmitStatementList(tryStmt.Block.Statements);
                 _indent--;
-                if (tryStmt.Catches.Count == 1)
+                if (tryStmt.Catches.Count > 0)
                 {
-                    CatchClauseSyntax c = tryStmt.Catches[0];
-                    if (c.Filter != null) throw Unsupported(c, "Exception filters are not supported yet.");
-                    string exName = c.Declaration != null && !string.IsNullOrWhiteSpace(c.Declaration.Identifier.Text)
-                        ? JsNames.Identifier(c.Declaration.Identifier.Text)
-                        : "$ex";
-                    Line($"}} catch ({exName}) {{");
+                    string catchExVar = "$ex" + (++_tempCounter);
+                    Line($"}} catch ({catchExVar}) {{");
                     _indent++;
-                    string? previousCatch = _currentCatchVariable;
-                    _currentCatchVariable = exName;
-                    EmitStatementList(c.Block.Statements);
-                    _currentCatchVariable = previousCatch;
+                    bool chainOpen = false;
+                    bool catchAllDone = false;
+                    foreach (CatchClauseSyntax c in tryStmt.Catches)
+                    {
+                        bool catchAll = true;
+                        string catchTypeName = "";
+                        if (c.Declaration != null)
+                        {
+                            ITypeSymbol? ct = _ctx.Model(c.Declaration.Type).GetTypeInfo(c.Declaration.Type).Type;
+                            string full = ct?.ToDisplayString() ?? c.Declaration.Type.ToString();
+                            catchAll = full is "System.Exception" or "System.SystemException" or "object" or "System.Object";
+                            catchTypeName = (ct as INamedTypeSymbol)?.Name ?? c.Declaration.Type.ToString();
+                        }
+                        if (catchAll)
+                        {
+                            if (chainOpen)
+                            {
+                                Line("else {");
+                                _indent++;
+                            }
+                        }
+                        else
+                        {
+                            string condition = $"__cs.isException({catchExVar}, {JsonSerializer.Serialize(catchTypeName)})";
+                            Line(chainOpen ? $"else if ({condition}) {{" : $"if ({condition}) {{");
+                            chainOpen = true;
+                            _indent++;
+                        }
+                        string exName = c.Declaration != null && !string.IsNullOrWhiteSpace(c.Declaration.Identifier.Text)
+                            ? JsNames.Identifier(c.Declaration.Identifier.Text)
+                            : catchExVar;
+                        if (exName != catchExVar)
+                        {
+                            Line($"let {exName} = {catchExVar};");
+                        }
+                        string? previousCatch = _currentCatchVariable;
+                        _currentCatchVariable = exName;
+                        EmitStatementList(c.Block.Statements);
+                        _currentCatchVariable = previousCatch;
+                        if (!catchAll)
+                        {
+                            _indent--;
+                            Line("}");
+                        }
+                        else
+                        {
+                            if (chainOpen)
+                            {
+                                _indent--;
+                                Line("}");
+                            }
+                            catchAllDone = true;
+                            break;
+                        }
+                    }
+                    if (!catchAllDone)
+                    {
+                        if (chainOpen)
+                        {
+                            Line("else {");
+                            _indent++;
+                            Line($"throw {catchExVar};");
+                            _indent--;
+                            Line("}");
+                        }
+                        else
+                        {
+                            Line($"throw {catchExVar};");
+                        }
+                    }
                     _indent--;
                 }
                 if (tryStmt.Finally != null)
@@ -1988,6 +2315,10 @@ internal sealed class CSharpEmitter
         if (method.Name == "Invalidate" && containingFull == "AwAUI.UI.Component")
         {
             return "__cs.invalidate(this)";
+        }
+        if (method.IsStatic && containing?.SpecialType == SpecialType.System_Object && method.Name == "ReferenceEquals" && args.Count == 2)
+        {
+            return $"({EmitExpression(args[0])} === {EmitExpression(args[1])})";
         }
         if (containingFull == "System.Threading.Tasks.Task")
         {
@@ -3298,6 +3629,11 @@ internal sealed class CSharpEmitter
     private string EmitBinary(BinaryExpressionSyntax binary)
     {
         SyntaxKind kind = binary.Kind();
+        if (kind == SyntaxKind.AsExpression)
+        {
+            // Type erasure: `value as T` yields the value (null stays null). Documented subset behavior.
+            return EmitExpression(binary.Left);
+        }
         SemanticModel model = _ctx.Model(binary);
         ITypeSymbol? leftType = model.GetTypeInfo(binary.Left).Type;
         ITypeSymbol? rightType = model.GetTypeInfo(binary.Right).Type;
@@ -4316,9 +4652,22 @@ internal sealed class CSharpEmitter
                 ExpressionSyntax argExpr = ArgAt(0);
                 ITypeSymbol? argType = _syntheticExprs.ContainsKey(argExpr) ? null : _ctx.Model(argExpr).GetTypeInfo(argExpr).Type;
                 string arg = EmitExpression(argExpr);
-                if (initializer != null && initializer.Expressions.Count > 0) throw Unsupported(node, "Combining List constructor arguments and collection initializer is not supported yet.");
-                if (argType != null && IsIntegral(argType)) return "new __cs.List()";
-                return $"new __cs.List(__cs.linq.toArray({arg}))";
+                string baseList = argType != null && IsIntegral(argType)
+                    ? "new __cs.List()"
+                    : $"new __cs.List(__cs.linq.toArray({arg}))";
+                if (initializer != null && initializer.Expressions.Count > 0)
+                {
+                    var extra = new List<string>();
+                    foreach (ExpressionSyntax item in initializer.Expressions)
+                    {
+                        if (item is InitializerExpressionSyntax complex) extra.AddRange(complex.Expressions.Select(EmitExpression));
+                        else extra.Add(EmitExpression(item));
+                    }
+                    string temp = "$l" + (++_tempCounter);
+                    string adds = string.Concat(extra.Select(x => $"{temp}.Add({x});"));
+                    return $"(({temp}) => {{ {adds} return {temp}; }})({baseList})";
+                }
+                return baseList;
             }
             if (initializer != null)
             {
@@ -4463,7 +4812,9 @@ internal sealed class CSharpEmitter
         }
         if (!_ctx.IsSourceType(named) && IsExceptionType(named))
         {
-            return $"new Error({CtorArgsText()})";
+            string errorArgs = CtorArgsText();
+            string typeName = JsonSerializer.Serialize(named.Name);
+            return errorArgs.Length == 0 ? $"__cs.error({typeName})" : $"__cs.error({typeName}, {errorArgs})";
         }
         if (!_ctx.IsSourceType(named) && named.TypeKind == TypeKind.Class && named.SpecialType != SpecialType.System_Object)
         {
@@ -4742,15 +5093,27 @@ internal sealed class CSharpEmitter
     private string EmitIsPattern(IsPatternExpressionSyntax isPattern)
     {
         string expr = EmitExpression(isPattern.Expression);
+        if (PatternHasDesignations(isPattern.Pattern))
+        {
+            var nodes = new List<SingleVariableDesignationSyntax>();
+            CollectPatternDesignationNodes(isPattern.Pattern, nodes);
+            if (nodes.Any(d => !_hoistedPatternDesignations.Contains(d)))
+            {
+                throw Unsupported(isPattern, "Pattern variable declarations are only supported inside block-bodied statements (the block hoisting pass runs there).");
+            }
+            string temp = "$p" + (++_tempCounter);
+            string assigned = BuildPatternWithAssignments(isPattern.Pattern, temp);
+            return $"(({temp}) => {assigned})({expr})";
+        }
         var bindings = new List<(string Name, string Value)>();
         string condition = BuildPatternCondition(isPattern.Pattern, "$p", bindings);
         if (bindings.Count > 0)
         {
-            throw Unsupported(isPattern, "Pattern variable declarations in 'is' expressions are not supported yet; use a switch expression or a separate declaration.");
+            throw Unsupported(isPattern, "Pattern variable declarations in 'is' expressions are not supported here.");
         }
         if (isPattern.Pattern is ConstantPatternSyntax) return condition.Replace("$p", "(" + expr + ")");
-        string temp = "$p" + (++_tempCounter);
-        return $"(({temp}) => {condition.Replace("$p", temp)})({expr})";
+        string tempVar = "$p" + (++_tempCounter);
+        return $"(({tempVar}) => {condition.Replace("$p", tempVar)})({expr})";
     }
 
     private string EmitWithExpression(WithExpressionSyntax withExpr)

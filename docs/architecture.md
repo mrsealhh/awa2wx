@@ -36,7 +36,7 @@ src/Awa2Wx.Core/
   AwauiParser.cs      手写递归下降解析器（元素/属性/@if/@foreach/插值/注释）
   Expr.cs             表达式校验（黑名单 + 赋值检测）、事件参数切分
   WxmlEmitter.cs      AST → WXML；标签映射、span 降级、AppIcon、事件 dataset、wx:key 推导
-  CssTools.cs         顶层 CSS 规则解析、Token/共享规则/keyframes 抽取、page→body 预览转换
+  CssTools.cs         CSS 规则树解析、嵌套规则/`@media` 扁平化、Token/共享规则/keyframes 抽取、at-rule 诊断、page→body 预览转换
   IconLibrary.cs      CSS mask 图标集合（base64 SVG，40+ 图标）
   ProjectAudit.cs     .awaui 静态审计（元素/指令/事件/标签/class/C# 依赖信号/迁移提示）+ JSON 报告 DTO（analyze --json）
   Import/             `awa2wx import`：ProjectImporter 扫描/筛选/骨架生成/构建尝试，ImportReport 写出 IMPORT_REPORT.md + import-manifest.json
@@ -53,7 +53,7 @@ src/Awa2Wx.Cli/
 
 schema/awa2wx.schema.json   awa2wx.json JSON Schema（draft 2020-12），编辑器校验/补全
 
-tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS（v0.9 语法/BCL 对齐 + v0.10 out/元组/State shim）、模板 lowering（M3）、BCL/out/JSON/Guid/HashSet/Enum/DateTimeOffset/DateOnly/Sorted*、Chart、组件（M3）、真实 AwaLens.Core 逻辑 parity、原生 WXML 容器标签（PR #12）、capabilities、配置 DX、import 与端到端构建测试（162 个）
+tests/Awa2Wx.Tests/   解析、生成、CSS/表达式（含 v0.12 嵌套 CSS 与 `@media`）、C#→JS（v0.9 语法/BCL 对齐 + v0.10 out/元组/State shim）、模板 lowering（M3）、BCL/out/JSON/Guid/HashSet/Enum/DateTimeOffset/DateOnly/Sorted*、Chart、组件（M3）、真实 AwaLens.Core 逻辑 parity、原生 WXML 容器标签（PR #12）、capabilities、配置 DX、import 与端到端构建测试（171 个）
 
 samples/awalens-mini/
   awa2wx.json
@@ -94,8 +94,9 @@ samples/awalens-mini/
 
 ### 3.5 CSS 抽取
 
-- `CssTools` 逐字符扫描顶层规则（处理字符串、括号、注释），不依赖第三方 CSS 解析器；它只关心顶层 `规则 { ... }` 与 at-rule 块，不支持嵌套选择器展开（v0.1 限制）。
-- Token 规则（所有声明都是 CSS 自定义属性的顶层规则，如 `:root` / `.lens-root` / `.root.dark`）单独抽取到 `app.wxss`，`:root` 改写为 `page`；共享规则按 class 命中过滤；`@keyframes` 按动画名引用保留。
+- `CssTools` 递归解析 CSS 规则树（逐字符扫描并处理字符串、括号、注释），不依赖第三方 CSS 解析器；支持任意深度嵌套样式规则、嵌套/顶层 `@media`，再扁平化为标准 WXSS 选择器（`&` 展开、多选择器笛卡尔积、嵌套 `@media` 声明归属外层选择器）。`@keyframes` 保持原始文本。
+- Token 规则（所有直接声明都是 CSS 自定义属性的顶层规则，如 `:root` / `.lens-root` / `.root.dark`）单独抽取到 `app.wxss`，`:root` 改写为 `page`；共享规则（含扁平化后的嵌套规则与 `@media` 内规则）按 class 命中过滤，媒体块无命中规则则整体丢弃；`@keyframes` 按保留规则（含媒体块内规则）的动画名引用保留并提升输出。
+- 不支持的 at-rule（`@import`/`@theme`/`@supports`/`@layer`/`@container` 等）安全跳过并记录 `CssAnalysis.Diagnostics`（`css-unsupported-at-rule`），构建报告 `REPORT.md` 输出 `## CSS diagnostics` 章节，不静默丢失。
 - 为什么不直接复制整份 `app.css`：AwAUI 样式表包含 Tailwind 指令、桌面布局、hover/scrollbar、媒体查询等，直接给 WXSS 会引入无关体积与行为差异；按可达 class 抽取让设计系统可复用且体积可控。
 
 ### 3.6 预览器
@@ -158,7 +159,7 @@ CSharpEmitter（限制子集）
 | 语法/语义前端 | `AwauiParser` / `Expr` | 将 `.awaui` 模板表达式也交给 Roslyn 语义模型（当前模板表达式仍为 JS 兼容子集） |
 | C# → JS | `CSharp/CSharpTranspiler.cs` / `CSharpEmitter.cs` | 扩展 BCL、`async/await`、WX API 桥、泛型/接口/重载支持 |
 | 组件/模板复用 | `Awa2WxCompiler.DiscoverComponents` / `WxmlEmitter` 组件注册表 / `Templates/ComponentEventLowering.cs` / `csharp-runtime.js createComponent` / `wxml-shim.js` 组件实例运行时 | M2 自定义组件已完成（props/事件/slot+children/事件 lambda 包装/有状态预览）；活对象 ref prop、组件 CSS 动态 class、真实小程序多实例隔离待后续 |
-| CSS 处理 | `CssTools.Analyze` | 支持嵌套规则、`@media`、`rpx` 转换、CSS 兼容诊断 |
+| CSS 处理 | `CssTools.Analyze` | 嵌套规则与 `@media` 已完成（v0.12，Issue #4）；`rpx` 转换、更多 CSS 兼容诊断待做 |
 | 数据与样式推断 | `Awa2WxCompiler` | 自动从 C# 源码/运行时数据推导动态 class，去掉手工 `extraClasses` |
 | 多页与预览 | `Awa2WxCompiler` | 每页独立 preview；共享 layout/app 级样式 |
 | 自绘/Gesture | 新增 `Awa2Wx.Canvas` 层 | Canvas 2D 桥、DisplayList 序列化、WXS 手势 |

@@ -1,9 +1,9 @@
 # awa2wx
 
 > AwAUI `.awaui` + C# (restricted subset) -> WeChat Mini Program (WXML/WXSS/JS/JSON), with local preview/build report/Node tests.
-> Current version: v0.9.0. Goal: write C# once and compile it to run in WeChat Mini Program.
+> Current version: v0.10.0. Goal: write C# once and compile it to run in WeChat Mini Program.
 
-## Capabilities (v0.9.0)
+## Capabilities (v0.10.0)
 - `.awaui` markup subset -> WXML/WXSS (elements, `@if`/`@foreach`/`@for`/`@while`/`@switch`, inline `@{ ... }` blocks, events, `<AppIcon>`, `<Chart>`, `<slot>`).
 - `@code { ... }` blocks in `.awaui` compile as partial C# components (with `#line` diagnostics, `[State] _field` property wrappers, nested type flattening, `AwAUI.UI.Component` lifecycle, `Invalidate()`).
 - C# template expressions lowering for `@code` pages / `"csharpTemplates": true`: top-level expressions + `@if` pattern binders (single-eval cache), nested `@foreach`/`@for`/`@while` wrappers, `@switch` -> `wx:if/elif/else`, inline `@{ ... }` blocks (top-level/branch/loop, lazy branch execution, `__tplRefresh`), block/input/async event lambdas, loop member-object calls.
@@ -32,7 +32,7 @@
 - Roadmap: https://github.com/mrsealhh/awa2wx/blob/main/docs/roadmap.md
 
 ## Key commands
-- Verify everything (142 tests + 7 samples + Node regressions): `./scripts/verify.ps1` (Windows) or `sh scripts/verify.sh`
+- Verify everything (149 tests + 8 samples + Node regressions): `./scripts/verify.ps1` (Windows) or `sh scripts/verify.sh`
 - Build sample: `dotnet run --project src/Awa2Wx.Cli -- build samples/notes-mini --out artifacts/notes` (`--strict` rejects config warnings)
 - Analyze markup: `dotnet run --project src/Awa2Wx.Cli -- analyze --json page.awaui`
 - Inspect config: `dotnet run --project src/Awa2Wx.Cli -- inspect samples/awalens-mini --json`
@@ -46,6 +46,8 @@
 - `samples/chart-mini` — `<Chart>` bar/line/pie Canvas 2D charts.
 - `samples/component-mini` — auto-discovered custom components + slots/children + event lambdas + stateful preview + `usingComponents`.
 - `samples/pigdesk-mini` — full PigDesk port: one C# template-driven page + 46 SVG assets (`assets` config) + full-flow `verify.js`.
+- `samples/awalens-logic-mini` — real copied AwaLens.Core MIT logic (11 unmodified upstream files) compiled to JS, with 32 view members x 6 scenarios `.NET` parity (`expected.json`, 0 diff), pivot/insights/time-series + `<Chart>`.
+- v0.10 language/components: user-defined ``out`` params, tuples/deconstruction (``var (a,b)``/swap/``foreach (var (k,v) in dict)``), ``AwAUI.UI.State<T>``/``Reactive.Batch``/``PreferencesStore`` shims; custom components M3 (per-instance C# state, async/typed event lambdas + inferred detail types, slot fallback, dynamic-class CSS heuristic).
 - `samples/todo-mini` — minimal C# component; `samples/hello-mini` — minimal JS starter.
 
 ## Hard boundaries

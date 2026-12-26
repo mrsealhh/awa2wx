@@ -1,8 +1,13 @@
 # 路线图
 
-## v0.10.0 — 自定义组件 M3 + out 参数/元组/State shim（当前版本）
+## v0.10.0 — 自定义组件 M3 + out 参数/元组/State shim + 真实 AwaLens.Core 逻辑样本（当前版本）
 
-主题：让自定义组件在真实小程序里具备独立实例状态与更强事件能力；补齐真实 `AwaLens.Core` 逻辑依赖的 `out` 参数/元组/解构和最小 AwAUI `State<T>`/`Reactive.Batch`/`PreferencesStore` 兼容层。
+主题：让自定义组件在真实小程序里具备独立实例状态与更强事件能力；补齐真实 `AwaLens.Core` 逻辑依赖的 `out` 参数/元组/解构和最小 `State<T>`/`Reactive.Batch`/`PreferencesStore` 兼容层；用真实上游逻辑与 .NET parity 验证编译器。
+
+### 真实 AwaLens.Core 逻辑样本
+- [x] **`samples/awalens-logic-mini`**：从 `awa-lens` commit `0744bff` 字节级零修改复制 11 个 MIT 逻辑源文件（`Contracts`/`TimeSeriesContracts`/`CellParsers`/`CsvParser`/`CsvImportImpl`/`LensTextImpl`/`DatasetBuilder`/`InsightsBuilder`/`QueryImpl`/`TimeSeriesImpl`/`TimeSeriesMathImpl`）；`AwaLensSamples.cs` 仅替换依赖反射/内嵌资源的 `SampleCatalog`（内嵌与上游一致的 `orders.csv`/`saas.csv`）；`LensLogicPage.cs` + `pages/Logic.awaui` 展示透视表/洞察/画像/区域过滤/3 个 `<Chart>`；`verify.js` 6 场景 × 32 视图成员与 .NET `expected.json` 全部一致（0 diff）
+- [x] **真实代码驱动的编译器/运行时修复**（带 `RealLogicSliceTests` 与 .NET parity）：交错数组 `new T[n][]`、BCL 目标类型 `new(...)`、`ArgumentNullException.ThrowIfNull`、`Math.Round(x, MidpointRounding)`、元素访问 `++`/`--`、字符串 `Trim` 字符集、日期时间值类型作为 `HashSet`/`Dictionary`/`SortedDictionary` 键、`List<T>.AsReadOnly()`、`DateTime.Ticks` 亚秒 128-tick 向下取整（跨日边界稳定）
+- [ ] 尚未复制：`SampleCatalog` 反射/嵌入资源加载、`Workbook*.cs`/`LensWorkbook.cs` 二进制 XLSX/XLS/CFB 解析（明确不自动迁移）；`samples/awalens-logic-mini` 尚未做 DevTools/真机验证
 
 ### 自定义组件 M3
 - [x] **真实小程序每实例 C# 状态隔离**：组件 JS 改为 `Component(__rt.createComponent(() => new __types["Ns.Component"]()))`；`createComponent` 接受工厂函数并按微信组件实例 `this`（`WeakMap`/列表映射）懒创建独立 C# 对象（props/data/observer/事件方法/`OnMount` 一次性标记/`triggerEvent` 全部按实例隔离）；仍兼容旧的 `createComponent(componentObject)` 共享对象形式

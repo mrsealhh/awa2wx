@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.10.0 — 2026-12-26
+
+主题：语言 `out` 参数/元组/解构与 AwAUI State shim、自定义组件 M3、以及真实 `AwaLens.Core` 逻辑编译与 .NET parity 样本。
+
+### Added
+
+- **真实 AwaLens 逻辑样本 `samples/awalens-logic-mini`**：
+  - 字节级零修改复制 `awa-lens`（commit `0744bff`，MIT）11 个逻辑源文件：`Contracts.cs`、`TimeSeriesContracts.cs`、`CellParsers.cs`、`CsvParser.cs`、`CsvImportImpl.cs`、`LensTextImpl.cs`、`DatasetBuilder.cs`、`InsightsBuilder.cs`、`QueryImpl.cs`、`TimeSeriesImpl.cs`、`TimeSeriesMathImpl.cs`；保留上游 LICENSE 与 `UPSTREAM.md`（SHA-256 记录）
+  - `AwaLensSamples.cs` 仅替换反射/内嵌资源的 `SampleCatalog`（内嵌与上游一致的 `orders.csv`/`saas.csv`）；`LensLogicPage.cs` + `Logic.awaui` 展示透视表、洞察/画像循环、区域过滤事件、3 个 `<Chart>`
+  - `verify.js` 驱动 6 个场景、对比 32 个视图成员与 .NET 生成的 `expected.json`：**0 diff**；真实路径覆盖 CSV 解析/引号/BOM、类型推断/画像/直方图/质量评分、洞察（缺失/重复/趋势/集中度/IQR 离群/相关性）、查询过滤与透视（Sum/Average/Count/Min/Max）、CSV/JSON 导出、时间序列构建/查询/同期对比/数学指标、LensText 格式化
+- **真实代码驱动的编译器/运行时修复**（`RealLogicSliceTests`）：
+  - 交错数组 `new T[n][]`、目标类型 `new(...)` 用于 BCL 类型、`ArgumentNullException.ThrowIfNull`、`Math.Round(x, MidpointRounding)`
+  - 元素访问 `++`/`--` 读改写、`string.Trim/TrimStart/TrimEnd` 字符集参数
+  - `DateTime`/`DateTimeOffset`/`DateOnly`/`TimeOnly`/`TimeSpan` 值类型作为 `HashSet`/`Dictionary`/`SortedDictionary` 键；`List<T>.AsReadOnly()` 活视图；`DateTime.Ticks` 亚秒按 128-tick 网格向下取整保证跨日边界
+- **用户自定义 `out` 参数**（`V010LanguageTests`）：方法/局部函数 out 参数回调槽实现；`out var`/`out existing`/`out _`/多 out/`if`/`&&`/`||`/循环条件/命名实参
+- **元组 / ValueTuple 与解构**：元组字面量与命名元素、`.ItemN`/命名访问、`(string Bg,string Fg)[]`/`List<(int,string)>`、`==`/`!=` 元素递归比较、`ValueTuple.Create`、`default((int,string))`；`var (a,b)`、`(int x,int y)`、`(a,b)=(b,a)` 交换、丢弃 `_`、嵌套解构、`foreach (var (k,v) in dict)`；JS 数组 + 非枚举别名，`toPlain`/JSON 为数组
+- **AwAUI 兼容 shim**：`AwAUI.UI.State<T>`（`Value/Peek/Set/Update`、目标类型 `new(v)`）、`AwAUI.UI.Reactive.Batch`（同步执行）、`AwAUI.Platform.PreferencesStore`（`__cs.prefs` 内存 + `wx.*StorageSync`/`localStorage`）
+- **自定义组件 M3**：
+  - 真实小程序每实例独立 C# 状态（`createComponent(() => new C#())` 工厂 + 实例映射；旧对象形式兼容）
+  - `async () => { await ... }` / `async () => Method()` / `(e) => ...` / `async (e) => ...` 组件事件 lambda；`ComponentEventDetailResolver` 从子组件 `TriggerEvent` payload 推断类型并生成强类型 `__evt_cN` 包装
+  - `<slot>fallback</slot>` 与命名 slot fallback；组件动态 class 字面量纳入 WXSS 抽取（启发式）
+  - `samples/component-mini` 升级 + `ComponentM3Tests`
+- **测试/文档**：149 个 xUnit + 8 个示例构建/Node 回归；README/AGENTS/llms/roadmap/architecture/csharp-subset/supported-subset/components/THIRD-PARTY-NOTICES 刷新
+
+### Notes
+
+- Release 资产仅上传安装包（`Awa2Wx.Core.0.10.0.nupkg`、`Awa2Wx.Cli.0.10.0.nupkg`），不附截图或额外资产。
+
 ## 0.9.0 — 2026-12-26
 
 主题：v0.8（模板 lowering M3、BCL M3、配置 Schema/CLI DX）+ v0.9（语言语法与 comparer/BCL 对齐、平台能力适配）合批发布。

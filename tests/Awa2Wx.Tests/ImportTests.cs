@@ -165,6 +165,18 @@ public sealed class ImportTests : IDisposable
         Assert.Contains("home", result.BuiltPageNames);
         Assert.Contains("about", result.BuiltPageNames);
 
+        // Simple importable project has no v0.13/v0.14 external-core, wheel or double-click gaps.
+        Assert.Equal(0, result.Features.OnDblClickEvents);
+        Assert.Equal(0, result.Features.OnWheelEvents);
+        Assert.Equal(0, result.Features.ExternalCoreReferences);
+        Assert.Empty(result.Features.ExternalCoreNamespaces);
+        Assert.Empty(result.ExternalCoreProjects);
+        Assert.DoesNotContain(result.Blockers, b => b.Id == "external-core-dependencies");
+        Assert.DoesNotContain(result.Blockers, b => b.Id == "onwheel-event");
+        Assert.Contains("按参数个数", report);
+        Assert.Contains("v0.13", report);
+        Assert.DoesNotContain("真实 AwaLens / LensStore 建议路径", report);
+
         // The emitted skeleton builds directly with the compiler (C# component + JS stub).
         string buildOut = Path.Combine(_tempDir, "build-out");
         BuildResult build = Awa2WxCompiler.Build(outDir, buildOut, previewOverride: false);
@@ -212,6 +224,11 @@ public sealed class ImportTests : IDisposable
         Assert.True(result.Features.StateGenericReferences > 0);
         Assert.True(result.Features.CustomTags.ContainsKey("FilterBar"));
         Assert.True(result.Features.CustomTags.ContainsKey("LineChart"));
+        Assert.Equal(1, result.Features.OnDblClickEvents);
+        Assert.Equal(1, result.Features.OnWheelEvents);
+        Assert.True(result.Features.ExternalCoreReferences >= 2);
+        Assert.Contains("AwaLens.Core", result.Features.ExternalCoreNamespaces);
+        Assert.Contains("src/AwaLens.Core", result.ExternalCoreProjects);
 
         string report = File.ReadAllText(result.ReportPath);
         Assert.Contains("@code", report);
@@ -223,6 +240,15 @@ public sealed class ImportTests : IDisposable
         Assert.Contains("Issue #11", report);
         Assert.Contains("自动构建尝试", report);
         Assert.Contains("LensStore", report);
+        Assert.Contains("samples/awalens-store-mini", report);
+        Assert.Contains("真实 AwaLens / LensStore 建议路径", report);
+        Assert.Contains("按参数个数", report);
+        Assert.Contains("__tpl_*", report);
+        Assert.Contains("嵌套引号", report);
+        Assert.Contains("@ondblclick", report);
+        Assert.Contains("@onwheel", report);
+        Assert.Contains("v0.14", report);
+        Assert.Contains("外部 Core 依赖", report);
 
         ImportedPage mainView = Assert.Single(result.Pages, p => p.SourcePath.EndsWith("MainView.awaui", StringComparison.Ordinal) || p.Name == "mainview");
         // Since v0.8 template lowering supports @for/@while/@switch, MainView now passes markup preflight
@@ -239,6 +265,10 @@ public sealed class ImportTests : IDisposable
         Assert.Contains(result.Blockers, b => b.Id == "template-csharp-expressions");
         Assert.Contains(result.Blockers, b => b.Id == "charts-canvas");
         Assert.Contains(result.Blockers, b => b.Id == "platform-services");
+        Assert.Contains(result.Blockers, b => b.Id == "onwheel-event" && b.Count == 1);
+        Assert.Contains(result.Blockers, b => b.Id == "external-core-dependencies" && b.Count >= 2);
+        Assert.Equal("partial", Assert.Single(result.Blockers, b => b.Id == "reactive-state-and-store").Status);
+        Assert.DoesNotContain(result.Blockers, b => b.Id == "ondblclick-event");
 
         // Build attempt is always recorded; failure must be reported, never hidden.
         Assert.True(result.BuildAttempted);
@@ -251,6 +281,123 @@ public sealed class ImportTests : IDisposable
         string manifest = File.ReadAllText(result.ManifestPath);
         Assert.Contains("\"attempted\": true", manifest);
         Assert.Contains("\"codeBlocks\"", manifest);
+        Assert.Contains("\"onDblClickEvents\": 1", manifest);
+        Assert.Contains("\"onWheelEvents\": 1", manifest);
+        Assert.Contains("\"externalCoreProjects\"", manifest);
+        Assert.Contains("src/AwaLens.Core", manifest);
+        Assert.Contains("\"externalCoreNamespaces\"", manifest);
+        Assert.Contains("\"external-core-dependencies\"", manifest);
+        Assert.Contains("\"onwheel-event\"", manifest);
+    }
+
+    [Fact]
+    public void Import_report_reflects_v013_v014_capabilities_and_blockers()
+    {
+        string src = Path.Combine(_tempDir, "awalens-synthetic");
+        Write(src, "src/AwaLens/AwaLens.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+        Write(src, "src/AwaLens/Styles/app.css", ":root { --paper: #ffffff; }\n.home { color: var(--paper); padding: 12px; }\n");
+        Write(src, "src/AwaLens/Components/FilterBar.awaui",
+            "<div class=\"filter-bar\">\n" +
+            "  <text>@Store.DraftColumn.Value</text>\n" +
+            "</div>\n" +
+            "@code {\n" +
+            "    public object Store { get; set; } = null!;\n" +
+            "}\n");
+        Write(src, "src/AwaLens/Pages/MainView.awaui",
+            "@namespace AwaLens.Pages\n" +
+            "<div class=\"@PickerClass(\"col\")\" @ondblclick=\"Store.TrendResetZoom\" @onwheel=\"OnTrendWheel\">\n" +
+            "  <FilterBar Store=\"Store\" />\n" +
+            "  <text class=\"count\">@Store.SavedViews.Value.Count</text>\n" +
+            "  <text class=\"fmt\">@(Rows.ToString(\"N0\", Invariant))</text>\n" +
+            "  <LineChart Data=\"TrendData\" />\n" +
+            "</div>\n" +
+            "@code {\n" +
+            "    public sealed class StoreModel\n" +
+            "    {\n" +
+            "        public int Count { get; set; }\n" +
+            "        public void TrendResetZoom() { }\n" +
+            "    }\n" +
+            "    public StoreModel Store { get; } = new StoreModel();\n" +
+            "    [State] int _hits;\n" +
+            "    int Rows => 10;\n" +
+            "    string PickerClass(string id) => id;\n" +
+            "    void OnTrendWheel() { }\n" +
+            "}\n");
+        Write(src, "src/AwaLens/LensStore.cs",
+            "using System;\n" +
+            "using AwAUI.UI;\n" +
+            "using AwaLens.Core;\n\n" +
+            "namespace AwaLens;\n\n" +
+            "public sealed partial class LensStore : IDisposable\n" +
+            "{\n" +
+            "    public State<int> PageIndex { get; } = new(0);\n" +
+            "    public void LoadSample(string id) { LoadSample(id, true); }\n" +
+            "    public void LoadSample(string id, bool announce) { }\n" +
+            "    public ChartSeries BuildSeries() => new ChartSeries();\n" +
+            "    public void Dispose() { }\n" +
+            "}\n");
+        Write(src, "src/AwaLens.Core/AwaLens.Core.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+        Write(src, "src/AwaLens.Core/Contracts.cs", "namespace AwaLens.Core;\npublic sealed class ChartSeries { }\n");
+
+        string outDir = Path.Combine(_tempDir, "awalens-synthetic-out");
+        ImportResult result = ProjectImporter.Import(src, outDir, "awalens-synthetic");
+
+        Assert.Equal(1, result.Features.OnDblClickEvents);
+        Assert.Equal(1, result.Features.OnWheelEvents);
+        Assert.True(result.Features.TemplateCSharpExpressions > 0);
+        Assert.True(result.Features.TemplateHelperCalls > 0);
+        Assert.True(result.Features.StoreReferences > 0);
+        Assert.True(result.Features.StateGenericReferences > 0);
+        Assert.True(result.Features.ChartReferences > 0);
+        Assert.True(result.Features.ExternalCoreReferences >= 1);
+        Assert.Contains("AwaLens.Core", result.Features.ExternalCoreNamespaces);
+        Assert.Contains("src/AwaLens.Core", result.ExternalCoreProjects);
+        Assert.True(result.Features.CustomTags.ContainsKey("FilterBar"));
+        Assert.True(result.Features.CustomTags.ContainsKey("LineChart"));
+        Assert.True(File.Exists(Path.Combine(outDir, "logic", "LensStore.cs")));
+        Assert.False(Directory.Exists(Path.Combine(outDir, "logic", "AwaLens.Core")));
+        Assert.Contains(result.SkippedFiles, s => s.Path.StartsWith("src/AwaLens.Core/", StringComparison.Ordinal));
+
+        Assert.False(result.BuildSucceeded);
+        Assert.False(string.IsNullOrWhiteSpace(result.BuildError));
+        Assert.Contains(result.Blockers, b => b.Id == "template-csharp-expressions" && b.Status == "partial");
+        Assert.Contains(result.Blockers, b => b.Id == "reactive-state-and-store" && b.Status == "partial");
+        Assert.Contains(result.Blockers, b => b.Id == "charts-canvas");
+        Assert.Contains(result.Blockers, b => b.Id == "custom-components");
+        Assert.Contains(result.Blockers, b => b.Id == "onwheel-event" && b.Count == 1);
+        Assert.Contains(result.Blockers, b => b.Id == "external-core-dependencies" && b.Count >= 1);
+        Assert.Contains(result.Blockers, b => b.Id == "build-failed");
+        Assert.DoesNotContain(result.Blockers, b => b.Id == "ondblclick-event");
+
+        string report = File.ReadAllText(result.ReportPath);
+        Assert.Contains("samples/awalens-store-mini", report);
+        Assert.Contains("真实 AwaLens / LensStore 建议路径", report);
+        Assert.Contains("FilterBar", report);
+        Assert.Contains("MainView", report);
+        Assert.Contains("Issue #13", report);
+        Assert.Contains("按参数个数", report);
+        Assert.Contains("LoadSample(string, bool)", report);
+        Assert.Contains("嵌套引号", report);
+        Assert.Contains("__tpl_*", report);
+        Assert.Contains("@ondblclick", report);
+        Assert.Contains("double-tap", report);
+        Assert.Contains("@onwheel", report);
+        Assert.Contains("WXML 没有滚轮事件", report);
+        Assert.Contains("内建 `<Chart>`", report);
+        Assert.Contains("StubWorkbook.cs", report);
+        Assert.Contains("LensStorePage.cs", report);
+        Assert.Contains("上游 Core", report);
+
+        string manifest = File.ReadAllText(result.ManifestPath);
+        Assert.Contains("\"schemaVersion\": 1", manifest);
+        Assert.Contains("\"onDblClickEvents\": 1", manifest);
+        Assert.Contains("\"onWheelEvents\": 1", manifest);
+        Assert.Contains("\"externalCoreReferences\"", manifest);
+        Assert.Contains("\"externalCoreNamespaces\"", manifest);
+        Assert.Contains("\"externalCoreProjects\"", manifest);
+        Assert.Contains("src/AwaLens.Core", manifest);
+        Assert.Contains("\"onwheel-event\"", manifest);
+        Assert.Contains("\"external-core-dependencies\"", manifest);
     }
 
     [Fact]

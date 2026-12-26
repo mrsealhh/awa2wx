@@ -1,0 +1,41 @@
+{
+  "name": "awalens-logic-mini",
+  "appId": "touristappid",
+  "preview": true,
+  "window": {
+    "navigationBarTitleText": "AwaLens.Core Logic",
+    "navigationBarBackgroundColor": "#f7f4ee",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f7f4ee",
+    "backgroundTextStyle": "light"
+  },
+  "csharp": {
+    "sources": [
+      "logic/AwaLens/Core/Contracts.cs",
+      "logic/AwaLens/Core/TimeSeriesContracts.cs",
+      "logic/AwaLens/Core/Internal/CellParsers.cs",
+      "logic/AwaLens/Core/Internal/CsvParser.cs",
+      "logic/AwaLens/Core/Internal/CsvImportImpl.cs",
+      "logic/AwaLens/Core/Internal/LensTextImpl.cs",
+      "logic/AwaLens/Core/Internal/DatasetBuilder.cs",
+      "logic/AwaLens/Core/Internal/QueryImpl.cs",
+      "logic/AwaLens/Core/Internal/InsightsBuilder.cs",
+      "logic/AwaLens/Core/Internal/TimeSeriesImpl.cs",
+      "logic/AwaLens/Core/Internal/TimeSeriesMathImpl.cs",
+      "logic/AwaLensSamples.cs",
+      "logic/LensLogicPage.cs"
+    ],
+    "output": "generated/csharp.js"
+  },
+  "pages": [
+    {
+      "name": "logic",
+      "title": "AwaLens.Core · real logic sample",
+      "markup": "pages/Logic.awaui",
+      "styleSheet": "styles/theme.css",
+      "pageWxss": "styles/page.wxss",
+      "extraClasses": ["chip active", "tone-Warning", "tone-Positive", "tone-Neutral"],
+      "component": "AwaLensLogic.LensLogicPage"
+    }
+  ]
+}

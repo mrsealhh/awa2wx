@@ -19,7 +19,16 @@
 - [x] **AwAUI 兼容 shim**：`AwAUI.UI.State<T>`（`new State<T>(v)`/目标类型 `new(v)`/`Value`/`Peek`/`Set`/`Update`，`toPlain` 取 `Value`）、`AwAUI.UI.Reactive.Batch`（同步执行无批合并）、`AwAUI.Platform.PreferencesStore`（`GetString/SetString` 等映射 `__cs.prefs` 同步内存 + `wx.getStorageSync/setStorageSync` / `localStorage`）
 - [x] **显式错误**：`ref`/`in` 参数、构造函数 `out` 参数、表达式体成员/表达式 Lambda 中的 `out var`/解构声明、自定义 `Deconstruct` 方法、8+ 元素元组、`params`+`out` 组合均抛带行号 `CompileException`
 - [x] **测试与文档**：新增 `tests/Awa2Wx.Tests/V010LanguageTests.cs`（Node 执行、.NET/JS 一致性、错误用例）；更新 `docs/csharp-subset.md`；真实 `AwaLens.Core` `CellParsers.cs` + `TimeSeriesMathImpl.cs` 冒烟编译通过
-- [ ] 剩余：ref/in 参数与 ref-return 传递、用户扩展方法（`this` 参数）、自定义 `Deconstruct`、元组按值复制语义/8+ 元素、`Range`/`Index` 值、集合/LINQ 自定义 `IComparer<T>`、AwAUI 细粒度响应式状态追踪与 `Computed`/`Inject`、`PreferencesStore.Changed` 事件（其余真实 AwaLens 文件仍可能受这些/其他 BCL 限制）
+
+### 真实 AwaLens.Core 逻辑示例（v0.10）
+- [x] **`samples/awalens-logic-mini`**：字节级复制上游 `AwaLens.Core`（MIT，commit `0744bff2ccee1da334dd51e5c79a1b310fc5b189`）11 个纯逻辑源码（`Contracts.cs`/`TimeSeriesContracts.cs`/`Internal/CellParsers.cs`/`CsvParser.cs`/`CsvImportImpl.cs`/`LensTextImpl.cs`/`DatasetBuilder.cs`/`InsightsBuilder.cs`/`QueryImpl.cs`/`TimeSeriesImpl.cs`/`TimeSeriesMathImpl.cs`，SHA-256 全部与上游一致、零改动；见 `logic/UPSTREAM.md` 与 `logic/AwaLens/LICENSE`）
+- [x] **最小 adapter**：仅 `logic/AwaLensSamples.cs` 替换依赖 `System.Reflection`/嵌入资源流的 `Internal/SampleCatalog.cs`（内嵌与上游逐字节一致的 `orders.csv` 620 行 / `saas.csv` 72 行，仍走真实 `CsvImportImpl`→`CsvParser`→`DatasetBuilder`）；`logic/LensLogicPage.cs` 仅调用公共 API，同一文件既被 awa2wx 编译也被 .NET 上游项目引用
+- [x] **真实管线**：CSV 解析（引号/分隔符/BOM/异常）→ 列类型推断/画像/直方图/质量评分 → 自动洞察（缺失+重复合并/趋势/集中度/IQR离群/相关性）→ 过滤/透视（Sum/Average/Count/Min/Max）/CSV+JSON 导出/建议 → 时间序列 TryBuild/Query/ComparePeriods/Normalize/Pearson/Overlap/Compare → `LensText` 格式化；页面含 3 个 `<Chart>`（透视柱状、列占比饼图、趋势折线）、嵌套透视表与区域筛选事件
+- [x] **编译器/运行时补齐**（均有 `tests/Awa2Wx.Tests/RealLogicSliceTests.cs` 覆盖）：交错数组创建 `new T[n][]`、目标类型 `new(...)` 映射 BCL 构造（`DateTime` 等）、`ArgumentNullException.ThrowIfNull`、`Math.Round(x, MidpointRounding)` / 3 参重载正确映射、数组/List 元素 `++/--` 读改写、`string.Trim/TrimStart/TrimEnd` 字符集、`HashSet/Dictionary/SortedDictionary` 的 `DateTime`/`DateTimeOffset`/`DateOnly`/`TimeOnly`/`TimeSpan` 值键、`List<T>.AsReadOnly()`、`DateTime.Ticks` 在 >2^53 时向下取整到 128-tick 网格避免边界上溢
+- [x] **.NET 上游 parity**：`expected.json` 由仓库外临时 harness 引用真实上游 `AwaLens.Core.csproj` 运行同一 `LensLogicPage.cs` 生成（6 场景 × 32 视图成员）；`verify.js` 通过 `Page` stub 执行生成页面、`deepStrictEqual` 全部成员、驱动 `data-evt` 区域筛选/聚合切换/样本切换，并验证导出类型、真实 `CsvParser.ParseTable` 分号/引号解析与 `<Chart>` Canvas 渲染
+- [x] 接入 `scripts/verify.ps1|sh`、CI（build + verify + `node --check` + artifact 上传）、README/AGENTS/`docs/csharp-subset.md`/`THIRD-PARTY-NOTICES.md`
+- [ ] 仍未做：`SampleCatalog` 的真实反射/嵌入资源加载、`Workbook*.cs` 与 `LensWorkbook.cs` 二进制 XLSX/XLS/CFB 解析、weather/live 示例数据内嵌、`Ticks` 超过 2^53 的精确大整数语义、`Math.Round` 十进制中点与 .NET 二进制中点完全一致的边界（如 `1.255`）
+- [ ] 剩余：ref/in 参数与 ref-return 传递、用户扩展方法（`this` 参数）、自定义 `Deconstruct`、元组按值复制语义/8+ 元素、`Range`/`Index` 值、集合/LINQ 自定义 `IComparer<T>`、AwAUI 细粒度响应式状态追踪与 `Computed`/`Inject`、`PreferencesStore.Changed` 事件（其余真实 AwaLens 文件仍可能受这些/Workbook/反射限制）
 
 ## v0.9.0 — 语言语法 + comparer/BCL 对齐 + 平台能力适配（上一版本）
 

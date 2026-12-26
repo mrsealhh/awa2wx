@@ -1,0 +1,143 @@
+<div class="root">
+    <div class="hero">
+        <text class="eyebrow">awa2wx v0.10 · real AwaLens.Core logic</text>
+        <div class="title">@SampleTitle</div>
+        <text class="summary">@SampleSubtitle · @SampleBadge</text>
+        <text class="desc">@SampleDescription</text>
+        <div class="summary-card">
+            <text class="metric">@RowSummary</text>
+            <text class="muted">@LastAction</text>
+        </div>
+    </div>
+
+    <div class="toolbar">
+        <div class="@(ActiveSample == 'orders' ? 'chip active' : 'chip')" @onclick="ShowOrders">orders</div>
+        <div class="@(ActiveSample == 'saas' ? 'chip active' : 'chip')" @onclick="ShowSaas">saas</div>
+        <div class="chip" @onclick="NextAggregate">聚合 · @ActiveAggregateLabel</div>
+        <div class="chip" @onclick="ClearFilter">清除筛选</div>
+    </div>
+
+    <div class="section">
+        <div class="section-title">区域筛选 · 当前 @ActiveRegion（来自列画像 Top 值）</div>
+        <div class="chips">
+            @foreach (var region in RegionOptions)
+            {
+                <div class="chip" @onclick="SelectRegion(region)">@region</div>
+            }
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-title">透视 · @Pivot.Title</div>
+        <Chart Data="@PivotChart" Height="200" Kind="bar" ShowLegend="false" />
+        <Chart Data="@ColumnChart" Height="200" Kind="pie" ShowLegend="true" />
+        <div class="pivot-table">
+            <div class="pivot-row head">
+                <div class="pivot-cell key">行 / 列</div>
+                @foreach (var col in Pivot.ColumnKeys)
+                {
+                    <div class="pivot-cell">@col</div>
+                }
+                <div class="pivot-cell total">合计</div>
+            </div>
+            @foreach (var row in Pivot.Rows)
+            {
+                <div class="pivot-row">
+                    <div class="pivot-cell key">@row.Key</div>
+                    @foreach (var cell in row.Cells)
+                    {
+                        <div class="pivot-cell">@cell</div>
+                    }
+                    <div class="pivot-cell total">@row.Total</div>
+                </div>
+            }
+            <div class="pivot-row foot">
+                <div class="pivot-cell key">合计 @Pivot.GrandTotal</div>
+                @foreach (var total in Pivot.ColumnTotals)
+                {
+                    <div class="pivot-cell">@total</div>
+                }
+                <div class="pivot-cell total">@Pivot.GrandTotal</div>
+            </div>
+        </div>
+        <text class="muted">@Pivot.Footer</text>
+    </div>
+
+    <div class="card">
+        <div class="card-title">时间序列 · @Trend.Title</div>
+        <text class="muted">@Trend.Grain</text>
+        <Chart Data="@TrendChart" Height="220" Kind="line" ShowLegend="true" />
+        @foreach (var stat in Trend.SeriesStats)
+        {
+            <text class="line">@stat</text>
+        }
+        <text class="line">@Trend.Similarity</text>
+        <text class="muted">@Trend.PeriodSummary</text>
+        <div class="tags">
+            @foreach (var label in Trend.Labels)
+            {
+                <text class="tag">@label</text>
+            }
+        </div>
+        <div class="tags">
+            @foreach (var norm in Trend.NormalizedFirst)
+            {
+                <text class="tag norm">@norm</text>
+            }
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-title">自动洞察 · InsightsBuilder (@InsightCards.Count 条)</div>
+        @foreach (var ins in InsightCards)
+        {
+            <div class="insight tone-@ins.Tone">
+                <div class="insight-head">
+                    <text class="insight-title">@ins.Title</text>
+                    <text class="tone">@ins.ToneLabel · @ins.Icon</text>
+                </div>
+                <text class="insight-detail">@ins.Detail</text>
+            </div>
+        }
+    </div>
+
+    <div class="card">
+        <div class="card-title">列画像 · DatasetBuilder / CellParsers (@ColumnCards.Count 列)</div>
+        @foreach (var col in ColumnCards)
+        {
+            <div class="col-card">
+                <div class="col-head">
+                    <text class="col-name">@col.Name</text>
+                    <text class="kind">@col.Kind</text>
+                </div>
+                <text class="muted">@col.Stats</text>
+                <text class="muted">@col.Range</text>
+                <text class="muted">Top: @col.Top</text>
+                <text class="flag">@col.Flags</text>
+                <div class="hist">
+                    @foreach (var bar in col.Histogram)
+                    {
+                        <div class="bar" style="height:@(bar * 22 + 2)px"></div>
+                    }
+                </div>
+            </div>
+        }
+    </div>
+
+    <div class="card">
+        <div class="card-title">CsvImport / QueryImpl / LensText 管线</div>
+        @foreach (var s in Suggestions)
+        {
+            <text class="line">@s</text>
+        }
+        <text class="line">@ImportSummary</text>
+        <text class="muted">空 CSV 异常：@ImportError</text>
+        <text class="muted">@TextSamples</text>
+        <text class="label">导出预览（ExportRowsCsv limit=3）</text>
+        <text class="code">@ExportPreview</text>
+        <text class="label">PivotToCsv</text>
+        <text class="code">@PivotCsv</text>
+    </div>
+
+    <div class="footer">真实复制自 AwaLens.Core（MIT）的未修改源码经 awa2wx 编译为 JS；期望输出由上游 AwaLens.Core 在 .NET 上运行生成。</div>
+</div>

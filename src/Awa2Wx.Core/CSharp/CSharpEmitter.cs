@@ -2071,7 +2071,29 @@ internal sealed class CSharpEmitter
 
         if (method.IsStatic)
         {
-            if (containingFull == "System.Math") return $"__cs.math.{method.Name}({ArgsText()})";
+            if (containingFull == "System.Math")
+            {
+                if (method.Name == "Round" && args.Count >= 1)
+                {
+                    // Overloads: Round(x) / Round(x, digits) / Round(x, mode) / Round(x, digits, mode).
+                    string valueArg = EmitExpression(args[0]);
+                    if (args.Count == 1) return $"__cs.math.Round({valueArg}, 0, 0)";
+                    ITypeSymbol? secondType = _ctx.Model(args[1]).GetTypeInfo(args[1]).Type;
+                    bool secondIsMode = secondType?.ToDisplayString() == "System.MidpointRounding";
+                    if (args.Count == 2)
+                    {
+                        return secondIsMode
+                            ? $"__cs.math.Round({valueArg}, 0, {EmitExpression(args[1])})"
+                            : $"__cs.math.Round({valueArg}, {EmitExpression(args[1])}, 0)";
+                    }
+                    if (args.Count == 3)
+                    {
+                        return $"__cs.math.Round({valueArg}, {EmitExpression(args[1])}, {EmitExpression(args[2])})";
+                    }
+                    throw new CompileException($"Unsupported overload 'Math.Round' with {args.Count} arguments at line {GetLine(invocation)}.");
+                }
+                return $"__cs.math.{method.Name}({ArgsText()})";
+            }
             if (containingFull == "System.Console") return $"__cs.Console.{method.Name}({ArgsText()})";
             if (containing?.SpecialType == SpecialType.System_String)
             {
@@ -2145,6 +2167,17 @@ internal sealed class CSharpEmitter
                     return $"__cs.Uri.{method.Name}({EmitExpression(args[0])})";
                 }
                 throw new CompileException($"Unsupported BCL static member 'System.Uri.{method.Name}' at line {GetLine(invocation)}. Supported: EscapeDataString(string), UnescapeDataString(string).");
+            }
+            if (containingFull == "System.ArgumentNullException" && method.Name == "ThrowIfNull")
+            {
+                if (args.Count < 1 || args.Count > 3)
+                {
+                    throw new CompileException($"Unsupported overload 'ArgumentNullException.ThrowIfNull' with {args.Count} arguments at line {GetLine(invocation)}; only (object) and (object, string) are supported.");
+                }
+                string paramName = args.Count >= 2
+                    ? EmitExpression(args[1])
+                    : "\"" + ((args[0] as IdentifierNameSyntax)?.Identifier.Text ?? "value") + "\"";
+                return $"__cs.throwIfNull({EmitExpression(args[0])}, {paramName})";
             }
             if (containing != null && _ctx.IsSourceType(containing))
             {
@@ -3821,6 +3854,13 @@ internal sealed class CSharpEmitter
             throw Unsupported(prefix, "Index-from-end (^) is only supported inside element access expressions (e.g. items[^1]).");
         }
         string operand = EmitExpression(prefix.Operand);
+        if (kind is SyntaxKind.PreIncrementExpression or SyntaxKind.PreDecrementExpression)
+        {
+            if (TryEmitElementIncDec(prefix.Operand, kind == SyntaxKind.PreIncrementExpression, isPrefix: true, out string elementResult))
+            {
+                return elementResult;
+            }
+        }
         if (kind == SyntaxKind.UnaryMinusExpression && IsBclType(_ctx.Model(prefix.Operand).GetTypeInfo(prefix.Operand).Type, "System.TimeSpan"))
         {
             return $"__cs.TimeSpan.Negate({operand})";
@@ -3839,14 +3879,64 @@ internal sealed class CSharpEmitter
 
     private string EmitPostfix(PostfixUnaryExpressionSyntax postfix)
     {
+        SyntaxKind kind = postfix.Kind();
+        if (kind is SyntaxKind.PostIncrementExpression or SyntaxKind.PostDecrementExpression)
+        {
+            if (TryEmitElementIncDec(postfix.Operand, kind == SyntaxKind.PostIncrementExpression, isPrefix: false, out string elementResult))
+            {
+                return elementResult;
+            }
+        }
         string operand = EmitExpression(postfix.Operand);
-        return postfix.Kind() switch
+        return kind switch
         {
             SyntaxKind.PostIncrementExpression => $"({operand}++)",
             SyntaxKind.PostDecrementExpression => $"({operand}--)",
             SyntaxKind.SuppressNullableWarningExpression => operand,
-            _ => throw Unsupported(postfix, $"Postfix operator '{postfix.Kind()}' is not supported yet."),
+            _ => throw Unsupported(postfix, $"Postfix operator '{kind}' is not supported yet."),
         };
+    }
+
+    /// <summary>
+    /// C# ++/-- on an array/List indexer must read-modify-write through __cs.get/__cs.set
+    /// (JS rejects ++(__cs.get(a, i))). Evaluates receiver and index once via an IIFE.
+    /// </summary>
+    private bool TryEmitElementIncDec(ExpressionSyntax operand, bool increment, bool isPrefix, out string result)
+    {
+        result = string.Empty;
+        if (operand is not ElementAccessExpressionSyntax element || element.ArgumentList.Arguments.Count != 1)
+        {
+            return false;
+        }
+        ArgumentSyntax arg = element.ArgumentList.Arguments[0];
+        if (arg.NameColon != null) throw Unsupported(arg, "Named arguments are not supported for indexers.");
+        ExpressionSyntax idxExpr = arg.Expression;
+        if (idxExpr is RangeExpressionSyntax) throw Unsupported(idxExpr, "Range expressions are not valid increment/decrement targets.");
+        string receiver = EmitExpression(element.Expression);
+        string index;
+        if (idxExpr is PrefixUnaryExpressionSyntax prefix && prefix.IsKind(SyntaxKind.IndexExpression))
+        {
+            string rTemp = "$r" + (++_tempCounter);
+            ITypeSymbol? recvType = _ctx.Model(element.Expression).GetTypeInfo(element.Expression).Type;
+            EnsureIndexableRangeReceiver(recvType, element, "Index-from-end (^)");
+            index = $"__cs.indexFromEnd({EmitExpression(prefix.Operand)})";
+            string iVar = "$i" + (++_tempCounter);
+            string vVar = "$v" + (++_tempCounter);
+            string nVar = "$v" + (++_tempCounter);
+            string op = increment ? "+" : "-";
+            string ret = isPrefix ? nVar : vVar;
+            result = $"(({rTemp}) => {{ const {iVar} = {index}; const {vVar} = __cs.get({rTemp}, {iVar}); const {nVar} = ({vVar} {op} 1); __cs.set({rTemp}, {iVar}, {nVar}); return {ret}; }})({receiver})";
+            return true;
+        }
+        index = EmitExpression(idxExpr);
+        string rName = "$r" + (++_tempCounter);
+        string iName = "$i" + (++_tempCounter);
+        string oldName = "$v" + (++_tempCounter);
+        string newName = "$v" + (++_tempCounter);
+        string incOp = increment ? "+" : "-";
+        string retValue = isPrefix ? newName : oldName;
+        result = $"(({rName}, {iName}) => {{ const {oldName} = __cs.get({rName}, {iName}); const {newName} = ({oldName} {incOp} 1); __cs.set({rName}, {iName}, {newName}); return {retValue}; }})({receiver}, {index})";
+        return true;
     }
 
     private string EmitCast(CastExpressionSyntax cast)
@@ -4028,6 +4118,27 @@ internal sealed class CSharpEmitter
             if (isList || isDictionary || isHashSet || isSortedSet || isSortedDictionary || isJsonOptions) named = null;
         }
         string full = named != null ? named.OriginalDefinition.ToDisplayString() : string.Empty;
+        if (typeSyntax == null && named != null)
+        {
+            // Target-typed `new(...)` (e.g. `DateTime d = new(ticks);`) uses the semantic type path.
+            string? implicitBclCtor = full switch
+            {
+                "System.DateTime" => "DateTime",
+                "System.DateTimeOffset" => "DateTimeOffset",
+                "System.DateOnly" => "DateOnly",
+                "System.TimeOnly" => "TimeOnly",
+                "System.TimeSpan" => "TimeSpan",
+                "System.Text.StringBuilder" => "StringBuilder",
+                "System.Text.RegularExpressions.Regex" => "Regex",
+                "System.Diagnostics.Stopwatch" => "Stopwatch",
+                _ => null,
+            };
+            if (implicitBclCtor != null)
+            {
+                if (initializer != null) throw Unsupported(node, $"Object/collection initializers are not supported for '{implicitBclCtor}'.");
+                return $"new __cs.{implicitBclCtor}({CtorArgsText()})";
+            }
+        }
         if (named != null && full == "AwAUI.UI.State<T>")
         {
             if (initializer != null) throw Unsupported(node, "Object initializers are not supported for State<T>.");
@@ -4561,7 +4672,27 @@ internal sealed class CSharpEmitter
     private string EmitArrayCreation(ArrayCreationExpressionSyntax array)
     {
         ITypeSymbol? type = _ctx.Model(array).GetTypeInfo(array).Type;
-        if (array.Type.RankSpecifiers.Count > 1 || (array.Type.RankSpecifiers.Count == 1 && array.Type.RankSpecifiers[0].Rank > 1))
+        if (array.Type.RankSpecifiers.Count > 1)
+        {
+            // Jagged array creation: new T[n][] (each slot starts as null and is filled with new T[m] rows).
+            // Roslyn keeps the omitted inner size as an OmittedArraySizeExpressionSyntax inside the second rank specifier.
+            bool jagged = array.Type.RankSpecifiers.Count == 2
+                && array.Type.RankSpecifiers[0].Sizes.Count == 1
+                && array.Type.RankSpecifiers[0].Sizes[0] is not OmittedArraySizeExpressionSyntax
+                && (array.Type.RankSpecifiers[1].Sizes.Count == 0
+                    || (array.Type.RankSpecifiers[1].Sizes.Count == 1 && array.Type.RankSpecifiers[1].Sizes[0] is OmittedArraySizeExpressionSyntax));
+            if (!jagged)
+            {
+                throw Unsupported(array, "Multi-dimensional arrays are not supported yet.");
+            }
+            if (array.Initializer != null)
+            {
+                throw Unsupported(array, "Jagged array initializers are not supported yet.");
+            }
+            ITypeSymbol? jaggedElement = (type as IArrayTypeSymbol)?.ElementType;
+            return $"__cs.array({EmitExpression(array.Type.RankSpecifiers[0].Sizes[0])}, {DefaultForType(jaggedElement)})";
+        }
+        if (array.Type.RankSpecifiers.Count == 1 && array.Type.RankSpecifiers[0].Rank > 1)
         {
             throw Unsupported(array, "Multi-dimensional arrays are not supported yet.");
         }

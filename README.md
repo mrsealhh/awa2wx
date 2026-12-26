@@ -7,7 +7,7 @@
 > **AI / Agent 请先读 [AGENTS.md](AGENTS.md)**（仓库地图、命令、改动指南、验证清单与边界）。
 
 [![CI](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml/badge.svg)](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml)
-[最新版本 v0.7.0](https://github.com/mrsealhh/awa2wx/releases/tag/v0.7.0)
+[最新版本 v0.9.0](https://github.com/mrsealhh/awa2wx/releases/tag/v0.9.0)
 
 ## 现在能做什么
 
@@ -17,6 +17,8 @@
 - **自定义组件（v0.7 M2）**：`components/<Tag>.awaui`（或 `awa2wx.json` 的 `components`）编译为 `components/<kebab>/<kebab>.{wxml,wxss,js,json}`；页面 `<StatBadge Label="Apple" Count="@Apples" @onpick="OnPick" />` → `<stat-badge label="Apple" count="{{Apples}}" bind:pick="OnPick">`，自动写入 `usingComponents`；C# 属性经 `__props` 生成小程序 `properties`，`TriggerEvent("pick", payload)` → `triggerEvent`，`createComponent()` 映射生命周期/事件。**M2 新增**：组件 `<slot>` / `<slot name="x">` + 父级 children（保留父级作用域，命名 slot 自动 `multipleSlots`）；组件事件零参 lambda / 带参调用（`@onpick="() => OnPick('stat')"`、`() => _ = AsyncCall()`）降为 `__evt_cN()` 包装；浏览器预览真实渲染组件 WXML（props/slots/嵌套组件/生命周期/`triggerEvent`，实例状态跨父级 `setData` 持久化）；外部组件可配 `csharpTemplates`（见 [docs/components.md](docs/components.md)）。
 - **页面自动绑定**：配置 `component` 后，C# 的 `public` 可读成员 → 视图 data，`public` 方法 → 事件方法，自动 `setData` diff，无需手写 JS behavior。
 - **配置与 CLI DX**：`schema/awa2wx.schema.json`（draft 2020-12，支持 `"$schema"` 编辑器校验）；未知字段给出带 JSON 路径与拼写建议的警告（`BuildResult.ConfigWarnings`、`REPORT.md`、`--strict` 严格模式）；`analyze --json` 与 `inspect --json` 提供机器可读输出。
+- **语言/BCL parity（v0.9）**：命名实参、C# 12 集合表达式 `[a, b]` / `[..items]`、范围/索引 `a[^1]`/`a[1..3]`、用户 `Exception` 子类、`throw` 表达式、`StringComparer` 感知的 `Dictionary`/`HashSet`/`Sorted*`/LINQ（`ThenBy*`/`Distinct`/`OrderBy` 等）、`Array.Empty/Sort/IndexOf`、`Enumerable.Range/Repeat`、`string.Compare`、`Uri.Escape/UnescapeDataString`、`double.IsNaN/IsInfinity` 等；BCL M3 支持 `DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet`/`SortedDictionary`、`TimeSpan.Parse/ParseExact`、`Encoding.UTF8` 与 Base64。
+- **平台能力适配（v0.9）**：`awa2wx.json` 的 `target`/`capabilities` → `capabilities.json` 与编译期 usage（mapped/degraded/rejected）；`Wx.ExportCardPng`（Canvas 2D 纸面卡片→相册/下载）、`Wx.NotifyForeground`、`Wx.RequestSubscribeMessage`、`Wx.ChooseTextFile`、`Awa2Wx.Capabilities.Supports` 编译期折叠裁剪；`Platform.SetFloatingPet/SetTray/NotifyBackground` 在微信目标编译期拒绝；详见 [docs/capabilities.md](docs/capabilities.md)。
 - **真实示例**：`samples/awalens-mini` 与 `samples/todo-mini` **均无手写 JS behavior**，已在微信开发者工具模拟器验证 0 异常。
 
 ## 快速开始
@@ -63,7 +65,7 @@ dotnet run --project src/Awa2Wx.Cli -- import path/to/AwAUIProject --out my-impo
 从 [Releases](https://github.com/mrsealhh/awa2wx/releases) 下载 `Awa2Wx.Cli.*.nupkg` + `Awa2Wx.Core.*.nupkg` 到同一目录（或本地 `dotnet pack` 生成）：
 
 ```powershell
-dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.7.0
+dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.9.0
 awa2wx build samples/awalens-mini --out dist/awalens-mini
 ```
 
@@ -110,9 +112,9 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | 参与贡献 / 认领方向 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 真实 DevTools 自动化验证 | [tools/devtools-verify/README.md](tools/devtools-verify/README.md) |
 
-## 当前边界（v0.7.0）
+## 当前边界（v0.9.0）
 
-- C# 是**受限子集**而非完整 .NET：不支持泛型方法/泛型类型、方法重载、接口多态、外部基类（`AwAUI.UI.Component` 最小 stub 除外）、record 值相等/`ToString` 合成、`yield`/`using var`、元组、`throw` 表达式、用户自定义 `out`/`ref` 参数；BCL 缺少文件 IO/网络、`BigInteger`、自定义 `JsonConverter`、流式 JSON、部分 `Regex` 高级语法（Issue #9/#11）。v0.8 BCL M3 已支持 `DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet`/`SortedDictionary`、`TimeSpan.ParseExact`、`Encoding.UTF8` 与 Base64。
+- C# 是**受限子集**而非完整 .NET：不支持泛型方法/泛型类型、方法重载、接口多态、外部基类（`AwAUI.UI.Component` 与 BCL `Exception` 子类除外）、record 值相等/`ToString` 合成、`yield`/`using var`、元组/解构、用户自定义 `out`/`ref`/`in` 参数、`Range`/`Index` 作为一等值、集合/LINQ 自定义 `IComparer<T>`；BCL 缺少文件 IO/网络、`BigInteger`、自定义 `JsonConverter`、流式 JSON、`DateTime` 完整时区/日历、部分 `Regex` 高级语法（Issue #9/#11）。
 - `@code` 与模板 C# 表达式（v0.8 M3）：支持 `@namespace` + `@code` 组件、`@State` 字段包装、顶层/嵌套 `@foreach`/`@for`/`@while` 循环与 `@switch` 分支、`@if` 模式变量绑定（顶层单次求值缓存）、顶层/分支/循环内 `@{ ... }` 语句块（条件分支惰性执行）、块 lambda/事件 lambda/顶层 `async` 块 lambda、事件包装捕获模式变量与块局部、循环内成员对象调用包装、`e => ...` 输入事件；**仍不支持多参数/循环内 `async` lambda、循环内多语句块 lambda 与依赖循环变量的成员接收者、循环内模式绑定每项缓存、`@switch` `when`/范围/类型模式标签、`State<T>`/`Computed`/`Inject` 源生成器语义**；详见 [docs/supported-subset.md](docs/supported-subset.md) 与 [docs/csharp-subset.md](docs/csharp-subset.md)。
 - **日期时间** 的 `Now`/`Today` 使用设备本地时区墙钟（与 .NET 一致），`UtcNow` 使用 UTC；`DateTimeOffset` 保存 UTC 时刻 + 偏移（`toPlain`/JSON 为带偏移 ISO 8601），`DateOnly`/`TimeOnly` 为纯值对象；无完整时区/夏令时换算。数值格式支持 `0.##` 可选小数位与 `00` 补零。`AwAUI.UI.Component.Invalidate()` 可在异步/定时器回调后手动刷新页面数据。`Guid` 以规范字符串表示并支持 `NewGuid/Parse/TryParse/Empty/ToString`。`JsonSerializer`/`JsonDocument`、`HashSet`/`SortedSet`/`SortedDictionary`、`TimeSpan.Parse/ParseExact`、`Encoding.UTF8`/Base64、`Enum` 辅助与扩展 LINQ 见 [docs/csharp-subset.md](docs/csharp-subset.md)。
 - `Wx.Request(url[, method, body])` 返回原始响应字符串，强类型 JSON/请求头/错误模型封装待补。

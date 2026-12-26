@@ -1,6 +1,6 @@
 # 路线图
 
-## v0.9.0 — 语言语法 + comparer/BCL 对齐（开发中）
+## v0.9.0 — 语言语法 + comparer/BCL 对齐 + 平台能力适配（当前版本）
 
 主题：补齐 AwaLens.Core 等真实业务代码依赖的 C# 语法与 BCL 缺口，并保持不支持项显式报错。
 
@@ -14,7 +14,7 @@
 - [x] **测试与文档**：新增 `tests/Awa2Wx.Tests/LangParityTests.cs`（Node 执行、.NET/JS 同源一致性、错误用例）；刷新 `docs/csharp-subset.md` / `docs/roadmap.md`；真实 AwaLens `Contracts.cs`/`CsvParser.cs` 模式可编译
 - [ ] 剩余语法/BCL：元组/值元组与解构、用户自定义 `out`/`ref`/`in` 参数（阻塞真实 `AwaLens.Core` `QueryImpl`/`CellParsers`/`TimeSeriesContracts` 全量编译）、`Range`/`Index` 值、集合/LINQ 自定义 `IComparer<T>`、`BigInteger`、完整 `JsonSerializer` 选项、`DateTime` 完整时区/日历
 
-## v0.8.0 — 模板 lowering M3 + BCL M3 + 配置 Schema / CLI DX（开发中）
+## v0.8.0 — 模板 lowering M3 + BCL M3 + 配置 Schema / CLI DX（同批合入 v0.9.0）
 
 主题：补齐 `.awaui` 模板控制流与词法块/事件捕获、现代 .NET 日期/有序集合/解析/编码 BCL，并让编辑器与 AI/工具直接消费 awa2wx 配置与审计结果。
 

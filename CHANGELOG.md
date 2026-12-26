@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.9.0 — 2026-12-26
+
+主题：v0.8（模板 lowering M3、BCL M3、配置 Schema/CLI DX）+ v0.9（语言语法与 comparer/BCL 对齐、平台能力适配）合批发布。
+
+### Added
+
+- **语言语法/BCL 对齐（v0.9）**：
+  - 命名实参（方法/构造函数/对象创建/扩展/LINQ/BCL 调用，位置+命名混用、可选参数默认值跳过、`params` 展开）
+  - C# 12 集合表达式 `[]`/`[a,b]`/`[..items, x]` 目标类型化到数组/`List<T>`/`HashSet<T>`/`SortedSet<T>`/常用集合接口
+  - 范围/索引 `a[^1]`、`a[1..3]`、`a[..^1]`、`s[1..^1]`（数组/string/List 读写与切片，越界 `RangeError`）
+  - 用户 `Exception` 子类（JS `extends Error`、`base(message)`）、`throw` 表达式
+  - `StringComparer.Ordinal/OrdinalIgnoreCase/InvariantCulture*`：`Dictionary`/`HashSet`/`SortedDictionary`/`SortedSet` 构造比较器，`List.Sort(comparer)`/`GetRange`，LINQ `ThenBy/ThenByDescending` 及 `OrderBy*`/`Distinct`/`Contains`/`ToDictionary`/`GroupBy` 比较器重载
+  - `Array.Empty/Sort/IndexOf/Exists/Find/FindIndex`、`Enumerable.Range/Repeat/Empty`、`double/float.IsNaN/IsInfinity/IsFinite`、`char` 判定/大小写、`string.Compare/CompareOrdinal/Equals`、`Uri.EscapeDataString/UnescapeDataString`、`NumberStyles.AllowThousands` TryParse、`ToString("R")`
+- **模板 lowering M3（v0.8）**：
+  - `@for`/`@while`（1000 次上限）/`@switch`（常量标签+`default` → `wx:if/elif/else`）
+  - 循环内 `@{ ... }` 语句块（每项字段，嵌套循环外层局部可用）
+  - 分支语句块惰性执行（非活动分支不求值并重置字段）、顶层模式绑定单次求值缓存（`__tpl_eval_N`）
+  - 事件包装捕获模式变量/块局部、顶层 `async` 块 lambda、循环内成员对象调用 `() => Store.Delete(item.Id)`
+- **BCL M3（v0.8）**：
+  - `DateTimeOffset`（UTC 时刻+偏移、解析/格式化/换算/Unix 时间/ISO JSON）、`DateOnly`/`TimeOnly`
+  - `SortedSet<T>`/`SortedDictionary<K,V>`（自然顺序、集合操作/范围/按键序迭代；不支持自定义 `IComparer<T>`）
+  - `TimeSpan.Parse/ParseExact/TryParseExact`；`Encoding.UTF8.GetBytes/GetString`（纯 JS UTF-8）与 Base64
+  - `JsonSerializer`/`JsonDocument` 支持新类型与有序集合
+- **配置 Schema / CLI DX（v0.8）**：
+  - `schema/awa2wx.schema.json`（draft 2020-12，`$schema` 支持）
+  - 未知配置字段警告（JSON 路径 + did-you-mean）、空 `csharp.sources` 警告、`--strict`、`BuildResult.ConfigWarnings`、`REPORT.md` Config warnings
+  - `awa2wx analyze --json`（结构化 `AuditReport`）与 `awa2wx inspect <projectDir> [--json]`
+- **平台能力适配（并发合入）**：`target`/`capabilities` 配置与 `capabilities.json`；`Wx.ExportCardPng`、`Wx.NotifyForeground`、`Wx.RequestSubscribeMessage`、`Wx.ChooseTextFile`、`Awa2Wx.Capabilities.Supports` 编译期折叠裁剪；`Platform.SetFloatingPet/SetTray/NotifyBackground` 微信目标编译期拒绝；见 `docs/capabilities.md`；`samples/pigdesk-mini` 增加导入导出/持久化兼容与 `PigImport`
+- **测试/文档**：136 个 xUnit（`LangParityTests`、`TemplateLoweringM3Tests`、`BclM3Tests`、`ConfigDxTests`、`CapabilityTests` 等）；7 个示例构建 + Node 回归；README/AGENTS/llms/roadmap/configuration/csharp-subset/supported-subset/capabilities 刷新
+
+### Notes
+
+- 本版本合并了并行会话的 `capabilities`/`PigImport` 工作（已快照保留并解决冲突）。
+- Release 资产仅上传安装包（`Awa2Wx.Core.0.9.0.nupkg`、`Awa2Wx.Cli.0.9.0.nupkg`），不附截图或额外资产。
+
 ## 0.7.0 — 2026-12-26
 
 主题：模板 lowering M2 + BCL M2 / LINQ + 自定义组件 M2 + 静态资源与大型示例（PigDesk）。

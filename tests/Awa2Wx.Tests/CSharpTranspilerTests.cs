@@ -968,17 +968,16 @@ public sealed class CSharpTranspilerTests : IDisposable
 
         var outEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
             using System;
-            using System.Globalization;
             public class A
             {
                 public static void M()
                 {
-                    TimeSpan.TryParse("01:00:00", CultureInfo.InvariantCulture, out var ts);
+                    Guid.TryParseExact("00000000-0000-0000-0000-000000000000", "D", out var g);
                 }
             }
             """));
-        Assert.Contains("System.TimeSpan.TryParse", outEx.Message);
-        Assert.Contains("line 7", outEx.Message);
+        Assert.Contains("System.Guid.TryParseExact", outEx.Message);
+        Assert.Contains("line 6", outEx.Message);
 
         var userOutEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
             public class A

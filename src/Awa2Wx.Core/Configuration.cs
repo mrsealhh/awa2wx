@@ -31,7 +31,7 @@ public sealed class Awa2WxProject
 
     private static readonly string[] TopLevelProperties =
     {
-        "$schema", "name", "appId", "window", "preview", "pages", "components", "csharp", "markup", "assets",
+        "$schema", "name", "appId", "target", "capabilities", "window", "preview", "pages", "components", "csharp", "markup", "assets",
     };
     private static readonly string[] WindowProperties =
     {
@@ -50,6 +50,10 @@ public sealed class Awa2WxProject
 
     public string Name { get; set; } = "awa2wx-app";
     public string AppId { get; set; } = "touristappid";
+    /// <summary>Compilation target profile. Currently only <c>wechat</c> is supported.</summary>
+    public string Target { get; set; } = "wechat";
+    /// <summary>Optional capability overrides (e.g. <c>{"exportImage": false}</c>). Unsupported platform capabilities cannot be enabled.</summary>
+    public Dictionary<string, bool> Capabilities { get; set; } = new(StringComparer.Ordinal);
     public WindowConfig Window { get; set; } = new();
     public bool Preview { get; set; } = true;
     public List<PageConfig> Pages { get; set; } = new();
@@ -69,6 +73,10 @@ public sealed class Awa2WxProject
     /// <summary>Non-fatal configuration diagnostics collected by <see cref="Load"/> (unknown keys, suspicious/empty values).</summary>
     [JsonIgnore]
     public List<ConfigWarning> Warnings { get; } = new();
+
+    /// <summary>Resolved capability profile after applying <see cref="Capabilities"/> overrides (set by <see cref="Load"/>).</summary>
+    [JsonIgnore]
+    public CapabilityProfile ResolvedCapabilities { get; private set; } = CapabilityProfile.CreateDefault();
 
     public static Awa2WxProject Load(string projectDirectory, bool strict = false)
     {
@@ -96,6 +104,9 @@ public sealed class Awa2WxProject
         project.Pages ??= new List<PageConfig>();
         project.Components ??= new List<ComponentConfig>();
         project.Assets ??= new List<string>();
+        project.Capabilities ??= new Dictionary<string, bool>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(project.Target)) project.Target = "wechat";
+        project.ResolvedCapabilities = CapabilityProfile.Resolve(project.Target, project.Capabilities, warnings);
         if (project.CSharp != null)
         {
             project.CSharp.Sources ??= new List<string>();

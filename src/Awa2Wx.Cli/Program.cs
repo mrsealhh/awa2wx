@@ -368,6 +368,8 @@ internal static class Program
                 ["schema"] = "schema/" + Awa2WxProject.SchemaFileName,
                 ["name"] = project.Name,
                 ["appId"] = project.AppId,
+                ["target"] = project.ResolvedCapabilities.Target,
+                ["capabilities"] = project.ResolvedCapabilities.Values,
                 ["preview"] = project.Preview,
                 ["window"] = new Dictionary<string, object?>
                 {
@@ -424,6 +426,7 @@ internal static class Program
         }
         Console.WriteLine($"awa2wx inspect: {project.Name} (awa2wx {Awa2WxCompiler.Version})");
         Console.WriteLine($"  appId: {project.AppId}  preview: {(project.Preview ? "on" : "off")}  schema: schema/{Awa2WxProject.SchemaFileName}");
+        Console.WriteLine($"  target: {project.ResolvedCapabilities.Target}  capabilities: " + string.Join(", ", project.ResolvedCapabilities.Values.Select(p => $"{p.Key}={(p.Value ? "on" : "off")}")));
         Console.WriteLine($"  window: title='{project.Window.NavigationBarTitleText}', nav={project.Window.NavigationBarTextStyle}/{project.Window.NavigationBarBackgroundColor}, bg={project.Window.BackgroundTextStyle}/{project.Window.BackgroundColor}");
         Console.WriteLine("  csharp: " + (project.CSharp == null
             ? "not configured"

@@ -23,6 +23,32 @@
       "default": "touristappid",
       "minLength": 1
     },
+    "target": {
+      "type": "string",
+      "description": "Compilation target profile. Currently only wechat (mini program) is supported.",
+      "default": "wechat",
+      "enum": ["wechat", "miniprogram", "wechat-miniprogram"]
+    },
+    "capabilities": {
+      "type": "object",
+      "description": "Capability overrides. Mapped capabilities (foregroundNotify, subscribeMessage, exportImage, importFile, storage) can be disabled; platform-unavailable capabilities (floatingWindow, tray, backgroundNotify) are always rejected.",
+      "default": {},
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "propertyNames": {
+        "enum": [
+          "floatingWindow",
+          "tray",
+          "backgroundNotify",
+          "foregroundNotify",
+          "subscribeMessage",
+          "exportImage",
+          "importFile",
+          "storage"
+        ]
+      }
+    },
     "preview": {
       "type": "boolean",
       "description": "Generate the browser preview/ directory. CLI --no-preview / --preview overrides this.",

@@ -90,7 +90,7 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | `samples/notes-mini` | **纯 `@code` 单文件示例**（`Notes.awaui` 内嵌 C# + 模板表达式/循环包装/lambda 事件）；演示 `[State]`、嵌套 record/class、`Regex`、`int.TryParse(out var)`、`StringBuilder`、`DateTime`、async 事件、`Wx` 存储持久化 |
 | `samples/chart-mini` | Canvas 2D 图表示例：`ChartPage.cs` + `ChartPayload` → `<Chart>` 柱状/折线/饼图，`awa-chart` 组件 + 预览命中测试 |
 | `samples/component-mini` | 自定义组件示例：`components/StatBadge.awaui` / `FilterChip.awaui` + 页面 `Home.awaui`（`usingComponents`、props、`TriggerEvent`、slot child、`() => OnPick('stat')` / `() => _ = RefreshAsync()` 事件 lambda、有状态预览 smoke） |
-| [`samples/pigdesk-mini`](samples/pigdesk-mini/README.md) | **PigDesk（猪事办）手机版完整移植**：1 个 C# 模板驱动页面 + 2 个业务/页面 C# 文件 + 46 个 SVG 静态资源（`assets` 配置）；覆盖选餐批文、菜单、记账键盘、周/月/年账本与分类占比、专注/摸鱼计时与跨重启书签、睡务登记/补记/校验、猪猪养成、会员证、年度报告与本地持久化；`verify.js` 跑通全流程回归 |
+| [`samples/pigdesk-mini`](samples/pigdesk-mini/README.md) | **PigDesk（猪事办）手机版完整移植**：1 个 C# 模板驱动页面 + 3 个业务/迁移/页面 C# 文件 + 46 个 SVG 静态资源；覆盖选餐批文、菜单、记账键盘、周/月/年账本与分类占比、专注/摸鱼计时与跨重启书签、睡务登记/补记/校验、猪猪养成、会员证、年度报告、PNG 导出、存档迁移与本地持久化；`verify.js` 跑通全流程回归 |
 
 实测（微信开发者工具 `2.02.2611301` 模拟器）：AwaLens C# 页面与 Todo C# 页面均通过真实点击/输入，**0 日志 / 0 异常**；`notes-mini` / `chart-mini` / `component-mini` / `pigdesk-mini` 由 `scripts/verify.ps1` 的 Node 回归与预览测试覆盖（`pigdesk-mini` 另经无头 Chrome 驱动真实预览页面完成全流程交互并截图）；DevTools 场景 `notes` 已就绪，真机 / DevTools 新场景验证仍待有效测试 AppID。
 
@@ -101,6 +101,7 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | **AI / Agent 协作入口** | **[AGENTS.md](AGENTS.md)** |
 | 导入已有 AwAUI 项目（`awa2wx import`） | [docs/import.md](docs/import.md) |
 | 配置 `awa2wx.json`（含 [JSON Schema](schema/awa2wx.schema.json)、配置警告与 `--strict`） | [docs/configuration.md](docs/configuration.md) |
+| 平台能力适配（capability 配置/`capabilities.json`/导出 PNG/通知/文件导入/编译期拒绝） | [docs/capabilities.md](docs/capabilities.md) |
 | 自定义组件（配置/自动发现/props/事件/slot/有状态预览/限制） | [docs/components.md](docs/components.md) |
 | `.awaui` 支持语法 | [docs/supported-subset.md](docs/supported-subset.md) |
 | C# → JS 支持范围与差异 | [docs/csharp-subset.md](docs/csharp-subset.md) |
@@ -115,6 +116,7 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 - `@code` 与模板 C# 表达式（v0.8 M3）：支持 `@namespace` + `@code` 组件、`@State` 字段包装、顶层/嵌套 `@foreach`/`@for`/`@while` 循环与 `@switch` 分支、`@if` 模式变量绑定（顶层单次求值缓存）、顶层/分支/循环内 `@{ ... }` 语句块（条件分支惰性执行）、块 lambda/事件 lambda/顶层 `async` 块 lambda、事件包装捕获模式变量与块局部、循环内成员对象调用包装、`e => ...` 输入事件；**仍不支持多参数/循环内 `async` lambda、循环内多语句块 lambda 与依赖循环变量的成员接收者、循环内模式绑定每项缓存、`@switch` `when`/范围/类型模式标签、`State<T>`/`Computed`/`Inject` 源生成器语义**；详见 [docs/supported-subset.md](docs/supported-subset.md) 与 [docs/csharp-subset.md](docs/csharp-subset.md)。
 - **日期时间** 的 `Now`/`Today` 使用设备本地时区墙钟（与 .NET 一致），`UtcNow` 使用 UTC；`DateTimeOffset` 保存 UTC 时刻 + 偏移（`toPlain`/JSON 为带偏移 ISO 8601），`DateOnly`/`TimeOnly` 为纯值对象；无完整时区/夏令时换算。数值格式支持 `0.##` 可选小数位与 `00` 补零。`AwAUI.UI.Component.Invalidate()` 可在异步/定时器回调后手动刷新页面数据。`Guid` 以规范字符串表示并支持 `NewGuid/Parse/TryParse/Empty/ToString`。`JsonSerializer`/`JsonDocument`、`HashSet`/`SortedSet`/`SortedDictionary`、`TimeSpan.Parse/ParseExact`、`Encoding.UTF8`/Base64、`Enum` 辅助与扩展 LINQ 见 [docs/csharp-subset.md](docs/csharp-subset.md)。
 - `Wx.Request(url[, method, body])` 返回原始响应字符串，强类型 JSON/请求头/错误模型封装待补。
+- **平台能力适配**：`target` + `capabilities` 配置与 `capabilities.json` 报告；`Wx.ExportCardPng`（Canvas 2D 纸面卡片 → 相册/下载）、`Wx.NotifyForeground`、`Wx.RequestSubscribeMessage`（需真实模板 ID）、`Wx.ChooseTextFile` 桥接；`Capabilities.Supports` 编译期折叠 + 分支裁剪，`Platform.SetFloatingPet/SetTray/NotifyBackground` 在微信目标下编译期拒绝；详见 [docs/capabilities.md](docs/capabilities.md)。AwA.Arc/C# fluent UI 仍需手工移植为 `.awaui` 或自定义组件，不做自动整页翻译。
 - 图表为 M1：柱状/折线/饼图/环形（`<Chart>` → `awa-chart` + Canvas 2D 渲染器）；更多图表类型、缩放/拖拽、局部重绘与真机 iOS/Android/Skyline 验证待做（Issue #5/#6）。
 - 自定义组件为 M2：支持 props/事件/`usingComponents`/嵌套组件/自动发现、slot/children（默认/命名，无 fallback content）、组件事件零参 lambda/带参调用（JS behavior 页面仍仅纯方法名；带参/`async () =>` lambda、捕获 `@foreach` 变量明确报错）、有状态浏览器预览；**仍不支持对象引用按活对象传递、ref/out 属性、slot fallback、真实小程序同一组件多实例独立状态**；详见 [docs/components.md](docs/components.md)。
 - WXML/WXSS 由微信重新排版，设计语言一致但非像素级还原。

@@ -849,7 +849,236 @@
         }
         resolve('');
       });
+    },
+    NotifyForeground: function (title, content) {
+      return new Promise(function (resolve) {
+        var t = str(title);
+        var c = str(content);
+        var message = c ? t + ' · ' + c : t;
+        if (hasWx() && typeof wx.showToast === 'function') {
+          wx.showToast({ title: message, icon: 'none', duration: 2000, complete: function () { resolve(true); } });
+        } else {
+          resolve(true);
+        }
+        try {
+          if (hasWx() && typeof wx.vibrateShort === 'function') wx.vibrateShort({});
+        } catch (_) { /* vibration is best-effort */ }
+      });
+    },
+    RequestSubscribeMessage: function (templateId) {
+      return new Promise(function (resolve) {
+        var id = str(templateId).trim();
+        if (!id) { resolve(false); return; }
+        if (hasWx() && typeof wx.requestSubscribeMessage === 'function') {
+          wx.requestSubscribeMessage({
+            tmplIds: [id],
+            success: function (res) { resolve(!!(res && res[id] === 'accept')); },
+            fail: function () { resolve(false); },
+            complete: function () { /* success/fail already settled */ }
+          });
+          return;
+        }
+        resolve(false);
+      });
+    },
+    ChooseTextFile: function (extensionsCsv) {
+      return new Promise(function (resolve) {
+        var exts = str(extensionsCsv).split(',').map(function (s) { return s.trim().replace(/^\./, ''); }).filter(function (s) { return s.length > 0; });
+        if (hasWx() && typeof wx.chooseMessageFile === 'function') {
+          var opts = { count: 1, type: 'file' };
+          if (exts.length > 0) opts.extension = exts;
+          opts.success = function (res) {
+            var file = res && res.tempFiles && res.tempFiles[0];
+            if (!file) { resolve(''); return; }
+            var path = file.path || file.tempFilePath || '';
+            if (!path || !hasWx() || typeof wx.getFileSystemManager !== 'function') { resolve(''); return; }
+            try {
+              wx.getFileSystemManager().readFile({
+                filePath: path,
+                encoding: 'utf8',
+                success: function (r) { resolve(typeof r.data === 'string' ? r.data : ''); },
+                fail: function () { resolve(''); }
+              });
+            } catch (_) { resolve(''); }
+          };
+          opts.fail = function () { resolve(''); };
+          try { wx.chooseMessageFile(opts); } catch (_) { resolve(''); }
+          return;
+        }
+        if (typeof document !== 'undefined' && typeof FileReader !== 'undefined') {
+          try {
+            var input = document.createElement('input');
+            input.type = 'file';
+            if (exts.length > 0) input.accept = exts.map(function (e) { return '.' + e; }).join(',');
+            input.style.display = 'none';
+            input.onchange = function () {
+              var f = input.files && input.files[0];
+              if (!f) { resolve(''); return; }
+              var reader = new FileReader();
+              reader.onload = function () { resolve(typeof reader.result === 'string' ? reader.result : ''); };
+              reader.onerror = function () { resolve(''); };
+              reader.readAsText(f);
+            };
+            document.body.appendChild(input);
+            input.click();
+            return;
+          } catch (_) { resolve(''); return; }
+        }
+        resolve('');
+      });
+    },
+    ExportCardPng: function (title, subtitle, body, fileName, saveToAlbum) {
+      return new Promise(function (resolve) {
+        var t = str(title) || '猪事办 PigDesk';
+        var sub = str(subtitle);
+        var text = str(body);
+        var name = str(fileName) || 'pigdesk-card.png';
+        if (!/\.png$/i.test(name)) name += '.png';
+        var lines = wrapCardText(text, 24);
+        var width = 720;
+        var height = Math.max(480, 180 + lines.length * 38 + 170);
+        var draw = function (ctx) { drawCard(ctx, width, height, t, sub, lines); };
+        var fallback = function () { resolve(cardSvgDataUrl(width, height, t, sub, lines)); };
+        if (hasWx() && typeof wx.createOffscreenCanvas === 'function' && typeof wx.canvasToTempFilePath === 'function') {
+          try {
+            var canvas = wx.createOffscreenCanvas({ type: '2d', width: width, height: height });
+            var ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+            if (!ctx) { fallback(); return; }
+            draw(ctx);
+            wx.canvasToTempFilePath({
+              canvas: canvas,
+              x: 0, y: 0, width: width, height: height,
+              destWidth: width, destHeight: height,
+              fileType: 'png',
+              success: function (res) {
+                var path = res && res.tempFilePath ? String(res.tempFilePath) : '';
+                if (!path) { fallback(); return; }
+                if (saveToAlbum && typeof wx.saveImageToPhotosAlbum === 'function') {
+                  wx.saveImageToPhotosAlbum({
+                    filePath: path,
+                    success: function () { resolve(path); },
+                    fail: function () { resolve(path); }
+                  });
+                } else {
+                  resolve(path);
+                }
+              },
+              fail: function () { fallback(); }
+            });
+            return;
+          } catch (_) { fallback(); return; }
+        }
+        if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+          try {
+            var el = document.createElement('canvas');
+            el.width = width; el.height = height;
+            var c2 = el.getContext && el.getContext('2d');
+            if (!c2) { fallback(); return; }
+            draw(c2);
+            var url = el.toDataURL('image/png');
+            if (saveToAlbum) {
+              try {
+                var a = document.createElement('a');
+                a.href = url; a.download = name;
+                document.body.appendChild(a); a.click(); a.remove();
+              } catch (_) { /* download is best-effort */ }
+            }
+            resolve(url);
+            return;
+          } catch (_) { fallback(); return; }
+        }
+        fallback();
+      });
     }
+  };
+
+  function wrapCardText(text, maxChars) {
+    var out = [];
+    var raw = String(text === undefined || text === null ? '' : text).replace(/\r\n?/g, '\n');
+    var paras = raw.split('\n');
+    for (var p = 0; p < paras.length; p++) {
+      var line = paras[p];
+      if (line.length === 0) { out.push(''); continue; }
+      var i = 0;
+      while (i < line.length) {
+        out.push(line.slice(i, i + maxChars));
+        i += maxChars;
+      }
+    }
+    while (out.length > 0 && out[out.length - 1] === '') out.pop();
+    if (out.length === 0) out.push('');
+    return out;
+  }
+
+  function drawCard(ctx, width, height, title, subtitle, lines) {
+    ctx.fillStyle = '#fffbf1';
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = '#e0cfa8';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(10, 10, width - 20, height - 20);
+    ctx.fillStyle = '#203559';
+    ctx.font = 'bold 42px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(title, width / 2, 92);
+    ctx.fillStyle = '#6e624c';
+    ctx.font = '22px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    if (subtitle) ctx.fillText(subtitle, width / 2, 136);
+    ctx.strokeStyle = '#d9caab';
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.moveTo(52, 168);
+    ctx.lineTo(width - 52, 168);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#202e48';
+    ctx.textAlign = 'left';
+    ctx.font = '28px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    var y = 220;
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i]) ctx.fillText(lines[i], 60, y);
+      y += 38;
+    }
+    ctx.fillStyle = '#b4352a';
+    ctx.font = 'bold 22px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('猪事办 PigDesk', width - 60, height - 56);
+    ctx.strokeStyle = '#b4352a';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(width - 120, height - 130, 42, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#b4352a';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 20px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    ctx.fillText('准予', width - 120, height - 134);
+    ctx.fillText('归档', width - 120, height - 110);
+  }
+
+  function escapeXml(value) {
+    return String(value === undefined || value === null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  }
+
+  function cardSvgDataUrl(width, height, title, subtitle, lines) {
+    var out = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '">';
+    out += '<rect width="100%" height="100%" fill="#fffbf1"/><rect x="10" y="10" width="' + (width - 20) + '" height="' + (height - 20) + '" fill="none" stroke="#e0cfa8" stroke-width="4"/>';
+    out += '<text x="' + (width / 2) + '" y="92" text-anchor="middle" font-size="42" font-weight="bold" fill="#203559">' + escapeXml(title) + '</text>';
+    if (subtitle) out += '<text x="' + (width / 2) + '" y="136" text-anchor="middle" font-size="22" fill="#6e624c">' + escapeXml(subtitle) + '</text>';
+    out += '<line x1="52" y1="168" x2="' + (width - 52) + '" y2="168" stroke="#d9caab" stroke-width="2" stroke-dasharray="8 8"/>';
+    var y = 220;
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i]) out += '<text x="60" y="' + y + '" font-size="28" fill="#202e48">' + escapeXml(lines[i]) + '</text>';
+      y += 38;
+    }
+    out += '<text x="' + (width - 60) + '" y="' + (height - 56) + '" text-anchor="end" font-size="22" font-weight="bold" fill="#b4352a">猪事办 PigDesk</text></svg>';
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out);
+  }
+
+  var platformApi = {
+    NotifyBackground: function () { return Promise.resolve(false); },
+    SetFloatingPet: function () { return false; },
+    SetTray: function () { return false; }
   };
 
   function toPlain(v, stack) {
@@ -4468,6 +4697,7 @@
     Console: ConsoleApi,
     Task: TaskApi,
     wx: wxApi,
+    platform: platformApi,
     toPlain: toPlain,
     toViewData: toViewData,
     createPage: createPage,

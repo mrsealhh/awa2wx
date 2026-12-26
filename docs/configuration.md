@@ -59,6 +59,8 @@
 | `window` | 否 | 写入 `app.json` 的 `window` 配置；缺省值见 `WindowConfig` |
 | `csharp` | 否 | C# → JS 编译配置：`sources`、`output`、`usings`（见下表）；详见 [csharp-subset.md](csharp-subset.md) |
 | `markup` | 否 | AwAUI 标记设置：`imports`（见下表） |
+| `capabilities` | 否 | 能力覆盖表（如 `{"exportImage": false}`）；微信目标下 `floatingWindow/tray/backgroundNotify` 恒不可用且不能开启；详见 [capabilities.md](capabilities.md) |
+| `target` | 否 | 编译目标 profile，默认 `wechat`；目前仅支持 `wechat` |
 | `pages` | 是 | 至少 1 个页面；页面 `name` 必须匹配 `^[a-z][a-z0-9-]*$` 且不重复 |
 | `components` | 否 | 自定义组件配置数组（见下方「组件字段 `ComponentConfig`」）；未列出但页面中使用的大写标签会按 `components/<Tag>.awaui` 自动发现，详见 [components.md](components.md) |
 | `assets` | 否 | 静态资源文件/目录的相对路径数组（如 `["assets"]`），原样复制到 `miniprogram/` 与 `preview/` 下相同相对路径，供 `<image src="/assets/...">` 等引用；越界、不存在或覆盖生成文件会报错 |

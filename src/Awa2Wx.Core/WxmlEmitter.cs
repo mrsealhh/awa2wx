@@ -97,6 +97,12 @@ public sealed class WxmlEmitter
                 case MarkupForEach forEach:
                     EmitForEach(forEach, indent);
                     break;
+                case MarkupFor forNode:
+                    throw new CompileException($"@for is only supported in C# template mode (@code or csharpTemplates) at line {forNode.Line}. Use @foreach in JS-subset pages.");
+                case MarkupWhile whileNode:
+                    throw new CompileException($"@while is only supported in C# template mode (@code or csharpTemplates) at line {whileNode.Line}. Use @foreach in JS-subset pages.");
+                case MarkupSwitch switchNode:
+                    throw new CompileException($"@switch is only supported in C# template mode (@code or csharpTemplates) at line {switchNode.Line}. Use @if in JS-subset pages.");
                 case MarkupStatementBlock:
                     break;
                 default:
@@ -456,6 +462,21 @@ public sealed class WxmlEmitter
                 if (child is MarkupForEach forEach)
                 {
                     Visit(forEach.Children);
+                    continue;
+                }
+                if (child is MarkupFor forNode)
+                {
+                    Visit(forNode.Children);
+                    continue;
+                }
+                if (child is MarkupWhile whileNode)
+                {
+                    Visit(whileNode.Children);
+                    continue;
+                }
+                if (child is MarkupSwitch switchNode)
+                {
+                    foreach (MarkupSwitchSection section in switchNode.Sections) Visit(section.Children);
                 }
             }
         }

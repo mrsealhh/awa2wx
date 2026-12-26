@@ -1,8 +1,17 @@
 # 路线图
 
-## v0.8.0 — BCL M3 + 配置 Schema / CLI DX（开发中）
+## v0.8.0 — 模板 lowering M3 + BCL M3 + 配置 Schema / CLI DX（开发中）
 
-主题：补齐现代 .NET 日期/有序集合/解析/编码 BCL，并让编辑器与 AI/工具可以直接消费 awa2wx 配置与审计结果。
+主题：补齐 `.awaui` 模板控制流与词法块/事件捕获、现代 .NET 日期/有序集合/解析/编码 BCL，并让编辑器与 AI/工具直接消费 awa2wx 配置与审计结果。
+
+### 模板 lowering M3
+- [x] **`@for` / `@while` / `@switch` 标记控制流**：解析新 AST 节点（`MarkupFor`/`MarkupWhile`/`MarkupSwitch`，JS 兼容子页面仍明确 `CompileException`）；`@for` 单变量声明 + probe 校验条件/递增，逐行生成包装项与 `@key`/表达式/事件参数快照；`@while` 生成有界循环（最多 1000 次，超出清晰运行时错误）；`@switch` 支持字符串/数字/枚举/字符常量与 `default`、可选 `break;`，lower 为 `wx:if`/`wx:elif`/`wx:else`，`when`/范围/关系/类型标签明确报 `.awaui:line` 错误
+- [x] **循环内 `@{ ... }` 语句块**：单层/嵌套 `@foreach`/`@for`/`@while` 体中的局部声明/赋值/表达式语句按项执行并存于包装项字段，供循环内表达式/条件/事件参数读取；外层循环局部可被内层循环使用
+- [x] **条件分支语句块惰性刷新**：`@if`/`@switch` 分支内 `@{ ... }` 仅在分支条件成立（含模式绑定/链式 `else if`/`else`）时执行，非活动分支跳过副作用并重置字段为默认值；顶层/循环内均生效
+- [x] **模式绑定单次求值（顶层）**：`__tplRefresh()` 重置缓存，`__tpl_eval_N()` 一次计算匹配结果与绑定值，`__tpl_match_N()`/`__tpl_bind_N()` 读取缓存；循环内访问器按调用求值（部分解决，已文档化）
+- [x] **事件捕获与更丰富 lambda**：顶层/输入事件包装 lambda（含块 lambda）可捕获 `@if` 模式变量与内联块局部（改写为绑定访问器/生成字段）；支持顶层 `async () => { await ...; }` 块 lambda 与 `async () => await ...` 表达式 lambda；循环内单调用/单调用块 lambda 扩展成员对象调用 `() => Store.Delete(item.Id)`（数据参数派发到生成的 `__evt_N(arg0, ...)` 包装，接收者不可依赖循环变量/局部）
+- [x] **测试与文档**：`tests/Awa2Wx.Tests/TemplateLoweringM3Tests.cs`（5 个用例：@for/@switch/@while/循环块/异步与成员事件、嵌套循环局部、事件捕获与缓存、惰性分支、错误行号）；更新 `docs/supported-subset.md`、`docs/roadmap.md`、README/AGENTS 能力边界
+- [ ] 后续：循环内模式绑定每项缓存、`@switch` 选择器缓存、循环内多语句/`async`/输入 lambda、循环内成员接收者依赖循环值、`@for` 多变量声明
 
 ### BCL M3
 - [x] **`DateTimeOffset`**：UTC 时刻 + 偏移分钟表示；`Now/UtcNow/MinValue/MaxValue`、`Parse/TryParse/ParseExact/TryParseExact/Compare/Equals`、属性 `Year/Month/Day/Hour/Minute/Second/Millisecond/DayOfWeek/DayOfYear/Date/TimeOfDay/Ticks/UtcTicks/Offset/DateTime/UtcDateTime/LocalDateTime`、`Add*/Subtract/ToOffset/ToUniversalTime/ToLocalTime/ToUnixTimeSeconds/ToUnixTimeMilliseconds/ToString(fmt)`；比较/加减运算符（按 UTC 时刻比较）；`toPlain`/JSON 为带偏移 ISO 8601（如 `2026-12-26T10:30:45+08:00`）
@@ -42,7 +51,7 @@
 - [x] **内联 `@{ ... }` 语句块**：局部声明/赋值/表达式语句 → 生成字段 + `internal __tplRefresh()`；运行时 `toViewData` 读取 `__view` 前调用；词法作用域；循环内显式报错
 - [x] **块 lambda 事件**：顶层/输入块 lambda 生成 `__evt_N` 包装方法；循环内单组件方法调用块 lambda 降为 `__event` 派发；多参数/async lambda 仍明确报错
 - [x] 测试与文档：`TemplateLoweringM2Tests`（嵌套三层循环/模式绑定/内联块/块 lambda/错误行号），更新 `docs/supported-subset.md`、路线图
-- [ ] 模板 lowering 后续：`@for`/`@while`/`@switch` 标记控制流、事件包装 lambda 捕获模板变量、分支内语句块按条件惰性刷新、模式条件单次求值
+- [x] 模板 lowering 后续：`@for`/`@while`/`@switch` 标记控制流、事件包装 lambda 捕获模板变量、分支内语句块按条件惰性刷新、模式条件单次求值（v0.8 模板 lowering M3 完成，见上）
 
 ### 自定义组件 M2
 - [x] **slot / children**：组件 `<slot>` / `<slot name="x">` → WXML `<slot>`；命名 slot 自动 `"options": { "multipleSlots": true }`；父级 `<StatBadge>...</StatBadge>` children 保留父级作用域并走正常 lowering；`slot="x"` 属性透传；无 slot/错误命名 slot/fallback content/页面 `<slot>` 均带 `path:line` 明确报错

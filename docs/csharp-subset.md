@@ -186,7 +186,7 @@ awa2wx: error: C# compile error: Input.cs(3,5): ... [CS...]
 ## 7. 与「完整 C# → JS」的距离
 
 当前实现解决的是「**AwAUI 组件与页面逻辑无需改写成 JS**」：真实 C# 类/结构/集合/LINQ/字符串/数学逻辑直接编译为 JS，并支持 `async/await`、`Task`、基础 `Wx` 桥以及常见现代 C# 语法（`?.`、`switch` 表达式/模式、局部函数、方法组、record `with`、`override`）。尚未覆盖：
-- 模板 lowering 后续：`@for`/`@while`/`@switch` 标记控制流、循环内 `@{ ... }`、多参数/`async` lambda、事件包装捕获模板变量、`State<T>`/`Computed`/`Inject` 源生成器语义（Issue #10）；
+- 模板 lowering（v0.8 M3 已补齐 `@for`/`@while`/`@switch`、循环内 `@{ ... }`、分支惰性语句块、顶层模式绑定单次求值缓存、事件包装捕获模式变量/块局部、顶层 `async` 块 lambda、循环内成员对象调用包装）；仍缺：多参数/循环内 `async` lambda、循环内模式绑定每项缓存、`@switch` `when`/范围/类型模式标签、`State<T>`/`Computed`/`Inject` 源生成器语义（Issue #10）；
 - 周期 `DateTime/TimeSpan/StringBuilder/Regex/Convert/Stopwatch` 与 `TryParse`/`TryGetValue`/`out var` 已作为 v0.6 BCL 切片落地，v0.7 BCL M2 已补充 `JsonSerializer`/`JsonDocument`、`Guid`、`HashSet`、`Enum` 辅助、`ParseExact`、LINQ 扩展、本地时区 `DateTime.Now/Today` 与 `Invalidate()`；v0.8 BCL M3 已补充 `DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet<T>`/`SortedDictionary<K,V>`、`TimeSpan.Parse/ParseExact`、`Encoding.UTF8` 与 Base64；
 - 完整 BCL（`HttpClient`/强类型网络、`BigInteger`、`DateTime` 完整时区/日历、完整 `JsonSerializer` 选项与自定义 converter、流式 JSON、完整 `Regex`、`TimeOnly.ParseExact`、集合自定义比较器等，Issue #9）；
 - 泛型方法/泛型类实例化、重载、接口多态、反射、自定义 `operator`、用户自定义 `out`/`ref` 参数与 `in` 参数（Issue #11）；

@@ -7,7 +7,7 @@
 > **AI / Agent 请先读 [AGENTS.md](AGENTS.md)**（仓库地图、命令、改动指南、验证清单与边界）。
 
 [![CI](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml/badge.svg)](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml)
-[最新版本 v0.10.0](https://github.com/mrsealhh/awa2wx/releases/tag/v0.10.0)
+[最新版本 v0.11.0](https://github.com/mrsealhh/awa2wx/releases/tag/v0.11.0)
 
 ## 现在能做什么
 
@@ -67,7 +67,7 @@ dotnet run --project src/Awa2Wx.Cli -- import path/to/AwAUIProject --out my-impo
 从 [Releases](https://github.com/mrsealhh/awa2wx/releases) 下载 `Awa2Wx.Cli.*.nupkg` + `Awa2Wx.Core.*.nupkg` 到同一目录（或本地 `dotnet pack` 生成）：
 
 ```powershell
-dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.10.0
+dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.11.0
 awa2wx build samples/awalens-mini --out dist/awalens-mini
 ```
 
@@ -115,7 +115,7 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | 参与贡献 / 认领方向 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 真实 DevTools 自动化验证 | [tools/devtools-verify/README.md](tools/devtools-verify/README.md) |
 
-## 当前边界（v0.10.0）
+## 当前边界（v0.11.0）
 
 - C# 是**受限子集**而非完整 .NET：不支持泛型方法/泛型类型、方法重载、接口多态、外部基类（`AwAUI.UI.Component` 与 BCL `Exception` 子类除外）、record 值相等/`ToString` 合成、`yield`/`using var`、元组/解构、用户自定义 `out`/`ref`/`in` 参数、`Range`/`Index` 作为一等值、集合/LINQ 自定义 `IComparer<T>`；BCL 缺少文件 IO/网络、`BigInteger`、自定义 `JsonConverter`、流式 JSON、`DateTime` 完整时区/日历、部分 `Regex` 高级语法（Issue #9/#11）。
 - `@code` 与模板 C# 表达式（v0.8 M3）：支持 `@namespace` + `@code` 组件、`@State` 字段包装、顶层/嵌套 `@foreach`/`@for`/`@while` 循环与 `@switch` 分支、`@if` 模式变量绑定（顶层单次求值缓存）、顶层/分支/循环内 `@{ ... }` 语句块（条件分支惰性执行）、块 lambda/事件 lambda/顶层 `async` 块 lambda、事件包装捕获模式变量与块局部、循环内成员对象调用包装、`e => ...` 输入事件；**仍不支持多参数/循环内 `async` lambda、循环内多语句块 lambda 与依赖循环变量的成员接收者、循环内模式绑定每项缓存、`@switch` `when`/范围/类型模式标签、`State<T>`/`Computed`/`Inject` 源生成器语义**；详见 [docs/supported-subset.md](docs/supported-subset.md) 与 [docs/csharp-subset.md](docs/csharp-subset.md)。

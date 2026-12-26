@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.0 — 2026-12-26
+
+### Added
+
+- 原生 WXML 容器标签（社区 PR #12 by @AnkitPorwal04，合并 `c593a3b`）：`textarea`、`label`、`swiper`、`swiper-item`、`picker` 内置映射；标签专用属性白名单；`textarea` 拒绝子内容并输出自闭合 `value` 写法；新增 `@onlinechange`/`@onkeyboardheightchange`/`@onanimationfinish`/`@ontransition`/`@oncancel`/`@oncolumnchange` 事件映射
+- 浏览器预览：`wxml-shim.js` 修复自闭合 `<textarea />` 的 HTML 解析问题，支持 textarea 初始值/input 事件、label 关联与 swiper/picker 结构保留（结构性预览）
+- 13 个 `EmitterTests` 回归用例；`docs/supported-subset.md` / `docs/configuration.md` / README 更新
+
+### Notes
+
+- 审核验证：`dotnet test` 162 passed；`scripts/verify.ps1` 全绿（8 示例 + Node 回归）；PR 合并后 main CI success；issue #1 自动关闭
+- Release 资产仅上传安装包（`Awa2Wx.Core.0.11.0.nupkg`、`Awa2Wx.Cli.0.11.0.nupkg`）
+
 ## 0.10.0 — 2026-12-26
 
 主题：语言 `out` 参数/元组/解构与 AwAUI State shim、自定义组件 M3、以及真实 `AwaLens.Core` 逻辑编译与 .NET parity 样本。

@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <Version>0.10.0</Version>
+    <Version>0.11.0</Version>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>awa2wx</ToolCommandName>
     <PackageId>Awa2Wx.Cli</PackageId>

@@ -1,6 +1,12 @@
 # 路线图
 
-## v0.10.0 — 自定义组件 M3 + out 参数/元组/State shim + 真实 AwaLens.Core 逻辑样本（当前版本）
+## v0.11.0 — 原生 WXML 容器标签（PR #12，当前版本）
+
+- [x] 内建标签 `textarea`/`label`/`swiper`/`swiper-item`/`picker`（含属性和 children 规则、textarea 子内容明确报错）；新增事件 `linechange`/`keyboardheightchange`/`animationfinish`/`transition`/`cancel`/`columnchange`
+- [x] 浏览器预览 `wxml-shim.js` 修复自闭合 `<textarea />` HTML 解析问题，保留 `label`/`swiper`/`picker` 结构与基础交互（结构性预览，不模拟微信原生轮播/选择器弹层）
+- [x] 13 个回归测试（`EmitterTests`），文档更新；社区贡献 PR #12 已审核合并（本地 162 tests + 8 samples + verify.ps1 全绿，CI 通过）
+
+## v0.10.0 — 自定义组件 M3 + out 参数/元组/State shim + 真实 AwaLens.Core 逻辑样本
 
 主题：让自定义组件在真实小程序里具备独立实例状态与更强事件能力；补齐真实 `AwaLens.Core` 逻辑依赖的 `out` 参数/元组/解构和最小 `State<T>`/`Reactive.Batch`/`PreferencesStore` 兼容层；用真实上游逻辑与 .NET parity 验证编译器。
 

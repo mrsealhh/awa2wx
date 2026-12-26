@@ -53,7 +53,7 @@ src/Awa2Wx.Cli/
 
 schema/awa2wx.schema.json   awa2wx.json JSON Schema（draft 2020-12），编辑器校验/补全
 
-tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS（v0.9 语法/BCL 对齐 + v0.10 out/元组/State shim）、模板 lowering（M3）、BCL/out/JSON/Guid/HashSet/Enum/DateTimeOffset/DateOnly/Sorted*、Chart、组件（M3）、真实 AwaLens.Core 逻辑 parity、capabilities、配置 DX、import 与端到端构建测试（149 个）
+tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS（v0.9 语法/BCL 对齐 + v0.10 out/元组/State shim）、模板 lowering（M3）、BCL/out/JSON/Guid/HashSet/Enum/DateTimeOffset/DateOnly/Sorted*、Chart、组件（M3）、真实 AwaLens.Core 逻辑 parity、原生 WXML 容器标签（PR #12）、capabilities、配置 DX、import 与端到端构建测试（162 个）
 
 samples/awalens-mini/
   awa2wx.json

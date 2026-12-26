@@ -52,10 +52,13 @@ public static class ProjectImporter
     private static readonly Regex FileNameUnsafe = new(@"[^A-Za-z0-9._-]+", RegexOptions.Compiled);
     private static readonly Regex TagRegex = new(@"<([A-Za-z][A-Za-z0-9-]*)\b", RegexOptions.Compiled);
     private static readonly Regex EventLambdaRegex = new(@"@on[A-Za-z]+\s*=\s*""[^""]*=>", RegexOptions.Compiled);
+    private static readonly Regex DblClickEventRegex = new(@"@ondblclick\b", RegexOptions.Compiled);
+    private static readonly Regex WheelEventRegex = new(@"@onwheel\b", RegexOptions.Compiled);
     private static readonly Regex TemplateExprRegex = new(@"@\(([^()]*(?:\([^()]*\)[^()]*)*)\)", RegexOptions.Compiled);
     private static readonly Regex TemplateCSharpRegex = new(@"=>|\.ToString\s*\(|\bInvariant\b|\bstring\.|\bStore\.|\bPlatform\.|IsNullOrEmpty|\bMath\.|\?\.", RegexOptions.Compiled);
     private static readonly Regex TemplateHelperRegex = new(@"@[A-Za-z_][A-Za-z0-9_]*\s*\(", RegexOptions.Compiled);
     private static readonly Regex NamespaceRegex = new(@"^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\s*[;{]", RegexOptions.Multiline | RegexOptions.Compiled);
+    private static readonly Regex UsingNamespaceRegex = new(@"^\s*using\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*;", RegexOptions.Multiline | RegexOptions.Compiled);
     private static readonly Regex ClassRegex = new(@"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.Compiled);
     private static readonly Regex ApplicationBaseRegex = new(@":\s*Application\b", RegexOptions.Compiled);
     private static readonly Regex NativeInteropRegex = new(@"\bDllImport\s*\(|\bProcess\.Start\s*\(|\bMarshal\.", RegexOptions.Compiled);
@@ -88,6 +91,7 @@ public static class ProjectImporter
         ScanResult scan = Scan(sourceDir);
         string uiRoot = DetermineUiRoot(sourceDir, scan.AwauiFiles);
         string uiRootRel = RelativePathOrDot(sourceDir, uiRoot);
+        List<string> externalCoreProjects = DetectExternalCoreProjects(sourceDir, scan.CSharpFiles, uiRoot);
 
         Directory.CreateDirectory(targetDir);
         var emitted = new List<ImportedFile>();
@@ -130,7 +134,7 @@ public static class ProjectImporter
                     Path = rel,
                     Reason = isDirective
                         ? "directive/imports .awaui (@using/@namespace only), not a page"
-                        : "custom component .awaui is not supported by awa2wx (kept under components/)",
+                        : "custom component .awaui is kept under components/ (not auto-wired as a page/component yet)",
                 });
                 componentFileCount++;
                 markupTexts[rel] = text;
@@ -385,7 +389,7 @@ public static class ProjectImporter
         {
             TryDeleteDirectory(tempOut);
         }
-        List<ImportBlocker> blockers = BuildBlockers(features, finalPages, placeholderPageEmitted, buildError, buildSucceeded);
+        List<ImportBlocker> blockers = BuildBlockers(features, finalPages, placeholderPageEmitted, buildError, buildSucceeded, externalCoreProjects);
 
         var result = new ImportResult
         {
@@ -393,6 +397,7 @@ public static class ProjectImporter
             TargetDirectory = targetDir,
             ProjectName = projectName,
             UiProjectRoot = uiRoot,
+            ExternalCoreProjects = externalCoreProjects,
             ReportPath = Path.Combine(targetDir, "IMPORT_REPORT.md"),
             ManifestPath = Path.Combine(targetDir, "import-manifest.json"),
             ExistingConfigPath = scan.ExistingConfig,
@@ -540,6 +545,52 @@ public static class ProjectImporter
     {
         string normalizedRoot = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         return fullPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static List<string> DetectExternalCoreProjects(string sourceDir, List<string> csharpFiles, string uiRoot)
+    {
+        var projects = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (string rel in csharpFiles)
+        {
+            string full = SourceFull(sourceDir, rel);
+            if (IsUnderRoot(full, uiRoot)) continue;
+            string[] parts = rel.Split('/');
+            for (int i = 0; i < parts.Length - 1; i++)
+            {
+                string segment = parts[i];
+                bool looksLikeCoreProject = segment.EndsWith(".Core", StringComparison.OrdinalIgnoreCase)
+                    || segment.Equals("Core", StringComparison.OrdinalIgnoreCase);
+                if (!looksLikeCoreProject) continue;
+                string dirRel = string.Join("/", parts.Take(i + 1));
+                string dirFull = Path.Combine(sourceDir, dirRel.Replace('/', Path.DirectorySeparatorChar));
+                try
+                {
+                    if (Directory.Exists(dirFull) && Directory.EnumerateFiles(dirFull, "*.csproj").Any())
+                    {
+                        projects.Add(dirRel);
+                        break;
+                    }
+                }
+                catch
+                {
+                    // best effort; unreadable dirs are already recorded as skipped directories
+                }
+            }
+        }
+        return projects.ToList();
+    }
+
+    internal static bool IsChartTag(string tag)
+    {
+        return tag.EndsWith("Chart", StringComparison.Ordinal)
+            || tag.Equals("ChartSeries", StringComparison.Ordinal)
+            || tag.Equals("DisplayList", StringComparison.Ordinal);
+    }
+
+    internal static bool IsAwaLensLike(ImportFeatureCounts f, IEnumerable<string> externalCoreProjects)
+    {
+        return f.ExternalCoreNamespaces.Any(ns => ns.StartsWith("AwaLens", StringComparison.OrdinalIgnoreCase))
+            || externalCoreProjects.Any(p => p.Contains("AwaLens", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string RelativePathOrDot(string root, string full)
@@ -784,6 +835,15 @@ public static class ProjectImporter
         var customTags = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var chartCounts = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var chartRegex = new Regex(@"\b(LineChart|BarChart|PieChart|ChartSeries|DisplayList)\b", RegexOptions.Compiled);
+        var declaredNamespaces = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var pair in logicTexts.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            foreach (Match nsMatch in NamespaceRegex.Matches(pair.Value))
+            {
+                declaredNamespaces.Add(nsMatch.Groups[1].Value);
+            }
+        }
+        var externalCoreNamespaces = new SortedSet<string>(StringComparer.Ordinal);
 
         foreach (var pair in markupTexts.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
@@ -793,6 +853,8 @@ public static class ProjectImporter
             f.InjectDirectives += Regex.Matches(markupOnly, @"@inject\b").Count;
             f.Interpolations += Regex.Matches(markupOnly, @"@(?:\(|[A-Za-z_])").Count;
             f.EventLambdas += EventLambdaRegex.Matches(text).Count;
+            f.OnDblClickEvents += DblClickEventRegex.Matches(markupOnly).Count;
+            f.OnWheelEvents += WheelEventRegex.Matches(markupOnly).Count;
             f.LambdaCount += Regex.Matches(text, @"=>").Count;
             f.StateAttributes += Regex.Matches(text, @"\[\s*State\s*\]").Count;
             f.StateGenericReferences += Regex.Matches(text, @"\bState\s*<").Count;
@@ -839,6 +901,17 @@ public static class ProjectImporter
             f.NetworkReferences += Regex.Matches(text, @"\bHttpClient\b|\bWebClient\b|\bWebSocket\b|\bSocket\b|\bHttpRequest\b|\bNetworkStream\b").Count;
             f.BclRiskyReferences += Regex.Matches(text, @"\bDateTime\b|\bDateTimeOffset\b|\bRegex\b|\bStringBuilder\b|\bJsonSerializer\b|\bTimeZoneInfo\b").Count;
             f.NativeInteropReferences += NativeInteropRegex.Matches(text).Count;
+            foreach (Match usingMatch in UsingNamespaceRegex.Matches(text))
+            {
+                string ns = usingMatch.Groups[1].Value;
+                bool isCoreNamespace = ns.Equals("Core", StringComparison.Ordinal)
+                    || ns.EndsWith(".Core", StringComparison.Ordinal)
+                    || ns.Contains(".Core.", StringComparison.Ordinal);
+                if (!isCoreNamespace || ns.StartsWith("System.", StringComparison.Ordinal)) continue;
+                if (declaredNamespaces.Contains(ns)) continue;
+                f.ExternalCoreReferences++;
+                externalCoreNamespaces.Add(ns);
+            }
             foreach (Match m in chartRegex.Matches(text))
             {
                 string key = m.Groups[1].Value;
@@ -849,6 +922,7 @@ public static class ProjectImporter
 
         f.CustomTags = customTags;
         f.Charts = chartCounts;
+        f.ExternalCoreNamespaces = externalCoreNamespaces.ToList();
         if (styleSheetSource != null)
         {
             string full = SourceFull(sourceDir, styleSheetSource);
@@ -869,8 +943,10 @@ public static class ProjectImporter
         List<ImportedPage> pages,
         bool placeholderPageEmitted,
         string? buildError,
-        bool buildSucceeded = true)
+        bool buildSucceeded = true,
+        List<string>? externalCoreProjects = null)
     {
+        externalCoreProjects ??= new List<string>();
         var blockers = new List<ImportBlocker>();
         if (f.CodeBlocks > 0)
         {
@@ -879,10 +955,10 @@ public static class ProjectImporter
                 Id = "awaui-code-blocks",
                 Title = "`@code` 块",
                 Count = f.CodeBlocks,
-                Issue = "Issue #10",
-                Roadmap = "v0.6 已支持 `@code` 组件（模板表达式 lowering）",
+                Issue = "Issue #10 / Issue #13",
+                Roadmap = "v0.6 已支持 `@code` 组件；v0.13 已验证真实 LensStore 原样编译",
                 Status = "partial",
-                Detail = "v0.6 起带 `@namespace` 的 `@code` 页面可直接编译为 C# 组件；仍需人工处理外部 AwAUI 类型/控件/Platform 依赖与不支持的语法。",
+                Detail = "带 `@namespace` 的 `@code` 页面可直接编译为 C# 组件；仍需人工补齐外部 Core 源码/桩、AwAUI 控件/Platform 依赖，以及页面到 live Store 的绑定（Issue #13）。",
             });
         }
         int template = f.TemplateCSharpExpressions + f.TemplateHelperCalls;
@@ -893,10 +969,10 @@ public static class ProjectImporter
                 Id = "template-csharp-expressions",
                 Title = "模板 C# 表达式 / helper 调用",
                 Count = template,
-                Issue = "Issue #10",
-                Roadmap = "v0.6 已支持常见模板 C# 表达式/循环/事件 lambda",
+                Issue = "Issue #10 / Issue #13",
+                Roadmap = "v0.6 模板 lowering + v0.13 嵌套引号与 Store/LensText/Invariant 简单路径 `__tpl_*` 包装",
                 Status = "partial",
-                Detail = $"模板 C# 风格表达式 {f.TemplateCSharpExpressions} 处、helper 调用 {f.TemplateHelperCalls} 处；v0.6 已支持常见表达式、`@if`、`@foreach` 包装与简单事件 lambda，嵌套循环/`@if` 模式绑定/内联 `@{{...}}` 语句块仍需手工改写。",
+                Detail = $"模板 C# 风格表达式 {f.TemplateCSharpExpressions} 处、helper 调用 {f.TemplateHelperCalls} 处；v0.13 已支持简写属性内嵌套引号（如 `class=\"@PickerClass(\"col\")\"`）与顶层简单 `Store.*`/`LensText.*`/`Invariant` 路径的 `__tpl_*` 包装，以及常见表达式、`@if`、`@foreach` 与简单事件 lambda。导入骨架尚未自动把页面接到 live Store；复杂/嵌套模板表达式、`@if` 模式绑定、内联 `@{{...}}` 语句块仍需人工改写（Issue #13）。",
             });
         }
         int reactive = f.StateAttributes + f.StateGenericReferences + f.ComputedReferences + f.InjectMemberReferences + f.ComponentBaseClasses + f.StoreReferences;
@@ -907,10 +983,10 @@ public static class ProjectImporter
                 Id = "reactive-state-and-store",
                 Title = "AwAUI 响应式状态 / Store",
                 Count = reactive,
-                Issue = "Issue #10 / 路线图响应式状态",
-                Roadmap = "`[State]`/`State<T>`/`Computed`/`Inject`/`Component` 基类映射 + Store 迁移",
-                Status = "manual",
-                Detail = $"`[State]` {f.StateAttributes}、`State<T>` {f.StateGenericReferences}、`Computed` {f.ComputedReferences}、`Inject` {f.InjectMemberReferences}、`Component` 基类 {f.ComponentBaseClasses}、`Store.*` {f.StoreReferences}。",
+                Issue = "Issue #13 / 路线图响应式状态",
+                Roadmap = "`[State]`/`State<T>`/`AwAUI.UI.Component`/`State<T>` prelude shim 已可编译（v0.13 真实 LensStore）；页面 live 绑定与细粒度响应式待 Issue #13",
+                Status = "partial",
+                Detail = $"`[State]` {f.StateAttributes}、`State<T>` {f.StateGenericReferences}、`Computed` {f.ComputedReferences}、`Inject` {f.InjectMemberReferences}、`Component` 基类 {f.ComponentBaseClasses}、`Store.*` {f.StoreReferences}。v0.13 已支持真实 `LensStore` 类原样编译（见 `samples/awalens-store-mini`）；但导入骨架默认使用 JSON prop/占位 behavior，不会自动创建或接入 live `Store` 实例，`State<T>` 也尚无细粒度依赖追踪与跨组件刷新（Issue #13）。",
             });
         }
         if (f.PlatformReferences > 0 || f.NativeInteropReferences > 0)
@@ -923,7 +999,7 @@ public static class ProjectImporter
                 Issue = "路线图 PlatformServices 适配层 / Issue #9",
                 Roadmap = "小程序 `Wx.*` 桥 / 平台能力适配",
                 Status = "manual",
-                Detail = $"`Platform.*` {f.PlatformReferences} 处、原生互操作 {f.NativeInteropReferences} 处；小程序无对应 API，需重写或移除。",
+                Detail = $"`Platform.*` {f.PlatformReferences} 处、原生互操作 {f.NativeInteropReferences} 处；小程序无对应 API，需重写或移除（`AwAUI.Platform.PreferencesStore` 等常用 prelude shim 除外）。",
             });
         }
         if (f.CustomTags.Values.Sum() > 0)
@@ -933,23 +1009,61 @@ public static class ProjectImporter
                 Id = "custom-components",
                 Title = "自定义组件/标签",
                 Count = f.CustomTags.Values.Sum(),
-                Issue = "路线图自定义组件（usingComponents/slot）",
-                Roadmap = "自定义组件映射",
+                Issue = "路线图自定义组件（usingComponents/slot） / Issue #13",
+                Roadmap = "自定义组件映射；图表标签转换为内建 `<Chart>`",
                 Status = "manual",
-                Detail = string.Join("、", f.CustomTags.Select(p => $"`<{p.Key}>`×{p.Value}")),
+                Detail = string.Join("、", f.CustomTags.Select(p => $"`<{p.Key}>`×{p.Value}" + (IsChartTag(p.Key) ? "（图表标签，需转换为内建 `<Chart>`，见 charts-canvas）" : string.Empty))),
             });
         }
         if (f.ChartReferences > 0)
         {
+            var chartTags = f.CustomTags.Where(p => IsChartTag(p.Key)).Select(p => $"`<{p.Key}>`×{p.Value}").ToList();
+            string chartTagNote = chartTags.Count > 0 ? "；自定义图表标签 " + string.Join("、", chartTags) : string.Empty;
             blockers.Add(new ImportBlocker
             {
                 Id = "charts-canvas",
                 Title = "图表 / DisplayList",
                 Count = f.ChartReferences,
-                Issue = "Issue #5",
-                Roadmap = "Canvas 2D 后端",
+                Issue = "Issue #5 / Issue #13",
+                Roadmap = "内建 `<Chart>`/`awa-chart` 数据适配（当前仅 bar/line/pie 数据，AwAUI.Charts API 与自绘标签尚未自动映射）",
                 Status = "manual",
-                Detail = string.Join("、", f.Charts.Select(p => $"{p.Key}×{p.Value}")) + "；需等待 Canvas 2D 桥，或先降级为数据列表。",
+                Detail = string.Join("、", f.Charts.Select(p => $"{p.Key}×{p.Value}")) + chartTagNote + "；AwAUI.Charts/自绘图表引用目前不会自动映射到内建 `<Chart>`。可手工把数据适配为 `<Chart Data=\"...\" Kind=\"line|bar|pie\">`，或等待 Issue #5/#13 图表适配器；交互/像素还原仍需人工。",
+            });
+        }
+        if (f.OnWheelEvents > 0)
+        {
+            blockers.Add(new ImportBlocker
+            {
+                Id = "onwheel-event",
+                Title = "`@onwheel` 事件（WXML 无滚轮事件）",
+                Count = f.OnWheelEvents,
+                Issue = "Issue #13 / v0.14 显式诊断",
+                Roadmap = "替换为显式按钮/触摸手势或自定义组件",
+                Status = "manual",
+                Detail = $"`@onwheel` {f.OnWheelEvents} 处；WXML 没有滚轮事件，v0.14 会直接报错（WXML has no wheel event）。请改为显式缩放/操作按钮（如 `@onclick` 按钮）或触摸手势/自定义组件。",
+            });
+        }
+        if (f.ExternalCoreReferences > 0 || externalCoreProjects.Count > 0)
+        {
+            bool awaLens = IsAwaLensLike(f, externalCoreProjects);
+            string namespaces = f.ExternalCoreNamespaces.Count > 0
+                ? string.Join("、", f.ExternalCoreNamespaces.Select(n => $"`{n}`"))
+                : "（未在 `using` 中发现，但存在独立 Core 工程）";
+            string projects = externalCoreProjects.Count > 0
+                ? string.Join("、", externalCoreProjects.Select(p => $"`{p}`"))
+                : "（源目录中未定位到独立 Core 工程目录）";
+            string supportNote = awaLens
+                ? "注意：这不表示 `LensStore` 不受支持——v0.13 已通过 `samples/awalens-store-mini` 验证真实上游 `LensStore.cs` + `LensStore.Trend.cs` + `AwaLens.Core` 原样编译（含按参数个数分派重载、模式匹配/多 catch、模板 `Store.*`/`LensText.*`/`Invariant` 包装）。"
+                : "v0.13 已支持真实 LensStore + 上游 Core 源码原样编译（参考 `samples/awalens-store-mini`）。";
+            blockers.Add(new ImportBlocker
+            {
+                Id = "external-core-dependencies",
+                Title = "上游 Core 依赖未随 import 复制",
+                Count = f.ExternalCoreReferences > 0 ? f.ExternalCoreReferences : externalCoreProjects.Count,
+                Issue = "Issue #13 / Issue #11",
+                Roadmap = "v0.13 已验证真实 LensStore + Core 源码原样编译；import 只复制 UI 工程，需手工补齐 Core 源码/桩与最小页面",
+                Status = "manual",
+                Detail = $"检测到 UI 工程根之外的 Core 依赖：命名空间 {namespaces}（`using *.Core` {f.ExternalCoreReferences} 处）、Core 工程 {projects}；这些源码未复制到 `logic/`。{supportNote}需手工把 Core 源码加入 `awa2wx.json` 的 `csharp.sources`，提供缺失桩（如 `StubWorkbook.cs`，反射/嵌入资源需换适配器）与最小页面/控制器。",
             });
         }
         int bcl = f.BclRiskyReferences + f.FileIoReferences + f.NetworkReferences;

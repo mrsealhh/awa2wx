@@ -1,0 +1,18 @@
+/* Mobile overrides for the AwaLens logic sample page. */
+.awa-chart {
+  display: block;
+  width: 100%;
+}
+
+.card {
+  margin: 12px 12px 0;
+}
+
+.pivot-table {
+  width: 100%;
+}
+
+.code {
+  max-height: 220px;
+  overflow-y: auto;
+}

@@ -19,6 +19,7 @@
 - **配置与 CLI DX**：`schema/awa2wx.schema.json`（draft 2020-12，支持 `"$schema"` 编辑器校验）；未知字段给出带 JSON 路径与拼写建议的警告（`BuildResult.ConfigWarnings`、`REPORT.md`、`--strict` 严格模式）；`analyze --json` 与 `inspect --json` 提供机器可读输出。
 - **语言/BCL parity（v0.9）**：命名实参、C# 12 集合表达式 `[a, b]` / `[..items]`、范围/索引 `a[^1]`/`a[1..3]`、用户 `Exception` 子类、`throw` 表达式、`StringComparer` 感知的 `Dictionary`/`HashSet`/`Sorted*`/LINQ（`ThenBy*`/`Distinct`/`OrderBy` 等）、`Array.Empty/Sort/IndexOf`、`Enumerable.Range/Repeat`、`string.Compare`、`Uri.Escape/UnescapeDataString`、`double.IsNaN/IsInfinity` 等；BCL M3 支持 `DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet`/`SortedDictionary`、`TimeSpan.Parse/ParseExact`、`Encoding.UTF8` 与 Base64。
 - **平台能力适配（v0.9）**：`awa2wx.json` 的 `target`/`capabilities` → `capabilities.json` 与编译期 usage（mapped/degraded/rejected）；`Wx.ExportCardPng`（Canvas 2D 纸面卡片→相册/下载）、`Wx.NotifyForeground`、`Wx.RequestSubscribeMessage`、`Wx.ChooseTextFile`、`Awa2Wx.Capabilities.Supports` 编译期折叠裁剪；`Platform.SetFloatingPet/SetTray/NotifyBackground` 在微信目标编译期拒绝；详见 [docs/capabilities.md](docs/capabilities.md)。
+- **真实 AwaLens.Core 逻辑示例（v0.10）**：`samples/awalens-logic-mini` 直接编译未修改的 AwaLens.Core（MIT，commit `0744bff`）CSV 解析/画像/洞察/查询/时间序列源码为 JS；`verify.js` 对 6 个交互场景的 32 个视图成员与 .NET 上游运行生成的 `expected.json` 逐字段比对，并测试真实导出类型、`CsvParser` 解析与 `<Chart>` 渲染。
 - **真实示例**：`samples/awalens-mini` 与 `samples/todo-mini` **均无手写 JS behavior**，已在微信开发者工具模拟器验证 0 异常。
 
 ## 快速开始
@@ -87,6 +88,7 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | 示例 | 说明 |
 | --- | --- |
 | [`samples/awalens-mini`](samples/awalens-mini/README.md) | **旗舰**：AwaLens 真实界面/数据；`OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs` 编译为 JS，无手写 JS 逻辑文件 |
+| [`samples/awalens-logic-mini`](samples/awalens-logic-mini/README.md) | **真实 AwaLens.Core 逻辑**：字节级复制上游 11 个 MIT 源码（CSV 解析/画像/洞察/透视/时间序列）直接编译为 JS，`expected.json` 由 .NET 上游运行生成并在 `verify.js` 逐字段 parity（6 场景 × 32 视图成员） |
 | [`samples/todo-mini`](samples/todo-mini/README.md) | 最小 C# → JS 页面组件（`TodoPage.cs` + `TodoModels.cs`），无手写 JS |
 | [`samples/hello-mini`](samples/hello-mini/README.md) | `awa2wx init` 生成的最小 starter（JS behavior 模式） |
 | `samples/notes-mini` | **纯 `@code` 单文件示例**（`Notes.awaui` 内嵌 C# + 模板表达式/循环包装/lambda 事件）；演示 `[State]`、嵌套 record/class、`Regex`、`int.TryParse(out var)`、`StringBuilder`、`DateTime`、async 事件、`Wx` 存储持久化 |

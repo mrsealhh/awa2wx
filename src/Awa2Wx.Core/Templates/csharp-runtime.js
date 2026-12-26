@@ -241,6 +241,12 @@
   function atIndex(obj, fromEnd) {
     return get(obj, indexFromEnd(obj, fromEnd));
   }
+  function throwIfNull(value, paramName) {
+    if (value === null || value === undefined) {
+      throw new Error("ArgumentNullException: Value cannot be null. (Parameter '" + (paramName || 'value') + "')");
+    }
+    return value;
+  }
   function rangeSlice(obj, start, startFromEnd, end, endFromEnd) {
     var len = seqLength(obj);
     var s = startFromEnd ? len - Number(start) : Number(start);
@@ -277,9 +283,18 @@
     return copy;
   }
 
+  function csValueKey(v) {
+    // Value types used as Dictionary/HashSet keys must compare by value, not by JS reference.
+    if (v instanceof CsDateTime) return "\u0000csdt:" + v._s + ":" + v._t;
+    if (v instanceof CsDateTimeOffset) return "\u0000csdto:" + v._utcS + ":" + v._utcT;
+    if (v instanceof CsDateOnly) return "\u0000csdo:" + v._y + ":" + v._m + ":" + v._d;
+    if (v instanceof CsTimeOnly) return "\u0000csto:" + v._ticks;
+    if (v instanceof CsTimeSpan) return "\u0000csts:" + v._ticks;
+    return v;
+  }
   function csKeyNormalizer(comparer) {
     if (!comparer || !comparer.__csIgnoreCase) return null;
-    return function (k) { return typeof k === 'string' ? k.toUpperCase() : k; };
+    return function (k) { return typeof k === 'string' ? k.toUpperCase() : csValueKey(k); };
   }
   function toComparerFn(cmp, def) {
     if (!cmp) return def || csCompare;
@@ -321,6 +336,7 @@
     return removed;
   };
   List.prototype.ToArray = function () { return this._a.slice(); };
+  List.prototype.AsReadOnly = function () { return this._a; };
   List.prototype.Find = function (pred) {
     for (var i = 0; i < this._a.length; i++) if (pred(this._a[i])) return this._a[i];
     return null;
@@ -352,7 +368,7 @@
     this._m = new Map();
     this._cmp = comparer || null;
     this._norm = csKeyNormalizer(this._cmp);
-    this._idx = this._norm ? new Map() : null;
+    this._idx = new Map();
     if (source !== undefined && source !== null) {
       var self = this;
       if (source instanceof Dictionary || source instanceof SortedDictionary) {
@@ -374,26 +390,24 @@
   Object.defineProperty(Dictionary.prototype, 'Count', { get: function () { return this._m.size; } });
   Object.defineProperty(Dictionary.prototype, 'Keys', { get: function () { return new List(Array.from(this._m.keys())); } });
   Object.defineProperty(Dictionary.prototype, 'Values', { get: function () { return new List(Array.from(this._m.values())); } });
+  Dictionary.prototype._keyOf = function (k) {
+    return this._norm ? this._norm(k) : csValueKey(k);
+  };
   Dictionary.prototype._hasKey = function (k) {
-    if (this._idx) return this._idx.has(this._norm(k));
-    return this._m.has(k);
+    return this._idx.has(this._keyOf(k));
   };
   Dictionary.prototype._realKey = function (k) {
-    return this._idx ? this._idx.get(this._norm(k)) : k;
+    return this._idx.get(this._keyOf(k));
   };
   Dictionary.prototype.Add = function (k, v) {
     if (this._hasKey(k)) throw new Error('An item with the same key has already been added: ' + k);
     this.SetItem(k, v);
   };
   Dictionary.prototype.SetItem = function (k, v) {
-    if (this._idx) {
-      var nk = this._norm(k);
-      if (this._idx.has(nk)) { this._m.set(this._idx.get(nk), v); return; }
-      this._m.set(k, v);
-      this._idx.set(nk, k);
-      return;
-    }
+    var nk = this._keyOf(k);
+    if (this._idx.has(nk)) { this._m.set(this._idx.get(nk), v); return; }
     this._m.set(k, v);
+    this._idx.set(nk, k);
   };
   Dictionary.prototype.GetItem = function (k) {
     if (!this._hasKey(k)) throw new Error('Key not found: ' + k);
@@ -401,16 +415,13 @@
   };
   Dictionary.prototype.ContainsKey = function (k) { return this._hasKey(k); };
   Dictionary.prototype.Remove = function (k) {
-    if (this._idx) {
-      var nk = this._norm(k);
-      if (!this._idx.has(nk)) return false;
-      var orig = this._idx.get(nk);
-      this._idx.delete(nk);
-      return this._m.delete(orig);
-    }
-    return this._m.delete(k);
+    var nk = this._keyOf(k);
+    if (!this._idx.has(nk)) return false;
+    var orig = this._idx.get(nk);
+    this._idx.delete(nk);
+    return this._m.delete(orig);
   };
-  Dictionary.prototype.Clear = function () { this._m.clear(); if (this._idx) this._idx.clear(); };
+  Dictionary.prototype.Clear = function () { this._m.clear(); this._idx.clear(); };
   Dictionary.prototype[Symbol.iterator] = function () {
     var entries = [];
     this._m.forEach(function (v, k) { entries.push({ Key: k, Value: v }); });
@@ -600,17 +611,45 @@
   CsString.prototype.ToLowerInvariant = CsString.prototype.ToLower;
   CsString.prototype.ToUpper = function () { return this.value.toUpperCase(); };
   CsString.prototype.ToUpperInvariant = CsString.prototype.ToUpper;
+  function trimCharsArg(ch) {
+    var out = [];
+    function add(x) {
+      if (Array.isArray(x)) { for (var i = 0; i < x.length; i++) add(x[i]); }
+      else if (x !== undefined && x !== null) {
+        var s = String(x);
+        for (var j = 0; j < s.length; j++) out.push(s.charAt(j));
+      }
+    }
+    add(ch);
+    return out;
+  }
+  function trimArgsText(argsObj) {
+    if (argsObj.length === 0) return null;
+    return trimCharsArg(argsObj.length === 1 ? argsObj[0] : Array.prototype.slice.call(argsObj));
+  }
   CsString.prototype.Trim = function (ch) {
-    if (ch === undefined || ch === null) return this.value.trim();
-    var c = String(ch);
+    var chars = trimArgsText(arguments);
+    if (chars === null) return this.value.trim();
     var s = this.value;
     var a = 0, b = s.length;
-    while (a < b && c.indexOf(s.charAt(a)) >= 0) a++;
-    while (b > a && c.indexOf(s.charAt(b - 1)) >= 0) b--;
+    while (a < b && chars.indexOf(s.charAt(a)) >= 0) a++;
+    while (b > a && chars.indexOf(s.charAt(b - 1)) >= 0) b--;
     return s.slice(a, b);
   };
-  CsString.prototype.TrimStart = function () { return this.value.replace(/^\s+/, ''); };
-  CsString.prototype.TrimEnd = function () { return this.value.replace(/\s+$/, ''); };
+  CsString.prototype.TrimStart = function (ch) {
+    var chars = trimArgsText(arguments);
+    if (chars === null) return this.value.replace(/^\s+/, '');
+    var s = this.value, a = 0;
+    while (a < s.length && chars.indexOf(s.charAt(a)) >= 0) a++;
+    return s.slice(a);
+  };
+  CsString.prototype.TrimEnd = function (ch) {
+    var chars = trimArgsText(arguments);
+    if (chars === null) return this.value.replace(/\s+$/, '');
+    var s = this.value, b = s.length;
+    while (b > 0 && chars.indexOf(s.charAt(b - 1)) >= 0) b--;
+    return s.slice(0, b);
+  };
   CsString.prototype.Contains = function (x, cmp) {
     return isIgnoreCase(cmp)
       ? this.value.toLowerCase().indexOf(String(x).toLowerCase()) >= 0
@@ -1801,7 +1840,12 @@
     return tsFromTicks(secOfDay * TICKS_PER_SECOND + this._t);
   });
   dtGetter('Ticks', function () {
-    return (this._s + EPOCH_OFFSET_SECONDS) * TICKS_PER_SECOND + this._t;
+    // At modern dates Ticks (~6.4e17) exceeds 2^53, so the exact value cannot be represented.
+    // Floor the sub-second part to a 128-tick grid (still inside the same second, so it never
+    // crosses a second/day boundary) instead of letting IEEE rounding push 23:59:59.9999999
+    // up to next-day 00:00, which would break tick-based range endpoints.
+    var base = (this._s + EPOCH_OFFSET_SECONDS) * TICKS_PER_SECOND;
+    return base + Math.floor(this._t / 128) * 128;
   });
   dtGetter('Kind', function () { return this._kind; });
 
@@ -3079,35 +3123,36 @@
 
   function HashSet(items, comparer) {
     this._s = new Set();
+    this._keys = new Map();
     this._cmp = comparer || null;
     this._ic = !!(comparer && comparer.__csIgnoreCase);
-    this._idx = this._ic ? new Map() : null;
     if (items !== undefined && items !== null) {
       var a = toArray(items);
       for (var i = 0; i < a.length; i++) this.Add(a[i]);
     }
   }
-  HashSet.prototype._key = function (v) { return this._ic && typeof v === 'string' ? v.toUpperCase() : v; };
-  HashSet.prototype._has = function (v) { return this._idx ? this._idx.has(this._key(v)) : this._s.has(v); };
+  HashSet.prototype._key = function (v) {
+    if (this._ic && typeof v === 'string') return v.toUpperCase();
+    return csValueKey(v);
+  };
+  HashSet.prototype._has = function (v) { return this._keys.has(this._key(v)); };
   Object.defineProperty(HashSet.prototype, 'Count', { get: function () { return this._s.size; }, enumerable: false, configurable: true });
   HashSet.prototype.Add = function (v) {
-    if (this._has(v)) return false;
+    var k = this._key(v);
+    if (this._keys.has(k)) return false;
+    this._keys.set(k, v);
     this._s.add(v);
-    if (this._idx) this._idx.set(this._key(v), v);
     return true;
   };
   HashSet.prototype.Remove = function (v) {
-    if (this._idx) {
-      var k = this._key(v);
-      if (!this._idx.has(k)) return false;
-      var orig = this._idx.get(k);
-      this._idx.delete(k);
-      return this._s.delete(orig);
-    }
-    return this._s.delete(v);
+    var k = this._key(v);
+    if (!this._keys.has(k)) return false;
+    var orig = this._keys.get(k);
+    this._keys.delete(k);
+    return this._s.delete(orig);
   };
   HashSet.prototype.Contains = function (v) { return this._has(v); };
-  HashSet.prototype.Clear = function () { this._s.clear(); if (this._idx) this._idx.clear(); };
+  HashSet.prototype.Clear = function () { this._s.clear(); this._keys.clear(); };
   HashSet.prototype.UnionWith = function (other) {
     var a = toArray(other);
     for (var i = 0; i < a.length; i++) this.Add(a[i]);
@@ -4609,7 +4654,7 @@
     this._m = new Map();
     this._cmp = comparer || null;
     this._norm = csKeyNormalizer(this._cmp);
-    this._idx = this._norm ? new Map() : null;
+    this._idx = new Map();
     if (source === undefined || source === null) return;
     if (source instanceof SortedDictionary || source instanceof Dictionary) {
       var self = this;
@@ -4634,42 +4679,37 @@
       return new List(sdSortedKeys(this).map(function (k) { return self._m.get(k); }));
     }, enumerable: false, configurable: true
   });
+  SortedDictionary.prototype._keyOf = function (k) {
+    return this._norm ? this._norm(k) : csValueKey(k);
+  };
   SortedDictionary.prototype._hasKey = function (k) {
-    if (this._idx) return this._idx.has(this._norm(k));
-    return this._m.has(k);
+    return this._idx.has(this._keyOf(k));
   };
   SortedDictionary.prototype._realKey = function (k) {
-    return this._idx ? this._idx.get(this._norm(k)) : k;
+    return this._idx.get(this._keyOf(k));
   };
   SortedDictionary.prototype.Add = function (k, v) {
     if (this._hasKey(k)) throw new Error('ArgumentException: An item with the same key has already been added: ' + k);
     this.SetItem(k, v);
   };
   SortedDictionary.prototype.SetItem = function (k, v) {
-    if (this._idx) {
-      var nk = this._norm(k);
-      if (this._idx.has(nk)) { this._m.set(this._idx.get(nk), v); return; }
-      this._m.set(k, v);
-      this._idx.set(nk, k);
-      return;
-    }
+    var nk = this._keyOf(k);
+    if (this._idx.has(nk)) { this._m.set(this._idx.get(nk), v); return; }
     this._m.set(k, v);
+    this._idx.set(nk, k);
   };
   SortedDictionary.prototype.GetItem = function (k) {
     if (!this._hasKey(k)) throw new Error('KeyNotFoundException: The given key ' + k + ' was not present in the dictionary.');
     return this._m.get(this._realKey(k));
   };
   SortedDictionary.prototype.Remove = function (k) {
-    if (this._idx) {
-      var nk = this._norm(k);
-      if (!this._idx.has(nk)) return false;
-      var orig = this._idx.get(nk);
-      this._idx.delete(nk);
-      return this._m.delete(orig);
-    }
-    return this._m.delete(k);
+    var nk = this._keyOf(k);
+    if (!this._idx.has(nk)) return false;
+    var orig = this._idx.get(nk);
+    this._idx.delete(nk);
+    return this._m.delete(orig);
   };
-  SortedDictionary.prototype.Clear = function () { this._m.clear(); if (this._idx) this._idx.clear(); };
+  SortedDictionary.prototype.Clear = function () { this._m.clear(); this._idx.clear(); };
   SortedDictionary.prototype.ContainsKey = function (k) { return this._hasKey(k); };
   SortedDictionary.prototype.ContainsValue = function (v) {
     var found = false;
@@ -4858,6 +4898,7 @@
     isInfinity: isInfinity,
     indexFromEnd: indexFromEnd,
     atIndex: atIndex,
+    throwIfNull: throwIfNull,
     rangeSlice: rangeSlice,
     arraySort: arraySort,
     arraySortRange: arraySortRange,

@@ -32,6 +32,8 @@ jobs:
           node --check samples/hello-mini/verify.js
           node --check samples/chart-mini/verify.js
           node --check samples/component-mini/verify.js
+          node --check samples/pigdesk-mini/verify.js
+          node --check samples/awalens-logic-mini/verify.js
           node --check src/Awa2Wx.Core/Templates/awa-chart.js
           node --check src/Awa2Wx.Core/Templates/csharp-runtime.js
           node --check src/Awa2Wx.Core/Templates/awa2wx-canvas.js
@@ -65,3 +67,6 @@ jobs:
             artifacts/component/miniprogram
             artifacts/component/preview
             artifacts/component/REPORT.md
+            artifacts/awalens-logic/miniprogram
+            artifacts/awalens-logic/preview
+            artifacts/awalens-logic/REPORT.md

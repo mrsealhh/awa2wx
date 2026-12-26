@@ -510,8 +510,8 @@ public sealed class TemplateLoweringM2Tests : IDisposable
             <div>
               @foreach (var item in Items)
               {
-                @{ var doubled = item * 2; }
-                <text>@doubled</text>
+                @{ for (int j = 0; j < 2; j++) { } }
+                <text>@item</text>
               }
             </div>
             @code {
@@ -521,7 +521,7 @@ public sealed class TemplateLoweringM2Tests : IDisposable
         project = WriteProject(blockInLoop);
         ex = Assert.Throws<CompileException>(() => Awa2WxCompiler.Build(project, Path.Combine(_tempDir, "out")));
         Assert.Matches(@"pages/Counter\.awaui:5\b", ex.Message.Replace('\\', '/'));
-        Assert.Contains("inside @foreach", ex.Message);
+        Assert.Contains("Unsupported statement", ex.Message);
 
         const string nestedBinder = """
             @namespace Demo.Templates

@@ -134,6 +134,23 @@ internal static class ComponentEventLowering
                     var childLoopVars = new List<string>(loopVars) { forEach.VarName };
                     return new MarkupForEach(forEach.VarName, forEach.CollectionExpr, WalkNodes(forEach.Children, childLoopVars), forEach.Line);
                 }
+                case MarkupFor forNode:
+                {
+                    var childLoopVars = new List<string>(loopVars);
+                    if (!string.IsNullOrEmpty(forNode.VarName)) childLoopVars.Add(forNode.VarName);
+                    return new MarkupFor(forNode.VarName, forNode.Declaration, forNode.Condition, forNode.Incrementor, WalkNodes(forNode.Children, childLoopVars), forNode.Line);
+                }
+                case MarkupWhile whileNode:
+                    return new MarkupWhile(whileNode.Condition, WalkNodes(whileNode.Children, loopVars), whileNode.Line);
+                case MarkupSwitch switchNode:
+                {
+                    var sections = new List<MarkupSwitchSection>(switchNode.Sections.Count);
+                    foreach (MarkupSwitchSection section in switchNode.Sections)
+                    {
+                        sections.Add(new MarkupSwitchSection(section.Label, section.IsDefault, WalkNodes(section.Children, loopVars), section.Line));
+                    }
+                    return new MarkupSwitch(switchNode.Expression, sections, switchNode.Line);
+                }
                 case MarkupElement element:
                 {
                     var attrs = new List<MarkupAttr>(element.Attrs.Count);

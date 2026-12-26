@@ -790,6 +790,27 @@ public static class Awa2WxCompiler
                         yield return nested;
                     }
                     break;
+                case MarkupFor forNode:
+                    foreach (var nestedFor in EnumerateElementTags(forNode.Children))
+                    {
+                        yield return nestedFor;
+                    }
+                    break;
+                case MarkupWhile whileNode:
+                    foreach (var nestedWhile in EnumerateElementTags(whileNode.Children))
+                    {
+                        yield return nestedWhile;
+                    }
+                    break;
+                case MarkupSwitch switchNode:
+                    foreach (MarkupSwitchSection section in switchNode.Sections)
+                    {
+                        foreach (var nestedSection in EnumerateElementTags(section.Children))
+                        {
+                            yield return nestedSection;
+                        }
+                    }
+                    break;
             }
         }
     }
@@ -856,6 +877,18 @@ public static class Awa2WxCompiler
                     break;
                 case MarkupForEach forEach:
                     ValidateComponentUsage(forEach.Children, components, displayPath);
+                    break;
+                case MarkupFor forNode:
+                    ValidateComponentUsage(forNode.Children, components, displayPath);
+                    break;
+                case MarkupWhile whileNode:
+                    ValidateComponentUsage(whileNode.Children, components, displayPath);
+                    break;
+                case MarkupSwitch switchNode:
+                    foreach (MarkupSwitchSection section in switchNode.Sections)
+                    {
+                        ValidateComponentUsage(section.Children, components, displayPath);
+                    }
                     break;
             }
         }

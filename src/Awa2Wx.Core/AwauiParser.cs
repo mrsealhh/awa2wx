@@ -47,7 +47,7 @@ public sealed class AwauiParser
         string markupOnly = ExtractCodeBlocks(cleaned, codeBlocks);
         var parser = new AwauiParser(markupOnly);
         parser.SkipProlog();
-        var nodes = parser.ParseNodes(stopAtBrace: false, closingTag: null);
+        var nodes = parser.ParseNodes(stopAtBrace: false, closingTag: null, stopAtSwitchLabel: false);
         parser.SkipWhitespace();
         if (parser._pos < parser._source.Length)
         {
@@ -345,7 +345,7 @@ public sealed class AwauiParser
         }
     }
 
-    private List<MarkupNode> ParseNodes(bool stopAtBrace, string? closingTag)
+    private List<MarkupNode> ParseNodes(bool stopAtBrace, string? closingTag, bool stopAtSwitchLabel)
     {
         var nodes = new List<MarkupNode>();
         var text = new StringBuilder();
@@ -366,6 +366,11 @@ public sealed class AwauiParser
             char c = _source[_pos];
 
             if (stopAtBrace && c == '}')
+            {
+                FlushText();
+                return nodes;
+            }
+            if (stopAtSwitchLabel && (c == 'c' || c == 'd') && AtSwitchSectionLabel())
             {
                 FlushText();
                 return nodes;
@@ -401,6 +406,27 @@ public sealed class AwauiParser
                     textLine = LineAt(_pos);
                     continue;
                 }
+                if (IsDirective("@for"))
+                {
+                    FlushText();
+                    nodes.Add(ParseFor());
+                    textLine = LineAt(_pos);
+                    continue;
+                }
+                if (IsDirective("@while"))
+                {
+                    FlushText();
+                    nodes.Add(ParseWhile());
+                    textLine = LineAt(_pos);
+                    continue;
+                }
+                if (IsDirective("@switch"))
+                {
+                    FlushText();
+                    nodes.Add(ParseSwitch());
+                    textLine = LineAt(_pos);
+                    continue;
+                }
                 if (_pos + 1 < _source.Length && _source[_pos + 1] == '{')
                 {
                     FlushText();
@@ -411,10 +437,6 @@ public sealed class AwauiParser
                 if (IsDirective("@code") || IsDirective("@inject"))
                 {
                     throw new CompileException($"'{ReadDirectiveWord()}' blocks are not supported by the mini-program subset at line {LineAt(_pos)}. Move logic into page behavior JS.");
-                }
-                if (IsDirective("@for") || IsDirective("@while") || IsDirective("@switch"))
-                {
-                    throw new CompileException($"'{ReadDirectiveWord()}' is not supported by the mini-program subset at line {LineAt(_pos)}. Use @foreach or precompute data in JS.");
                 }
             }
 
@@ -444,6 +466,9 @@ public sealed class AwauiParser
         MarkupText t => t.Line,
         MarkupIf i => i.Line,
         MarkupForEach f => f.Line,
+        MarkupFor f => f.Line,
+        MarkupWhile w => w.Line,
+        MarkupSwitch s => s.Line,
         MarkupStatementBlock s => s.Line,
         _ => 0,
     };
@@ -531,7 +556,7 @@ public sealed class AwauiParser
         var children = new List<MarkupNode>();
         if (!selfClosing && !VoidTags.Contains(tag))
         {
-            children = ParseNodes(stopAtBrace: false, closingTag: tag);
+            children = ParseNodes(stopAtBrace: false, closingTag: tag, stopAtSwitchLabel: false);
             SkipWhitespace();
             if (!StartsWith("</"))
             {
@@ -609,6 +634,222 @@ public sealed class AwauiParser
         return new MarkupForEach(varName, expr, ParseBlock(), line);
     }
 
+    private MarkupFor ParseFor()
+    {
+        int line = LineAt(_pos);
+        string header = ParseParenGroupAfterKeyword("@for");
+        List<string> parts = SplitTopLevel(header, ';');
+        if (parts.Count != 3)
+        {
+            throw new CompileException($"Unsupported @for header at line {line}: '({header})'. Expected '@for (var i = 0; i < count; i++)'.");
+        }
+        string declaration = parts[0].Trim();
+        string condition = RequireExpression(parts[1], line);
+        string incrementor = RequireExpression(parts[2], line);
+        Match decl = Regex.Match(declaration, @"^(?:var\s+)?(?<type>[A-Za-z_][A-Za-z0-9_\.]*(?:\s*<[^;=]+>)?(?:\s*\[\s*\])?\??)\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?<init>.+)$", RegexOptions.Singleline);
+        if (!decl.Success)
+        {
+            throw new CompileException($"Unsupported @for initializer at line {line}: '{declaration}'. Declare a single loop variable, e.g. 'var i = 0'.");
+        }
+        string varName = decl.Groups["name"].Value;
+        return new MarkupFor(varName, declaration, condition, incrementor, ParseBlock(), line);
+    }
+
+    private MarkupWhile ParseWhile()
+    {
+        int line = LineAt(_pos);
+        string condition = ParseParenGroupAfterKeyword("@while");
+        return new MarkupWhile(RequireExpression(condition, line), ParseBlock(), line);
+    }
+
+    private MarkupSwitch ParseSwitch()
+    {
+        int line = LineAt(_pos);
+        string expression = ParseParenGroupAfterKeyword("@switch");
+        RequireExpression(expression, line);
+        SkipWhitespace();
+        if (_pos >= _source.Length || _source[_pos] != '{')
+        {
+            throw new CompileException($"Expected '{{' after @switch (...) at line {LineAt(_pos)}.");
+        }
+        _pos++;
+        var sections = new List<MarkupSwitchSection>();
+        while (true)
+        {
+            SkipWhitespace();
+            if (_pos >= _source.Length)
+            {
+                throw new CompileException($"Missing closing '}}' for @switch opened at line {line}.");
+            }
+            if (_source[_pos] == '}')
+            {
+                _pos++;
+                break;
+            }
+            int sectionLine = LineAt(_pos);
+            bool isDefault = false;
+            string? label = null;
+            if (IsWordAt(_pos, "case"))
+            {
+                _pos += 4;
+                while (_pos < _source.Length && (_source[_pos] == ' ' || _source[_pos] == '\t')) _pos++;
+                label = ReadCaseLabel(sectionLine);
+                if (label.Length == 0)
+                {
+                    throw new CompileException($"Empty case label in @switch at line {sectionLine}.");
+                }
+            }
+            else if (IsWordAt(_pos, "default"))
+            {
+                _pos += 7;
+                while (_pos < _source.Length && (_source[_pos] == ' ' || _source[_pos] == '\t')) _pos++;
+                if (_pos >= _source.Length || _source[_pos] != ':')
+                {
+                    throw new CompileException($"Expected ':' after 'default' in @switch at line {sectionLine}.");
+                }
+                _pos++;
+                isDefault = true;
+            }
+            else
+            {
+                throw new CompileException($"Expected 'case <label>:' or 'default:' in @switch at line {LineAt(_pos)}.");
+            }
+            List<MarkupNode> children = ParseNodes(stopAtBrace: true, closingTag: null, stopAtSwitchLabel: true);
+            children = StripBreakLines(children);
+            sections.Add(new MarkupSwitchSection(label, isDefault, children, sectionLine));
+        }
+        return new MarkupSwitch(expression.Trim(), sections, line);
+    }
+
+    private string ReadCaseLabel(int sectionLine)
+    {
+        int start = _pos;
+        int paren = 0;
+        int bracket = 0;
+        char quote = '\0';
+        while (_pos < _source.Length)
+        {
+            char c = _source[_pos];
+            if (quote != '\0')
+            {
+                if (c == '\\') { _pos += 2; continue; }
+                if (c == quote) quote = '\0';
+                _pos++;
+                continue;
+            }
+            if (c == '\n' || c == '\r')
+            {
+                throw new CompileException($"Expected ':' after 'case' label in @switch at line {sectionLine}.");
+            }
+            if (c == '\'' || c == '"') { quote = c; _pos++; continue; }
+            if (c == '(') paren++;
+            else if (c == ')') paren--;
+            else if (c == '[') bracket++;
+            else if (c == ']') bracket--;
+            else if (c == ':' && paren == 0 && bracket == 0)
+            {
+                string label = _source.Substring(start, _pos - start).Trim();
+                _pos++;
+                return label;
+            }
+            _pos++;
+        }
+        throw new CompileException($"Expected ':' after 'case' label in @switch at line {sectionLine}.");
+    }
+
+    private static List<string> SplitTopLevel(string text, char separator)
+    {
+        var parts = new List<string>();
+        int start = 0;
+        int paren = 0;
+        int bracket = 0;
+        char quote = '\0';
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (quote != '\0')
+            {
+                if (c == '\\') { i++; continue; }
+                if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') { quote = c; continue; }
+            if (c == '(') paren++;
+            else if (c == ')') paren--;
+            else if (c == '[') bracket++;
+            else if (c == ']') bracket--;
+            else if (c == separator && paren == 0 && bracket == 0)
+            {
+                parts.Add(text.Substring(start, i - start));
+                start = i + 1;
+            }
+        }
+        parts.Add(text.Substring(start));
+        return parts;
+    }
+
+    private static List<MarkupNode> StripBreakLines(List<MarkupNode> nodes)
+    {
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            if (nodes[i] is not MarkupText text) continue;
+            string[] lines = text.Raw.Split('\n');
+            var kept = new List<string>(lines.Length);
+            bool changed = false;
+            foreach (string line in lines)
+            {
+                if (Regex.IsMatch(line, @"^\s*break\s*;\s*$"))
+                {
+                    changed = true;
+                    continue;
+                }
+                kept.Add(line);
+            }
+            if (changed)
+            {
+                nodes[i] = new MarkupText(string.Join("\n", kept), text.Line);
+            }
+        }
+        return nodes;
+    }
+
+    private bool IsWordAt(int position, string word)
+    {
+        if (position < 0 || position + word.Length > _source.Length) return false;
+        if (string.CompareOrdinal(_source, position, word, 0, word.Length) != 0) return false;
+        int end = position + word.Length;
+        return end >= _source.Length || !(char.IsLetterOrDigit(_source[end]) || _source[end] == '_');
+    }
+
+    private bool AtSwitchSectionLabel()
+    {
+        if (!IsWordAt(_pos, "case") && !IsWordAt(_pos, "default")) return false;
+        int p = _pos - 1;
+        while (p >= 0 && (_source[p] == ' ' || _source[p] == '\t' || _source[p] == '\r')) p--;
+        if (p >= 0 && _source[p] != '\n' && _source[p] != '}' && _source[p] != ';' && _source[p] != '{') return false;
+        // Require a ':' before the end of the line so ordinary prose like "case closed" is not split.
+        int q = _pos;
+        char quote = '\0';
+        int paren = 0;
+        while (q < _source.Length && _source[q] != '\n' && _source[q] != '\r')
+        {
+            char c = _source[q];
+            if (quote != '\0')
+            {
+                if (c == '\\') { q += 2; continue; }
+                if (c == quote) quote = '\0';
+                q++;
+                continue;
+            }
+            if (c == '\'' || c == '"') { quote = c; q++; continue; }
+            if (c == '(') paren++;
+            else if (c == ')') paren--;
+            else if (c == ':' && paren == 0) return true;
+            q++;
+        }
+        return false;
+    }
+
     private List<MarkupNode> ParseBlock()
     {
         SkipWhitespace();
@@ -618,7 +859,7 @@ public sealed class AwauiParser
         }
         int openLine = LineAt(_pos);
         _pos++;
-        var children = ParseNodes(stopAtBrace: true, closingTag: null);
+        var children = ParseNodes(stopAtBrace: true, closingTag: null, stopAtSwitchLabel: false);
         if (_pos >= _source.Length || _source[_pos] != '}')
         {
             throw new CompileException($"Missing '}}' for block opened at line {openLine}.");

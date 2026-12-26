@@ -225,15 +225,16 @@ public sealed class ImportTests : IDisposable
         Assert.Contains("LensStore", report);
 
         ImportedPage mainView = Assert.Single(result.Pages, p => p.SourcePath.EndsWith("MainView.awaui", StringComparison.Ordinal) || p.Name == "mainview");
-        // MainView still uses unsupported directives (@for etc.), so it stays inactive and gets a placeholder behavior.
-        Assert.False(mainView.PreflightOk);
-        Assert.False(mainView.Active);
-        Assert.NotNull(mainView.PreflightError);
-        Assert.Null(mainView.ComponentClass);
-        Assert.True(mainView.PlaceholderBehavior);
-        Assert.Equal("behavior/mainview.page.js", mainView.BehaviorPath);
+        // Since v0.8 template lowering supports @for/@while/@switch, MainView now passes markup preflight
+        // and becomes an active @code C# component page (the build attempt still reports remaining gaps such as custom chart components).
+        Assert.True(mainView.PreflightOk);
+        Assert.True(mainView.Active);
+        Assert.Null(mainView.PreflightError);
+        Assert.Equal("AwaLens.Pages.MainView", mainView.ComponentClass);
+        Assert.False(mainView.PlaceholderBehavior);
+        Assert.Null(mainView.BehaviorPath);
 
-        Assert.True(result.PlaceholderPageEmitted);
+        Assert.False(result.PlaceholderPageEmitted);
         Assert.Contains(result.Blockers, b => b.Id == "awaui-code-blocks");
         Assert.Contains(result.Blockers, b => b.Id == "template-csharp-expressions");
         Assert.Contains(result.Blockers, b => b.Id == "charts-canvas");

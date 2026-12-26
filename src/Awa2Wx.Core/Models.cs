@@ -21,6 +21,18 @@ public sealed record MarkupBranch(string? Condition, List<MarkupNode> Children, 
 
 public sealed record MarkupForEach(string VarName, string CollectionExpr, List<MarkupNode> Children, int Line) : MarkupNode;
 
+/// <summary>A C# <c>@for (init; condition; incrementor) { ... }</c> markup loop.</summary>
+public sealed record MarkupFor(string VarName, string Declaration, string Condition, string Incrementor, List<MarkupNode> Children, int Line) : MarkupNode;
+
+/// <summary>A C# <c>@while (condition) { ... }</c> markup loop.</summary>
+public sealed record MarkupWhile(string Condition, List<MarkupNode> Children, int Line) : MarkupNode;
+
+/// <summary>A C# <c>@switch (expr) { case ...: ... default: ... }</c> markup branch.</summary>
+public sealed record MarkupSwitch(string Expression, List<MarkupSwitchSection> Sections, int Line) : MarkupNode;
+
+/// <summary>One <c>case label:</c> or <c>default:</c> section inside <see cref="MarkupSwitch"/>.</summary>
+public sealed record MarkupSwitchSection(string? Label, bool IsDefault, List<MarkupNode> Children, int Line);
+
 /// <summary>An inline <c>@{ ... }</c> C# statement block in markup; no visual output.</summary>
 public sealed record MarkupStatementBlock(string Code, int Line) : MarkupNode;
 

@@ -20,8 +20,8 @@ internal sealed class TemplateLoweringResult
 }
 
 /// <summary>
-/// Lowers real C# template expressions, loop item wrappers and lambda events in an <c>.awaui</c>
-/// document into generated C# partial-class members plus WXML-safe expressions.
+/// Lowers real C# template expressions, loop item wrappers, statement blocks and lambda events
+/// in an <c>.awaui</c> document into generated C# partial-class members plus WXML-safe expressions.
 /// Unsupported constructs fail with a <see cref="CompileException"/> that points at the markup line.
 /// </summary>
 internal static class TemplateLowering
@@ -73,6 +73,7 @@ internal static class TemplateLowering
         private readonly List<BlockPlan> _blocks = new();
         private readonly List<MarkupNode> _loweredNodes = new();
         private readonly StringBuilder _probeMain = new();
+        private List<GuardTerm> _activeGuards = new();
 
         private int _nextId;
         private int _processedEventCount;
@@ -194,108 +195,344 @@ internal static class TemplateLowering
                     return new MarkupElement(element.Tag, attrs, children, element.Line);
                 }
                 case MarkupIf ifNode:
-                {
-                    var branches = new List<MarkupBranch>();
-                    for (int i = 0; i < ifNode.Branches.Count; i++)
-                    {
-                        MarkupBranch branch = ifNode.Branches[i];
-                        ConditionPlan? condition = null;
-                        if (branch.Condition != null)
-                        {
-                            condition = PrepareCondition(branch.Condition, branch.Line, scope, loop);
-                        }
-
-                        if (i == 0)
-                        {
-                            AppendLineDirective(_probeMain, branch.Line);
-                            _probeMain.Append("if (");
-                        }
-                        else if (condition != null)
-                        {
-                            AppendLineDirective(_probeMain, branch.Line);
-                            _probeMain.Append("else if (");
-                        }
-                        else
-                        {
-                            _probeMain.Append("else");
-                        }
-
-                        LexicalScope branchScope = scope.Child();
-                        if (condition != null)
-                        {
-                            condition.Expr.ProbeOffset = _probeMain.Length;
-                            _probeMain.Append(condition.Expr.ProbeRaw).Append(")\n{\n");
-                            foreach (BinderPlan binder in condition.Binders)
-                            {
-                                _probeMain.Append("var ").Append(binder.ProbeVar).Append(" = ").Append(binder.Name).Append(";\n");
-                                branchScope.Bind(binder.Name, binder.AccessorCall);
-                            }
-                            _probeMain.AppendLine("#line hidden");
-                        }
-                        else
-                        {
-                            _probeMain.Append("\n{\n");
-                        }
-
-                        var children = new List<MarkupNode>();
-                        WalkNodes(branch.Children, loop, branchScope, children);
-                        _probeMain.Append("}\n");
-                        branches.Add(new MarkupBranch(condition?.Expr.Marker, children, branch.Line));
-                    }
-                    return new MarkupIf(branches, ifNode.Line);
-                }
+                    return WalkIf(ifNode, loop, scope);
                 case MarkupForEach forEach:
-                {
-                    if (loop != null)
-                    {
-                        for (LoopScope? ancestor = loop; ancestor != null; ancestor = ancestor.Parent)
-                        {
-                            if (string.Equals(ancestor.VarName, forEach.VarName, StringComparison.Ordinal))
-                            {
-                                throw Error(forEach.Line, $"Nested @foreach iteration variable '{forEach.VarName}' conflicts with an enclosing loop variable in C# template mode. Use a distinct variable name.");
-                            }
-                        }
-                    }
-                    int loopId = _loops.Count;
-                    string collectionRaw = forEach.CollectionExpr.Trim();
-                    var scopeLoop = new LoopScope
-                    {
-                        Id = loopId,
-                        Parent = loop,
-                        VarName = forEach.VarName,
-                        Line = forEach.Line,
-                        CollectionProbeRaw = collectionRaw,
-                        CollectionEmitRaw = RewriteScopeIdentifiers(collectionRaw, scope, forEach.Line),
-                        CollectionProbeVar = $"__col{loopId}",
-                        LoopVarProbeVar = $"__lv{loopId}",
-                    };
-                    _loops.Add(scopeLoop);
-                    loop?.Children.Add(scopeLoop);
-
-                    _probeMain.Append("{\n");
-                    AppendLineDirective(_probeMain, forEach.Line);
-                    _probeMain.Append("var ").Append(scopeLoop.CollectionProbeVar).Append(" = ").Append(scopeLoop.CollectionProbeRaw).AppendLine(";");
-                    _probeMain.AppendLine("#line hidden");
-                    _probeMain.Append("foreach (var ").Append(forEach.VarName).Append(" in ").Append(scopeLoop.CollectionProbeVar).AppendLine(")");
-                    _probeMain.AppendLine("{");
-                    _probeMain.Append("var ").Append(scopeLoop.LoopVarProbeVar).Append(" = ").Append(forEach.VarName).AppendLine(";");
-                    var children = new List<MarkupNode>();
-                    WalkNodes(forEach.Children, scopeLoop, scope, children);
-                    _probeMain.Append("}\n}\n");
-                    return new MarkupForEach(forEach.VarName, scopeLoop.WxmlCollectionExpr, children, forEach.Line);
-                }
+                    return WalkForEach(forEach, loop, scope);
+                case MarkupFor forNode:
+                    return WalkFor(forNode, loop, scope);
+                case MarkupWhile whileNode:
+                    return WalkWhile(whileNode, loop, scope);
+                case MarkupSwitch switchNode:
+                    return WalkSwitch(switchNode, loop, scope);
                 default:
                     throw new CompileException($"Unsupported node type {node.GetType().Name} in C# template mode ({_pathDisplay}).");
             }
         }
 
-        private void RegisterStatementBlock(MarkupStatementBlock statementBlock, LoopScope? loop, LexicalScope scope)
+        private MarkupNode WalkIf(MarkupIf ifNode, LoopScope? loop, LexicalScope scope)
+        {
+            var branches = new List<MarkupBranch>();
+            var priorConditions = new List<TemplateExpr>();
+            for (int i = 0; i < ifNode.Branches.Count; i++)
+            {
+                MarkupBranch branch = ifNode.Branches[i];
+                LexicalScope branchScope = scope.Child();
+                ConditionPlan? condition = null;
+                if (branch.Condition != null)
+                {
+                    condition = PrepareCondition(branch.Condition, branch.Line, scope, loop);
+                }
+
+                if (i == 0)
+                {
+                    AppendLineDirective(_probeMain, branch.Line);
+                    _probeMain.Append("if (");
+                }
+                else if (condition != null)
+                {
+                    AppendLineDirective(_probeMain, branch.Line);
+                    _probeMain.Append("else if (");
+                }
+                else
+                {
+                    _probeMain.Append("else");
+                }
+
+                if (condition != null)
+                {
+                    condition.Expr.ProbeOffset = _probeMain.Length;
+                    _probeMain.Append(condition.Expr.ProbeRaw).Append(")\n{\n");
+                    foreach (BinderPlan binder in condition.Binders)
+                    {
+                        _probeMain.Append("var ").Append(binder.ProbeVar).Append(" = ").Append(binder.Name).Append(";\n");
+                        branchScope.BindBinder(binder);
+                    }
+                    _probeMain.AppendLine("#line hidden");
+                }
+                else
+                {
+                    _probeMain.Append("\n{\n");
+                }
+
+                var branchGuards = new List<GuardTerm>(_activeGuards);
+                foreach (TemplateExpr prior in priorConditions)
+                {
+                    branchGuards.Add(new GuardTerm(prior, false));
+                }
+                if (condition != null)
+                {
+                    branchGuards.Add(new GuardTerm(condition.Expr, true));
+                    priorConditions.Add(condition.Expr);
+                }
+
+                List<GuardTerm> savedGuards = _activeGuards;
+                _activeGuards = branchGuards;
+                var children = new List<MarkupNode>();
+                WalkNodes(branch.Children, loop, branchScope, children);
+                _activeGuards = savedGuards;
+                _probeMain.Append("}\n");
+                branches.Add(new MarkupBranch(condition?.Expr.Marker, children, branch.Line));
+            }
+            return new MarkupIf(branches, ifNode.Line);
+        }
+
+        private MarkupNode WalkForEach(MarkupForEach forEach, LoopScope? loop, LexicalScope scope)
         {
             if (loop != null)
             {
-                throw Error(statementBlock.Line, "Inline '@{ ... }' statement blocks inside @foreach are not supported in C# template mode yet; compute the value in a helper method or precompute the collection in @code.");
+                for (LoopScope? ancestor = loop; ancestor != null; ancestor = ancestor.Parent)
+                {
+                    if (ancestor.Kind != LoopKind.While && string.Equals(ancestor.VarName, forEach.VarName, StringComparison.Ordinal))
+                    {
+                        throw Error(forEach.Line, $"Nested @foreach iteration variable '{forEach.VarName}' conflicts with an enclosing loop variable in C# template mode. Use a distinct variable name.");
+                    }
+                }
+            }
+            int loopId = _loops.Count;
+            string collectionRaw = forEach.CollectionExpr.Trim();
+            string collectionEmit = RewriteScopeIdentifiers(collectionRaw, scope, sourceLoop: null, forEach.Line);
+            var scopeLoop = new LoopScope
+            {
+                Id = loopId,
+                Kind = LoopKind.ForEach,
+                Parent = loop,
+                VarName = forEach.VarName,
+                Line = forEach.Line,
+                CollectionProbeRaw = collectionRaw,
+                CollectionEmitRaw = collectionEmit,
+                CollectionProbeVar = $"__col{loopId}",
+                LoopVarProbeVar = $"__lv{loopId}",
+            };
+            _loops.Add(scopeLoop);
+            loop?.Children.Add(scopeLoop);
+
+            _probeMain.Append("{\n");
+            AppendLineDirective(_probeMain, forEach.Line);
+            _probeMain.Append("var ").Append(scopeLoop.CollectionProbeVar).Append(" = ").Append(collectionRaw).AppendLine(";");
+            _probeMain.AppendLine("#line hidden");
+            _probeMain.Append("foreach (var ").Append(forEach.VarName).Append(" in ").Append(scopeLoop.CollectionProbeVar).AppendLine(")");
+            _probeMain.AppendLine("{");
+            _probeMain.Append("var ").Append(scopeLoop.LoopVarProbeVar).Append(" = ").Append(forEach.VarName).AppendLine(";");
+            LexicalScope loopScope = scope.Child();
+            loopScope.BindLoopVariable(forEach.VarName, scopeLoop);
+            var children = new List<MarkupNode>();
+            WalkNodes(forEach.Children, scopeLoop, loopScope, children);
+            _probeMain.Append("}\n}\n");
+            return new MarkupForEach(forEach.VarName, scopeLoop.WxmlCollectionExpr, children, forEach.Line);
+        }
+
+        private MarkupNode WalkFor(MarkupFor forNode, LoopScope? loop, LexicalScope scope)
+        {
+            if (loop != null)
+            {
+                for (LoopScope? ancestor = loop; ancestor != null; ancestor = ancestor.Parent)
+                {
+                    if (ancestor.Kind != LoopKind.While && string.Equals(ancestor.VarName, forNode.VarName, StringComparison.Ordinal))
+                    {
+                        throw Error(forNode.Line, $"Nested @for iteration variable '{forNode.VarName}' conflicts with an enclosing loop variable in C# template mode. Use a distinct variable name.");
+                    }
+                }
+            }
+            LocalDeclarationStatementSyntax decl;
+            try
+            {
+                SyntaxNode parsed = SyntaxFactory.ParseStatement(forNode.Declaration + ";", options: CSharpTranspiler.ParseOptions);
+                var syntaxError = parsed.GetDiagnostics().FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error);
+                if (syntaxError != null)
+                {
+                    throw Error(forNode.Line, $"Invalid @for initializer '{forNode.Declaration}': {syntaxError.GetMessage()}");
+                }
+                if (parsed is not LocalDeclarationStatementSyntax local || local.Declaration.Variables.Count != 1
+                    || local.Declaration.Variables[0].Initializer == null || local.Modifiers.Count > 0)
+                {
+                    throw Error(forNode.Line, $"Unsupported @for initializer at line {forNode.Line}: '{forNode.Declaration}'. Declare a single loop variable with an initializer, e.g. 'var i = 0'.");
+                }
+                decl = local;
+            }
+            catch (CompileException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw Error(forNode.Line, $"Invalid @for initializer '{forNode.Declaration}': {ex.Message}");
+            }
+            string varName = decl.Declaration.Variables[0].Identifier.Text;
+            string initRaw = decl.Declaration.Variables[0].Initializer!.Value.ToFullString().Trim();
+            int loopId = _loops.Count;
+            var scopeLoop = new LoopScope
+            {
+                Id = loopId,
+                Kind = LoopKind.For,
+                Parent = loop,
+                VarName = varName,
+                Line = forNode.Line,
+                CollectionProbeRaw = forNode.Declaration,
+                LoopVarProbeVar = $"__lv{loopId}",
+                ForInitEmitRaw = RewriteScopeIdentifiers(initRaw, scope, sourceLoop: null, forNode.Line),
+                ForConditionEmitRaw = RewriteScopeIdentifiers(forNode.Condition, scope, sourceLoop: null, forNode.Line),
+                ForIncrementorEmitRaw = RewriteScopeIdentifiers(forNode.Incrementor, scope, sourceLoop: null, forNode.Line),
+            };
+            _loops.Add(scopeLoop);
+            loop?.Children.Add(scopeLoop);
+
+            _probeMain.Append("{\n");
+            AppendLineDirective(_probeMain, forNode.Line);
+            _probeMain.Append("for (").Append(forNode.Declaration).Append("; ").Append(forNode.Condition).Append("; ").Append(forNode.Incrementor).AppendLine(")");
+            _probeMain.AppendLine("#line hidden");
+            _probeMain.AppendLine("{");
+            _probeMain.Append("var ").Append(scopeLoop.LoopVarProbeVar).Append(" = ").Append(varName).AppendLine(";");
+            LexicalScope loopScope = scope.Child();
+            loopScope.BindLoopVariable(varName, scopeLoop);
+            var children = new List<MarkupNode>();
+            WalkNodes(forNode.Children, scopeLoop, loopScope, children);
+            _probeMain.AppendLine("}");
+            _probeMain.AppendLine("}");
+            return new MarkupForEach(varName, scopeLoop.WxmlCollectionExpr, children, forNode.Line);
+        }
+
+        private MarkupNode WalkWhile(MarkupWhile whileNode, LoopScope? loop, LexicalScope scope)
+        {
+            int loopId = _loops.Count;
+            var scopeLoop = new LoopScope
+            {
+                Id = loopId,
+                Kind = LoopKind.While,
+                Parent = loop,
+                VarName = $"__w{loopId}",
+                Line = whileNode.Line,
+                CollectionProbeRaw = whileNode.Condition,
+                ForConditionEmitRaw = RewriteScopeIdentifiers(whileNode.Condition, scope, sourceLoop: null, whileNode.Line),
+            };
+            _loops.Add(scopeLoop);
+            loop?.Children.Add(scopeLoop);
+
+            _probeMain.Append("{\n");
+            _probeMain.Append("var __guardW").Append(loopId).AppendLine(" = 0;");
+            AppendLineDirective(_probeMain, whileNode.Line);
+            _probeMain.Append("while (").Append(whileNode.Condition).AppendLine(")");
+            _probeMain.AppendLine("#line hidden");
+            _probeMain.AppendLine("{");
+            _probeMain.Append("if (++__guardW").Append(loopId).AppendLine(" > 1000) break;");
+            LexicalScope loopScope = scope.Child();
+            var children = new List<MarkupNode>();
+            WalkNodes(whileNode.Children, scopeLoop, loopScope, children);
+            _probeMain.AppendLine("}");
+            _probeMain.Append("}\n");
+            return new MarkupForEach(scopeLoop.VarName, scopeLoop.WxmlCollectionExpr, children, whileNode.Line);
+        }
+
+        private MarkupNode WalkSwitch(MarkupSwitch switchNode, LoopScope? loop, LexicalScope scope)
+        {
+            string selector = switchNode.Expression.Trim();
+            // Validate constant labels and selector compatibility via the probe switch statement.
+            _probeMain.Append("{\n");
+            AppendLineDirective(_probeMain, switchNode.Line);
+            _probeMain.Append("switch (").Append(selector).Append(")\n{\n");
+            int defaultCount = 0;
+            foreach (MarkupSwitchSection section in switchNode.Sections)
+            {
+                if (section.IsDefault)
+                {
+                    defaultCount++;
+                    _probeMain.AppendLine("    default:");
+                    _probeMain.AppendLine("        break;");
+                    continue;
+                }
+                string label = (section.Label ?? string.Empty).Trim();
+                if (label.Length == 0)
+                {
+                    throw Error(section.Line, "Empty case label in @switch.");
+                }
+                if (Regex.IsMatch(label, @"\bwhen\b"))
+                {
+                    throw Error(section.Line, $"@switch case 'when' clauses are not supported in C# template mode yet: 'case {label}'. Use a constant case label.");
+                }
+                if (label.Contains("..", StringComparison.Ordinal))
+                {
+                    throw Error(section.Line, $"@switch range patterns are not supported in C# template mode yet: 'case {label}'. Use constant case labels.");
+                }
+                if (label[0] is '<' or '>' or '=' or '!' || label.StartsWith("not ", StringComparison.Ordinal))
+                {
+                    throw Error(section.Line, $"@switch relational/pattern labels are not supported in C# template mode yet: 'case {label}'. Use string/number/enum constant labels.");
+                }
+                _probeMain.Append("    case ").Append(label).AppendLine(":");
+                _probeMain.AppendLine("        break;");
+            }
+            if (defaultCount > 1)
+            {
+                throw Error(switchNode.Line, "@switch has more than one 'default:' section.");
+            }
+            _probeMain.AppendLine("}");
+            _probeMain.AppendLine("#line hidden");
+            _probeMain.AppendLine("}");
+
+            // Group stacked empty case labels with the following body and move default last.
+            var grouped = new List<(List<string> Labels, bool HasDefault, List<MarkupNode> Children, int Line)>();
+            var pendingLabels = new List<string>();
+            bool pendingDefault = false;
+            int pendingDefaultLine = switchNode.Line;
+            foreach (MarkupSwitchSection section in switchNode.Sections)
+            {
+                if (section.Children.Count == 0)
+                {
+                    if (section.IsDefault)
+                    {
+                        pendingDefault = true;
+                        pendingDefaultLine = section.Line;
+                    }
+                    else
+                    {
+                        pendingLabels.Add((section.Label ?? string.Empty).Trim());
+                    }
+                    continue;
+                }
+                var labels = new List<string>(pendingLabels);
+                bool hasDefault = pendingDefault;
+                if (section.IsDefault)
+                {
+                    hasDefault = true;
+                    pendingDefaultLine = section.Line;
+                }
+                else
+                {
+                    labels.Add((section.Label ?? string.Empty).Trim());
+                }
+                pendingLabels.Clear();
+                pendingDefault = false;
+                grouped.Add((labels, hasDefault, section.Children, section.Line));
+            }
+            if (pendingLabels.Count > 0 && grouped.Count > 0)
+            {
+                grouped[^1].Labels.AddRange(pendingLabels);
             }
 
+            var branches = new List<MarkupBranch>();
+            var defaultBranches = new List<MarkupBranch>();
+            foreach (var group in grouped)
+            {
+                if (group.HasDefault && group.Labels.Count == 0)
+                {
+                    defaultBranches.Add(new MarkupBranch(null, group.Children, group.Line));
+                    continue;
+                }
+                string conditionRaw;
+                if (group.HasDefault)
+                {
+                    conditionRaw = "true";
+                }
+                else
+                {
+                    conditionRaw = string.Join(" || ", group.Labels.Select(label => $"(({selector}) == ({label}))"));
+                }
+                branches.Add(new MarkupBranch(conditionRaw, group.Children, group.Line));
+            }
+            MarkupIf synthetic = new(branches.Concat(defaultBranches).ToList(), switchNode.Line);
+            return WalkIf(synthetic, loop, scope);
+        }
+
+        private void RegisterStatementBlock(MarkupStatementBlock statementBlock, LoopScope? loop, LexicalScope scope)
+        {
             BlockSyntax parsed;
             try
             {
@@ -318,6 +555,8 @@ internal static class TemplateLowering
                 Id = blockId,
                 Line = statementBlock.Line,
                 RawCode = statementBlock.Code,
+                Loop = loop,
+                Guards = new List<GuardTerm>(_activeGuards),
             };
 
             foreach (StatementSyntax statement in parsed.Statements)
@@ -350,16 +589,26 @@ internal static class TemplateLowering
                             {
                                 throw Error(statementBlock.Line, $"Local '{name}' redeclares an existing template variable in inline '@{{ ... }}' block.");
                             }
-                            string initEmit = RewriteScopeIdentifiers(variable.Initializer.Value.ToFullString().Trim(), scope, statementBlock.Line);
+                            string initEmit = RewriteScopeIdentifiers(variable.Initializer.Value.ToFullString().Trim(), scope, sourceLoop: loop, statementBlock.Line);
                             var binding = new LocalBinding
                             {
                                 Name = name,
                                 FieldName = $"__tplL_{blockId}_{name}",
                                 Block = plan,
+                                Loop = loop,
                             };
                             plan.Locals.Add(binding);
-                            plan.EmitStatements.Add($"{binding.FieldName} = {initEmit};");
-                            scope.Bind(name, binding.FieldName);
+                            if (loop != null)
+                            {
+                                plan.EmitStatements.Add($"__item.{binding.FieldName} = {initEmit};");
+                                loop.Locals.Add(binding);
+                                scope.BindLoopLocal(name, loop, binding.FieldName);
+                            }
+                            else
+                            {
+                                plan.EmitStatements.Add($"{binding.FieldName} = {initEmit};");
+                                scope.BindField(name, binding.FieldName);
+                            }
                             break;
                         }
                         break;
@@ -370,7 +619,7 @@ internal static class TemplateLowering
                         {
                             throw Error(statementBlock.Line, "out var declarations in inline '@{ ... }' blocks are not supported yet.");
                         }
-                        string exprEmit = RewriteScopeIdentifiers(expressionStatement.Expression.ToFullString().Trim(), scope, statementBlock.Line);
+                        string exprEmit = RewriteScopeIdentifiers(expressionStatement.Expression.ToFullString().Trim(), scope, sourceLoop: loop, statementBlock.Line);
                         plan.EmitStatements.Add(exprEmit + ";");
                         break;
                     }
@@ -388,6 +637,10 @@ internal static class TemplateLowering
             if (!statementBlock.Code.EndsWith('\n')) _probeMain.Append('\n');
             _probeMain.AppendLine("#line hidden");
             _blocks.Add(plan);
+            if (loop != null)
+            {
+                loop.Steps.Add(LoopStep.ForBlock(plan));
+            }
         }
 
         private string RewriteRaw(string raw, int line, LoopScope? loop, LexicalScope scope)
@@ -423,7 +676,7 @@ internal static class TemplateLowering
             {
                 throw Error(line, "Pattern variable binders are only supported in @if conditions in C# template mode; use '@if (expr is Pattern name) { ... }' or a helper method.");
             }
-            string emitRaw = RewriteScopeIdentifiers(raw, scope, line);
+            string emitRaw = RewriteScopeIdentifiers(raw, scope, sourceLoop: loop, line);
             int id = _nextId++;
             var expr = new TemplateExpr
             {
@@ -436,6 +689,7 @@ internal static class TemplateLowering
                 Loop = loop,
                 Marker = $"__AWA2WX_T_{id}__",
                 ProbeVar = $"__p{id}",
+                Guards = new List<GuardTerm>(_activeGuards),
             };
             if (kind == ExprKind.LoopKey && loop == null)
             {
@@ -444,6 +698,10 @@ internal static class TemplateLowering
             _exprs.Add(expr);
             loop?.Exprs.Add(expr);
             AppendProbeExpr(expr);
+            if (loop != null)
+            {
+                loop.Steps.Add(LoopStep.ForExpr(expr));
+            }
             return expr;
         }
 
@@ -457,15 +715,15 @@ internal static class TemplateLowering
         private ConditionPlan PrepareCondition(string rawOriginal, int line, LexicalScope scope, LoopScope? loop)
         {
             rawOriginal = rawOriginal.Trim();
-            string outerRewritten = RewriteScopeIdentifiers(rawOriginal, scope, line);
-            ExpressionSyntax syntax = ParseExpression(outerRewritten, line);
+            ExpressionSyntax syntax = ParseExpression(rawOriginal, line);
             List<SingleVariableDesignationSyntax> designations = syntax.DescendantNodes()
                 .OfType<SingleVariableDesignationSyntax>()
                 .Where(d => d.Identifier.Text != "_")
                 .ToList();
 
             var binders = new List<BinderPlan>();
-            string emitRaw = outerRewritten;
+            string emitRaw = rawOriginal;
+            string guardEmitRaw = rawOriginal;
 
             if (designations.Count > 0)
             {
@@ -499,27 +757,30 @@ internal static class TemplateLowering
                         Loop = loop,
                         OriginalIsExpression = isExpr,
                         StrippedPattern = strippedText,
+                        Params = SnapshotBinderParams(scope, loop),
                     };
-                    string accessorArgs = string.Join(", ", loop != null ? loop.Chain().Select(l => l.VarName) : Enumerable.Empty<string>());
-                    binder.AccessorCall = $"{binder.AccessorName}({accessorArgs})";
-                    binder.MatchCall = $"{binder.MatchName}({accessorArgs})";
                     _binders.Add(binder);
                     binders.Add(binder);
                     patternToBinder[pattern] = binder;
                     nameToBinder[name] = binder;
                 }
 
-                var rewriter = new ConditionBinderRewriter(patternToBinder, nameToBinder);
-                if (rewriter.Visit(syntax) is ExpressionSyntax rewrittenCondition)
-                {
-                    emitRaw = rewrittenCondition.ToString();
-                }
-                var sourceRewriter = new ScopeIdentifierRewriter(name => nameToBinder.TryGetValue(name, out BinderPlan? b) ? b.AccessorCall : null);
+                var sourceNames = new Dictionary<string, BinderPlan>(nameToBinder, StringComparer.Ordinal);
                 foreach (BinderPlan binder in binders)
                 {
                     ExpressionSyntax sourceExpression = binder.OriginalIsExpression.Expression;
+                    var sourceLookup = BuildLookup(scope, sourceLoop: null, nameToBinderOverride: sourceNames);
+                    var sourceRewriter = new ScopeIdentifierRewriter(sourceLookup, excluded: null);
                     binder.SourceExpr = sourceRewriter.Visit(sourceExpression)?.ToString() ?? sourceExpression.ToString();
                 }
+
+                emitRaw = RewriteConditionSyntax(syntax, patternToBinder, nameToBinder, scope, sourceLoop: loop, line);
+                guardEmitRaw = RewriteConditionSyntax(syntax, patternToBinder, nameToBinder, scope, sourceLoop: null, line);
+            }
+            else
+            {
+                emitRaw = RewriteScopeIdentifiers(rawOriginal, scope, sourceLoop: loop, line);
+                guardEmitRaw = RewriteScopeIdentifiers(rawOriginal, scope, sourceLoop: null, line);
             }
 
             int id = _nextId++;
@@ -530,23 +791,109 @@ internal static class TemplateLowering
                 Raw = rawOriginal,
                 ProbeRaw = rawOriginal,
                 EmitRaw = emitRaw,
+                GuardEmitRaw = guardEmitRaw,
                 Line = line,
                 Loop = loop,
                 Marker = $"__AWA2WX_T_{id}__",
                 ProbeVar = $"__p{id}",
+                Guards = new List<GuardTerm>(_activeGuards),
+                VisibleLoopLocals = loop == null ? new List<LocalBinding>() : scope.VisibleLoopLocals(loop),
             };
             _exprs.Add(expr);
             loop?.Exprs.Add(expr);
+            if (loop != null)
+            {
+                loop.Steps.Add(LoopStep.ForExpr(expr));
+            }
             return new ConditionPlan(expr, binders);
         }
 
-        private string RewriteScopeIdentifiers(string raw, LexicalScope scope, int line)
+        private string RewriteConditionSyntax(
+            ExpressionSyntax syntax,
+            Dictionary<PatternSyntax, BinderPlan> patternToBinder,
+            Dictionary<string, BinderPlan> nameToBinder,
+            LexicalScope scope,
+            LoopScope? sourceLoop,
+            int line)
         {
-            if (!scope.HasBindings) return raw;
+            Func<string, string?> lookup = name =>
+            {
+                if (nameToBinder.TryGetValue(name, out BinderPlan? binder)) return BinderToken(binder);
+                return LookupScope(scope, name, sourceLoop);
+            };
+            var rewriter = new ConditionBinderRewriter(patternToBinder, lookup, excluded: null);
+            return rewriter.Visit(syntax)?.ToString() ?? syntax.ToString();
+        }
+
+        private List<BinderParam> SnapshotBinderParams(LexicalScope scope, LoopScope? loop)
+        {
+            var result = new List<BinderParam>();
+            if (loop == null) return result;
+            foreach (LoopScope loopScope in loop.Chain())
+            {
+                List<LocalBinding> locals = scope.VisibleLoopLocals(loopScope);
+                result.Add(new BinderParam(loopScope, locals));
+            }
+            return result;
+        }
+
+        private static string BinderToken(BinderPlan binder) => $"__AWA2WX_B_{binder.Id}__";
+        private static string MatchToken(BinderPlan binder) => $"__AWA2WX_M_{binder.Id}__";
+
+        private string? LookupScope(LexicalScope scope, string name, LoopScope? sourceLoop)
+        {
+            if (!scope.TryLookup(name, out ScopeBinding? binding) || binding == null) return null;
+            return binding.Kind switch
+            {
+                ScopeBindingKind.OwnerField => binding.FieldName,
+                ScopeBindingKind.Binder => BinderToken(binding.Binder!),
+                ScopeBindingKind.LoopLocal => sourceLoop != null && binding.Loop == sourceLoop
+                    ? $"__item.{binding.FieldName}"
+                    : null,
+                _ => null,
+            };
+        }
+
+        private Func<string, string?> BuildLookup(LexicalScope scope, LoopScope? sourceLoop, Dictionary<string, BinderPlan>? nameToBinderOverride = null)
+        {
+            return name =>
+            {
+                if (nameToBinderOverride != null && nameToBinderOverride.TryGetValue(name, out BinderPlan? binder))
+                {
+                    return BinderToken(binder);
+                }
+                return LookupScope(scope, name, sourceLoop);
+            };
+        }
+
+        private string RewriteScopeIdentifiers(string raw, LexicalScope scope, LoopScope? sourceLoop, int line)
+        {
+            raw = raw.Trim();
             ExpressionSyntax syntax = ParseExpression(raw, line);
-            var rewriter = new ScopeIdentifierRewriter(name => scope.TryLookup(name, out string? replacement) ? replacement : null);
+            var rewriter = new ScopeIdentifierRewriter(BuildLookup(scope, sourceLoop), excluded: null);
             SyntaxNode? rewritten = rewriter.Visit(syntax);
             return rewritten?.ToString() ?? raw;
+        }
+
+        private string RewriteEventExpression(ExpressionSyntax node, LexicalScope scope, LoopScope? sourceLoop, HashSet<string>? excluded, int line)
+        {
+            var rewriter = new ScopeIdentifierRewriter(BuildLookup(scope, sourceLoop), excluded);
+            return rewriter.Visit(node)?.ToString() ?? node.ToString();
+        }
+
+        private string RewriteEventBlockCaptures(BlockSyntax block, LexicalScope scope, HashSet<string>? excluded, int line)
+        {
+            var shadowed = new HashSet<string>(excluded ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+            foreach (VariableDeclaratorSyntax declarator in block.DescendantNodes().OfType<VariableDeclaratorSyntax>())
+            {
+                shadowed.Add(declarator.Identifier.Text);
+            }
+            foreach (ForEachStatementSyntax forEach in block.DescendantNodes().OfType<ForEachStatementSyntax>())
+            {
+                shadowed.Add(forEach.Identifier.Text);
+            }
+            var rewriter = new ScopeIdentifierRewriter(BuildLookup(scope, sourceLoop: null), shadowed);
+            return rewriter.Visit(block)?.ToString() ?? block.ToString();
         }
 
         private string ProcessEvent(MarkupAttr attr, int line, LoopScope? loop, LexicalScope scope)
@@ -571,10 +918,17 @@ internal static class TemplateLowering
                     return ProcessLambda(new[] { simpleLambda.Parameter }, simpleLambda.Body, simpleLambda.AsyncKeyword != default, eventKey, line, loop, scope);
                 case InvocationExpressionSyntax invocation:
                     return ProcessInvocation(invocation, handler, line, loop, scope);
-                case MemberAccessExpressionSyntax:
+                case MemberAccessExpressionSyntax memberGroup:
                 {
                     // Method group (e.g. Store.ClearFilters) -> generated wrapper that invokes it.
-                    return CreateWrapperEvent(handler + "()", handler + "()", hasInputParam: false, inputParamName: null, line);
+                    if (loop != null)
+                    {
+                        EnsureReceiverNotLoopDependent(memberGroup.Expression, scope, line);
+                    }
+                    string probe = handler + "()";
+                    string receiver = RewriteEventExpression(memberGroup.Expression, scope, sourceLoop: null, excluded: null, line);
+                    string effective = receiver + "." + memberGroup.Name + "()";
+                    return CreateWrapperEvent(probe, effective, hasInputParam: false, inputParamName: null, line);
                 }
                 default:
                     throw Error(line, $"Unsupported event expression '{attr.Name}=\"{handler}\"'. Use Method, Method(args), a simple lambda, or a method group.");
@@ -590,15 +944,14 @@ internal static class TemplateLowering
             LoopScope? loop,
             LexicalScope scope)
         {
-            if (isAsync)
-            {
-                throw Error(line, "Async lambda event handlers are not supported in C# template mode yet; move the logic into an async component method.");
-            }
-
             List<ParameterSyntax> paramList = parameters.ToList();
             if (paramList.Count > 1)
             {
                 throw Error(line, "Lambda event handlers with more than one parameter are not supported in C# template mode yet.");
+            }
+            if (isAsync && loop != null)
+            {
+                throw Error(line, "Async lambda event handlers inside @foreach are not supported in C# template mode yet; move async work into a component method.");
             }
 
             if (body is BlockSyntax blockBody)
@@ -607,6 +960,10 @@ internal static class TemplateLowering
                 {
                     if (loop != null)
                     {
+                        if (isAsync)
+                        {
+                            throw Error(line, "Async block lambda event handlers inside @foreach are not supported in C# template mode yet; move async work into a component method.");
+                        }
                         if (blockBody.Statements.Count == 1 && blockBody.Statements[0] is ExpressionStatementSyntax singleStatement)
                         {
                             ExpressionSyntax singleExpr = singleStatement.Expression;
@@ -614,16 +971,16 @@ internal static class TemplateLowering
                             {
                                 singleExpr = inner!;
                             }
-                            if (singleExpr is InvocationExpressionSyntax loopInvocation
-                                && loopInvocation.Expression is IdentifierNameSyntax)
+                            if (singleExpr is InvocationExpressionSyntax loopInvocation)
                             {
                                 return ProcessInvocation(loopInvocation, loopInvocation.ToString(), line, loop, scope);
                             }
                         }
                         throw Error(line, "Block lambda event handlers inside @foreach support a single component method call only in C# template mode yet.");
                     }
-                    EnsureNoScopeCapture(blockBody, scope, line, paramList);
-                    return CreateWrapperEvent(blockBody.ToString(), blockBody.ToString(), hasInputParam: false, inputParamName: null, line, isBlockBody: true);
+                    string blockProbe = blockBody.ToString();
+                    string blockEffective = RewriteEventBlockCaptures(blockBody, scope, excluded: null, line);
+                    return CreateWrapperEvent(blockProbe, blockEffective, hasInputParam: false, inputParamName: null, line, isBlockBody: true, asyncKeyword: isAsync);
                 }
 
                 ParameterSyntax blockParameter = paramList[0];
@@ -636,8 +993,9 @@ internal static class TemplateLowering
                 {
                     throw Error(line, "Input lambda event handlers inside @foreach are not supported in C# template mode yet.");
                 }
-                EnsureNoScopeCapture(blockBody, scope, line, paramList);
-                return CreateWrapperEvent(blockBody.ToString(), blockBody.ToString(), hasInputParam: true, inputParamName: blockParamName, line, isBlockBody: true);
+                string inputBlockProbe = blockBody.ToString();
+                string inputBlockEffective = RewriteEventBlockCaptures(blockBody, scope, new HashSet<string>(StringComparer.Ordinal) { blockParamName }, line);
+                return CreateWrapperEvent(inputBlockProbe, inputBlockEffective, hasInputParam: true, inputParamName: blockParamName, line, isBlockBody: true, asyncKeyword: isAsync);
             }
 
             if (body is not ExpressionSyntax bodyExpr)
@@ -647,22 +1005,33 @@ internal static class TemplateLowering
 
             if (paramList.Count == 0)
             {
-                if (bodyExpr is InvocationExpressionSyntax invocation && invocation.Expression is IdentifierNameSyntax)
+                if (bodyExpr is InvocationExpressionSyntax invocation
+                    && (invocation.Expression is IdentifierNameSyntax || invocation.Expression is MemberAccessExpressionSyntax))
                 {
                     return ProcessInvocation(invocation, invocation.ToString(), line, loop, scope);
                 }
                 if (loop != null)
                 {
+                    ExpressionSyntax bare = bodyExpr;
+                    if (TryGetDiscardAssignment(bodyExpr, out ExpressionSyntax? innerLoop))
+                    {
+                        bare = innerLoop!;
+                    }
+                    if (bare is InvocationExpressionSyntax loopInvocation
+                        && (loopInvocation.Expression is IdentifierNameSyntax || loopInvocation.Expression is MemberAccessExpressionSyntax))
+                    {
+                        return ProcessInvocation(loopInvocation, loopInvocation.ToString(), line, loop, scope);
+                    }
                     throw Error(line, "Lambda event handlers inside @foreach are only supported for simple component method calls in C# template mode.");
                 }
-                EnsureNoScopeCapture(bodyExpr, scope, line, paramList);
-                string bodyText = bodyExpr.ToString();
-                string effective = bodyText;
+                string exprProbe = bodyExpr.ToString();
+                ExpressionSyntax effectiveNode = bodyExpr;
                 if (TryGetDiscardAssignment(bodyExpr, out ExpressionSyntax? inner))
                 {
-                    effective = inner!.ToString();
+                    effectiveNode = inner!;
                 }
-                return CreateWrapperEvent(bodyText, effective, hasInputParam: false, inputParamName: null, line);
+                string exprEffective = RewriteEventExpression(effectiveNode, scope, sourceLoop: null, excluded: null, line);
+                return CreateWrapperEvent(exprProbe, exprEffective, hasInputParam: false, inputParamName: null, line, isBlockBody: false, asyncKeyword: isAsync);
             }
 
             ParameterSyntax parameter = paramList[0];
@@ -675,29 +1044,30 @@ internal static class TemplateLowering
             {
                 throw Error(line, "Input lambda event handlers inside @foreach are not supported in C# template mode yet.");
             }
-            EnsureNoScopeCapture(bodyExpr, scope, line, paramList);
-            string lambdaBodyText = bodyExpr.ToString();
-            string lambdaEffective = lambdaBodyText;
+            string probeBody = bodyExpr.ToString();
+            ExpressionSyntax lambdaEffectiveNode = bodyExpr;
             if (TryGetDiscardAssignment(bodyExpr, out ExpressionSyntax? lambdaInner))
             {
-                lambdaEffective = lambdaInner!.ToString();
+                lambdaEffectiveNode = lambdaInner!;
             }
-            return CreateWrapperEvent(lambdaBodyText, lambdaEffective, hasInputParam: true, inputParamName: paramName, line);
+            string lambdaEffective = RewriteEventExpression(lambdaEffectiveNode, scope, sourceLoop: null, excluded: new HashSet<string>(StringComparer.Ordinal) { paramName }, line);
+            return CreateWrapperEvent(probeBody, lambdaEffective, hasInputParam: true, inputParamName: paramName, line, isBlockBody: false, asyncKeyword: isAsync);
         }
 
-        private void EnsureNoScopeCapture(SyntaxNode node, LexicalScope scope, int line, IReadOnlyList<ParameterSyntax> parameters)
+        private void EnsureReceiverNotLoopDependent(ExpressionSyntax receiver, LexicalScope scope, int line)
         {
-            if (!scope.HasBindings) return;
-            var parameterNames = new HashSet<string>(parameters.Select(p => p.Identifier.Text), StringComparer.Ordinal);
-            foreach (IdentifierNameSyntax identifier in node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (IdentifierNameSyntax identifier in receiver.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
             {
                 if (!IsIdentifierReference(identifier)) continue;
                 string name = identifier.Identifier.Text;
-                if (parameterNames.Contains(name)) continue;
-                if (scope.TryLookup(name, out _))
-                {
-                    throw Error(line, $"Event handler references template variable '{name}' which cannot be captured by a generated wrapper method yet; move the handler into @code or use a direct method call.");
-                }
+                if (!scope.TryLookup(name, out ScopeBinding? binding) || binding == null) continue;
+                if (binding.Kind is ScopeBindingKind.LoopLocal or ScopeBindingKind.LoopVariable) names.Add(name);
+                if (binding.Kind == ScopeBindingKind.Binder && binding.Binder!.Loop != null) names.Add(name);
+            }
+            if (names.Count > 0)
+            {
+                throw Error(line, "Member event calls inside @foreach are not supported when the receiver references loop variables or loop-scoped locals in C# template mode yet. Use a component method directly.");
             }
         }
 
@@ -743,25 +1113,71 @@ internal static class TemplateLowering
                     MethodName = methodName,
                     Marker = $"__AWA2WX_E_{eventId}__",
                 };
+                _ = id;
                 plan.Args.AddRange(eventArgs);
                 _events.Add(plan);
                 _processedEventCount++;
-                return plan.Marker;
+                return plan.Marker!;
             }
-            if (invocation.Expression is MemberAccessExpressionSyntax)
+            if (invocation.Expression is MemberAccessExpressionSyntax member)
             {
-                if (loop != null)
+                if (loop == null)
                 {
-                    throw Error(line, "Member event calls inside @foreach are not supported in C# template mode yet. Use a component method directly.");
+                    string probe = invocation.WithoutTrivia().ToString();
+                    string effective = RewriteEventExpression(invocation, scope, sourceLoop: null, excluded: null, line);
+                    return CreateWrapperEvent(probe, effective, hasInputParam: false, inputParamName: null, line);
                 }
-                EnsureNoScopeCapture(invocation, scope, line, Array.Empty<ParameterSyntax>());
-                string callText = originalText;
-                return CreateWrapperEvent(callText, callText, hasInputParam: false, inputParamName: null, line);
+
+                List<ArgumentSyntax> args = invocation.ArgumentList.Arguments.ToList();
+                if (args.Count > 4)
+                {
+                    throw Error(line, $"Event call '{originalText}' passes more than 4 arguments; the runtime supports up to 4.");
+                }
+                EnsureReceiverNotLoopDependent(member.Expression, scope, line);
+                var wrapperArgs = new List<EventArg>();
+                foreach (ArgumentSyntax arg in args)
+                {
+                    string rawArg = arg.Expression.ToString().Trim();
+                    if (rawArg == "null" || rawArg.Length == 0)
+                    {
+                        throw Error(line, $"Unsupported event argument '{rawArg}' for member call '{originalText}' inside @foreach in C# template mode yet.");
+                    }
+                    TemplateExpr argExpr = CreateExpr(rawArg, line, loop, ExprKind.LoopValue, scope);
+                    wrapperArgs.Add(new EventArg { Expr = argExpr });
+                }
+                string receiver = RewriteEventExpression(member.Expression, scope, sourceLoop: null, excluded: null, line);
+                List<string> paramNames = Enumerable.Range(0, wrapperArgs.Count).Select(k => $"__p{k}").ToList();
+                string effectiveCall = receiver + "." + member.Name + "(" + string.Join(", ", paramNames) + ")";
+                int eventId = _events.Count;
+                string marker = $"__AWA2WX_E_{eventId}__";
+                string probeBody = invocation.WithoutTrivia().ToString();
+                CreateWrapperEvent(
+                    probeBody,
+                    effectiveCall,
+                    hasInputParam: false,
+                    inputParamName: null,
+                    line,
+                    isBlockBody: false,
+                    asyncKeyword: false,
+                    wrapperArgs: wrapperArgs,
+                    emitDispatchHandler: true,
+                    marker: marker);
+                return marker;
             }
             throw Error(line, $"Unsupported event invocation '{originalText}'.");
         }
 
-        private string CreateWrapperEvent(string probeBodyText, string effectiveBodyText, bool hasInputParam, string? inputParamName, int line, bool isBlockBody = false)
+        private string CreateWrapperEvent(
+            string probeBodyText,
+            string effectiveBodyText,
+            bool hasInputParam,
+            string? inputParamName,
+            int line,
+            bool isBlockBody = false,
+            bool asyncKeyword = false,
+            List<EventArg>? wrapperArgs = null,
+            bool emitDispatchHandler = false,
+            string? marker = null)
         {
             int eventId = _events.Count;
             var plan = new EventPlan
@@ -774,10 +1190,34 @@ internal static class TemplateLowering
                 HasInputParam = hasInputParam,
                 InputParamName = inputParamName,
                 IsBlockBody = isBlockBody,
+                AsyncKeyword = asyncKeyword,
+                EmitDispatchHandler = emitDispatchHandler,
+                Marker = marker,
             };
+            if (wrapperArgs != null) plan.Args.AddRange(wrapperArgs);
             _events.Add(plan);
             _processedEventCount++;
-            return plan.WrapperName;
+            AppendEventProbe(plan, asyncKeyword, hasInputParam, inputParamName);
+            return emitDispatchHandler ? marker! : plan.WrapperName;
+        }
+
+        private void AppendEventProbe(EventPlan evt, bool asyncKeyword, bool hasInputParam, string? inputParamName)
+        {
+            AppendLineDirective(_probeMain, evt.Line);
+            if (hasInputParam)
+            {
+                _probeMain.AppendLine("{");
+                _probeMain.Append("AwAUI.InputEvent ").Append(inputParamName).AppendLine(" = null;");
+            }
+            string actionType = asyncKeyword ? "System.Func<System.Threading.Tasks.Task>" : "System.Action";
+            _probeMain.Append(actionType).Append(" __act").Append(evt.Id).Append(" = ")
+                .Append(asyncKeyword ? "async " : string.Empty).Append("() => ")
+                .Append(evt.ProbeBody).AppendLine(";");
+            if (hasInputParam)
+            {
+                _probeMain.AppendLine("}");
+            }
+            _probeMain.AppendLine("#line hidden");
         }
 
         private static bool TryGetDiscardAssignment(ExpressionSyntax expr, out ExpressionSyntax? inner)
@@ -899,27 +1339,35 @@ internal static class TemplateLowering
 
             foreach (LoopScope loop in _loops)
             {
-                if (!declarators.TryGetValue(loop.CollectionProbeVar, out VariableDeclaratorSyntax? collectionDeclarator)
-                    || collectionDeclarator.Initializer == null)
+                if (loop.Kind == LoopKind.While)
                 {
-                    throw Error(loop.Line, "Could not resolve @foreach collection expression.");
+                    loop.ElementTypeText = "int";
+                    continue;
                 }
-                ITypeSymbol? collectionType = model.GetTypeInfo(collectionDeclarator.Initializer.Value).Type;
-                if (collectionType == null || collectionType.TypeKind == TypeKind.Error)
+                if (loop.Kind == LoopKind.ForEach)
                 {
-                    throw Error(loop.Line, $"Could not determine collection type for @foreach over '{loop.CollectionProbeRaw}'.");
+                    if (!declarators.TryGetValue(loop.CollectionProbeVar, out VariableDeclaratorSyntax? collectionDeclarator)
+                        || collectionDeclarator.Initializer == null)
+                    {
+                        throw Error(loop.Line, "Could not resolve @foreach collection expression.");
+                    }
+                    ITypeSymbol? collectionType = model.GetTypeInfo(collectionDeclarator.Initializer.Value).Type;
+                    if (collectionType == null || collectionType.TypeKind == TypeKind.Error)
+                    {
+                        throw Error(loop.Line, $"Could not determine collection type for @foreach over '{loop.CollectionProbeRaw}'.");
+                    }
+                    string collectionDisplay = TypeDisplay(collectionType);
+                    if (collectionDisplay.Contains("anonymous", StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw Error(loop.Line, "@foreach over an anonymous type is not supported in C# template mode yet. Introduce a named record/class in @code.");
+                    }
+                    loop.CollectionTypeText = collectionDisplay;
                 }
-                string collectionDisplay = TypeDisplay(collectionType);
-                if (collectionDisplay.Contains("anonymous", StringComparison.OrdinalIgnoreCase))
-                {
-                    throw Error(loop.Line, "@foreach over an anonymous type is not supported in C# template mode yet. Introduce a named record/class in @code.");
-                }
-                loop.CollectionTypeText = collectionDisplay;
 
                 if (!declarators.TryGetValue(loop.LoopVarProbeVar, out VariableDeclaratorSyntax? loopVarDeclarator)
                     || loopVarDeclarator.Initializer?.Value is not IdentifierNameSyntax loopVarIdentifier)
                 {
-                    throw Error(loop.Line, "Could not resolve @foreach iteration variable type.");
+                    throw Error(loop.Line, $"Could not resolve @{(loop.Kind == LoopKind.For ? "for" : "foreach")} iteration variable type.");
                 }
                 ITypeSymbol? elementType = model.GetTypeInfo(loopVarIdentifier).Type ?? model.GetTypeInfo(loopVarIdentifier).ConvertedType;
                 if (elementType == null || elementType.TypeKind == TypeKind.Error)
@@ -994,26 +1442,27 @@ internal static class TemplateLowering
                 {
                     throw Error(evt.Line, "Could not resolve lambda event expression.");
                 }
+                evt.AsyncKeyword = lambda.AsyncKeyword != default || evt.AsyncKeyword;
                 if (lambda.Body is ExpressionSyntax lambdaBody)
                 {
                     ExpressionSyntax effective = lambdaBody;
-                    if (lambdaBody is AssignmentExpressionSyntax assign
-                        && assign.IsKind(SyntaxKind.SimpleAssignmentExpression)
-                        && assign.Left is IdentifierNameSyntax id
-                        && id.Identifier.Text == "_")
+                    if (TryGetDiscardAssignment(lambdaBody, out ExpressionSyntax? inner))
                     {
-                        effective = assign.Right;
+                        effective = inner!;
                     }
                     ITypeSymbol? type = model.GetTypeInfo(effective).Type ?? model.GetTypeInfo(effective).ConvertedType;
-                    evt.IsAsync = IsTaskLike(type);
+                    evt.IsAsync = evt.AsyncKeyword || IsTaskLike(type);
+                    evt.AwaitAlreadyPresent = effective.DescendantNodesAndSelf().OfType<AwaitExpressionSyntax>().Any();
                 }
                 else if (lambda.Body is BlockSyntax blockBody)
                 {
                     evt.IsBlockBody = true;
-                    evt.IsAsync = blockBody.DescendantNodes().OfType<AwaitExpressionSyntax>().Any();
+                    evt.IsAsync = evt.AsyncKeyword || blockBody.DescendantNodes().OfType<AwaitExpressionSyntax>().Any();
+                    evt.AwaitAlreadyPresent = true;
                 }
             }
 
+            FinalizePlaceholders();
             AssignLowerings();
         }
 
@@ -1040,6 +1489,71 @@ internal static class TemplateLowering
             return false;
         }
 
+        private string BinderCall(BinderPlan binder, bool match, LoopScope? targetLoop)
+        {
+            var args = new List<string>();
+            foreach (BinderParam param in binder.Params)
+            {
+                LoopScope loop = param.Loop;
+                if (loop.Kind != LoopKind.While)
+                {
+                    args.Add(loop.VarName);
+                }
+                foreach (LocalBinding local in param.Locals)
+                {
+                    args.Add(local.Loop == targetLoop ? $"__item.{local.FieldName}" : local.Name);
+                }
+            }
+            string name = match ? binder.MatchName : binder.AccessorName;
+            return $"{name}({string.Join(", ", args)})";
+        }
+
+        private string ReplaceBinderTokens(string text, LoopScope? targetLoop)
+        {
+            if (text.IndexOf("__AWA2WX_", StringComparison.Ordinal) < 0) return text;
+            string result = text;
+            foreach (BinderPlan binder in _binders)
+            {
+                result = result.Replace($"__AWA2WX_B_{binder.Id}__", BinderCall(binder, match: false, targetLoop), StringComparison.Ordinal);
+                result = result.Replace($"__AWA2WX_M_{binder.Id}__", BinderCall(binder, match: true, targetLoop), StringComparison.Ordinal);
+            }
+            return result;
+        }
+
+        private void FinalizePlaceholders()
+        {
+            foreach (TemplateExpr expr in _exprs)
+            {
+                expr.EmitRaw = ReplaceBinderTokens(expr.EmitRaw, expr.Loop);
+                if (expr.GuardEmitRaw != null)
+                {
+                    expr.GuardEmitRaw = ReplaceBinderTokens(expr.GuardEmitRaw, targetLoop: null);
+                }
+            }
+            foreach (BlockPlan block in _blocks)
+            {
+                for (int i = 0; i < block.EmitStatements.Count; i++)
+                {
+                    block.EmitStatements[i] = ReplaceBinderTokens(block.EmitStatements[i], block.Loop);
+                }
+            }
+            foreach (BinderPlan binder in _binders)
+            {
+                binder.SourceExpr = ReplaceBinderTokens(binder.SourceExpr, targetLoop: null);
+            }
+            foreach (LoopScope loop in _loops)
+            {
+                loop.CollectionEmitRaw = ReplaceBinderTokens(loop.CollectionEmitRaw, loop);
+                loop.ForInitEmitRaw = ReplaceBinderTokens(loop.ForInitEmitRaw, loop);
+                loop.ForConditionEmitRaw = ReplaceBinderTokens(loop.ForConditionEmitRaw, loop);
+                loop.ForIncrementorEmitRaw = ReplaceBinderTokens(loop.ForIncrementorEmitRaw, loop);
+            }
+            foreach (EventPlan evt in _events.Where(e => e.Kind == EventKind.Wrapper))
+            {
+                evt.EffectiveBody = ReplaceBinderTokens(evt.EffectiveBody, targetLoop: null);
+            }
+        }
+
         private void AssignLowerings()
         {
             foreach (TemplateExpr expr in _exprs)
@@ -1053,7 +1567,7 @@ internal static class TemplateLowering
                 {
                     if (TryGetSimpleMemberPath(expr.ProbeNode, out List<IdentifierNameSyntax>? path, out _))
                     {
-                        ISymbol? rootSymbol = expr.ProbeModel.GetSymbolInfo(path![0]).Symbol;
+                        ISymbol? rootSymbol = expr.ProbeModel!.GetSymbolInfo(path![0]).Symbol;
                         if (IsPublicViewMember(rootSymbol))
                         {
                             expr.KeepSimple = true;
@@ -1081,7 +1595,7 @@ internal static class TemplateLowering
                     string rootName = loopPath[0].Identifier.Text;
                     foreach (LoopScope candidate in loop.Chain())
                     {
-                        if (string.Equals(candidate.VarName, rootName, StringComparison.Ordinal))
+                        if (candidate.Kind != LoopKind.While && string.Equals(candidate.VarName, rootName, StringComparison.Ordinal))
                         {
                             targetLoop = candidate;
                             break;
@@ -1098,10 +1612,10 @@ internal static class TemplateLowering
                             memberProp = new WrapperProp
                             {
                                 Name = propertyName,
-                                HelperName = $"__tplH_{expr.Id}",
                                 Expr = expr,
                                 Raw = expr.EmitRaw,
                                 Line = expr.Line,
+                                IsPassthroughMember = true,
                             };
                             targetLoop.WrapperProps.Add(memberProp);
                             targetLoop.MemberProps[propertyName] = memberProp;
@@ -1121,7 +1635,6 @@ internal static class TemplateLowering
                 var computed = new WrapperProp
                 {
                     Name = computedName,
-                    HelperName = $"__tplH_{expr.Id}",
                     Expr = expr,
                     Raw = expr.EmitRaw,
                     Line = expr.Line,
@@ -1138,11 +1651,14 @@ internal static class TemplateLowering
 
             foreach (EventPlan evt in _events)
             {
-                if (evt.Kind != EventKind.Dispatch) continue;
-                var args = evt.Args.Select(a => a.Literal ?? a.Expr?.Resolved ?? "null");
-                string finalHandler = evt.MethodName + "(" + string.Join(", ", args) + ")";
-                _replacements[evt.Marker!] = finalHandler;
-                evt.FinalHandler = finalHandler;
+                if (evt.Kind == EventKind.Dispatch || evt.EmitDispatchHandler)
+                {
+                    var args = evt.Args.Select(a => a.Literal ?? a.Expr?.Resolved ?? "null");
+                    string method = evt.Kind == EventKind.Dispatch ? evt.MethodName : evt.WrapperName;
+                    string finalHandler = method + "(" + string.Join(", ", args) + ")";
+                    _replacements[evt.Marker!] = finalHandler;
+                    evt.FinalHandler = finalHandler;
+                }
             }
         }
 
@@ -1203,21 +1719,6 @@ internal static class TemplateLowering
             sb.Append(_probeMain);
             sb.AppendLine("    }");
             sb.AppendLine();
-
-            foreach (EventPlan evt in _events.Where(e => e.Kind == EventKind.Wrapper))
-            {
-                sb.Append("    void __awa2wx_probe_evt_").Append(evt.Id).AppendLine("()");
-                sb.AppendLine("    {");
-                if (evt.HasInputParam)
-                {
-                    sb.Append("        AwAUI.InputEvent ").Append(evt.InputParamName).AppendLine(" = null;");
-                }
-                AppendLineDirective(sb, evt.Line);
-                sb.Append("        System.Action __act").Append(evt.Id).Append(" = () => ").Append(evt.ProbeBody).AppendLine(";");
-                sb.AppendLine("#line hidden");
-                sb.AppendLine("    }");
-                sb.AppendLine();
-            }
 
             sb.AppendLine("}");
             return sb.ToString();
@@ -1301,34 +1802,22 @@ internal static class TemplateLowering
             return result;
         }
 
-        private string FormatLoopParams(LoopScope? loop)
+        private string FormatBinderParams(BinderPlan binder)
         {
-            if (loop == null) return string.Empty;
-            return string.Join(", ", loop.Chain().Select(l => l.ElementTypeText + " " + l.VarName));
-        }
-
-        private static string CollectionHelperName(LoopScope loop) => $"__loopSrc_{loop.Id}";
-
-        private string WrapperHelperArgs(LoopScope loop)
-        {
-            List<LoopScope> chain = loop.Chain().ToList();
-            int depth = chain.Count - 1;
-            var args = new List<string>();
-            for (int k = 0; k <= depth; k++)
+            var parts = new List<string>();
+            foreach (BinderParam param in binder.Params)
             {
-                if (k == depth)
+                LoopScope loop = param.Loop;
+                if (loop.Kind != LoopKind.While)
                 {
-                    args.Add("__src");
+                    parts.Add(loop.ElementTypeText + " " + loop.VarName);
                 }
-                else
+                foreach (LocalBinding local in param.Locals)
                 {
-                    var sb = new StringBuilder("__parent");
-                    for (int p = 0; p < depth - k - 1; p++) sb.Append(".__parent");
-                    sb.Append(".__src");
-                    args.Add(sb.ToString());
+                    parts.Add(local.TypeText + " " + local.Name);
                 }
             }
-            return string.Join(", ", args);
+            return string.Join(", ", parts);
         }
 
         private string? BinderGuard(string text)
@@ -1339,18 +1828,95 @@ internal static class TemplateLowering
                 if (text.Contains(binder.AccessorName + "(", StringComparison.Ordinal)
                     || text.Contains(binder.MatchName + "(", StringComparison.Ordinal))
                 {
-                    guards.Add(binder.MatchCall);
+                    guards.Add(BinderCall(binder, match: true, targetLoop: null));
                 }
             }
             return guards.Count == 0 ? null : string.Join(" && ", guards);
         }
 
-        private string? BinderGuard(TemplateExpr expr) => BinderGuard(expr.EmitRaw);
+        private string? BuildGuardSource(List<GuardTerm> guards, LoopScope? targetLoop)
+        {
+            if (guards.Count == 0) return null;
+            var parts = new List<string>();
+            foreach (GuardTerm term in guards)
+            {
+                string condition = term.Condition.GuardEmitRaw ?? term.Condition.EmitRaw;
+                if (targetLoop != null && term.Condition.Loop == targetLoop && term.Condition.VisibleLoopLocals.Count > 0)
+                {
+                    condition = RewriteLoopLocalsForItem(condition, term.Condition.VisibleLoopLocals, term.Condition.Line);
+                }
+                parts.Add(term.Positive ? $"({condition})" : $"!({condition})");
+            }
+            return string.Join(" && ", parts);
+        }
+
+        private string RewriteLoopLocalsForItem(string expressionText, List<LocalBinding> locals, int line)
+        {
+            ExpressionSyntax syntax = ParseExpression(expressionText, line);
+            var map = locals.Where(l => l.Loop != null).GroupBy(l => l.Name, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => $"__item.{g.First().FieldName}", StringComparer.Ordinal);
+            var rewriter = new ScopeIdentifierRewriter(name => map.TryGetValue(name, out string? replacement) ? replacement : null, excluded: null);
+            return rewriter.Visit(syntax)?.ToString() ?? expressionText;
+        }
+
+        private static IEnumerable<LoopScope> Ancestors(LoopScope loop)
+        {
+            return loop.Chain().Where(l => !ReferenceEquals(l, loop));
+        }
+
+        private string FormatSourceParams(LoopScope loop)
+        {
+            var parts = new List<string>();
+            foreach (LoopScope ancestor in Ancestors(loop))
+            {
+                if (ancestor.Kind != LoopKind.While)
+                {
+                    parts.Add(ancestor.ElementTypeText + " " + ancestor.VarName);
+                }
+                foreach (LocalBinding local in ancestor.Locals)
+                {
+                    parts.Add(local.TypeText + " " + local.Name);
+                }
+            }
+            if (loop.Parent != null)
+            {
+                parts.Add(loop.Parent.WrapperClassName + " __parent");
+            }
+            return string.Join(", ", parts);
+        }
+
+        private string ChildLoopCallArgs(LoopScope child)
+        {
+            LoopScope host = child.Parent!;
+            List<LoopScope> chain = child.Chain().Where(l => !ReferenceEquals(l, child)).ToList();
+            int hostIndex = chain.Count - 1;
+            var args = new List<string>();
+            for (int k = 0; k < chain.Count; k++)
+            {
+                LoopScope ancestor = chain[k];
+                int distance = hostIndex - k;
+                string prefix = distance == 0 ? string.Empty : string.Join(".", Enumerable.Repeat("__parent", distance));
+                if (ancestor.Kind != LoopKind.While)
+                {
+                    args.Add(prefix.Length == 0 ? "__src" : prefix + ".__src");
+                }
+                foreach (LocalBinding local in ancestor.Locals)
+                {
+                    args.Add(prefix.Length == 0 ? local.FieldName : prefix + "." + local.FieldName);
+                }
+            }
+            args.Add("this");
+            return string.Join(", ", args);
+        }
+
+        private string LoopSourceMethodName(LoopScope loop) => $"__loopSrc_{loop.Id}";
 
         private string? BuildGeneratedSource()
         {
             List<TemplateExpr> topGetters = _exprs.Where(e => e.TopPropertyName != null).ToList();
             List<EventPlan> wrapperEvents = _events.Where(e => e.Kind == EventKind.Wrapper).ToList();
+            List<BinderPlan> topBinders = _binders.Where(b => b.Loop == null).ToList();
+            List<BlockPlan> topBlocks = _blocks.Where(b => b.Loop == null).ToList();
             if (topGetters.Count == 0 && _loops.Count == 0 && wrapperEvents.Count == 0 && _binders.Count == 0 && _blocks.Count == 0)
             {
                 return null;
@@ -1376,31 +1942,34 @@ internal static class TemplateLowering
                     sb.Append("        internal ").Append(loop.Parent.WrapperClassName).AppendLine(" __parent;");
                 }
                 sb.Append("        internal ").Append(loop.ElementTypeText).AppendLine(" __src;");
-                sb.AppendLine();
+                foreach (LocalBinding local in loop.Locals)
+                {
+                    sb.Append("        internal ").Append(local.TypeText).Append(' ').Append(local.FieldName).AppendLine(";");
+                }
+                var computedProps = loop.WrapperProps.Where(p => !p.IsPassthroughMember).ToList();
+                foreach (WrapperProp prop in computedProps)
+                {
+                    sb.Append("        internal object ").Append(WrapperFieldName(prop)).AppendLine(";");
+                }
                 foreach (WrapperProp prop in loop.WrapperProps)
                 {
-                    sb.Append("        public object ").Append(prop.Name)
-                        .Append(" => __owner.").Append(prop.HelperName).Append('(')
-                        .Append(WrapperHelperArgs(loop)).Append(");").AppendLine();
+                    if (prop.IsPassthroughMember)
+                    {
+                        sb.Append("        public object ").Append(prop.Name).Append(" => __src.").Append(prop.Name).AppendLine(";");
+                    }
+                    else
+                    {
+                        sb.Append("        public object ").Append(prop.Name).Append(" => ").Append(WrapperFieldName(prop)).AppendLine(";");
+                    }
                 }
-                List<LoopScope> childLoops = _loops.Where(l => l.Parent == loop).ToList();
-                if (childLoops.Count > 0) sb.AppendLine();
-                foreach (LoopScope child in childLoops)
+                foreach (LoopScope child in loop.Children)
                 {
                     sb.Append("        public object ").Append(child.LoopPropertyName).AppendLine();
                     sb.AppendLine("        {");
                     sb.AppendLine("            get");
                     sb.AppendLine("            {");
-                    sb.Append("                var __awa2wxItems = new List<").Append(child.WrapperClassName).AppendLine(">();");
-                    AppendLineDirective(sb, child.Line);
-                    sb.Append("                foreach (var ").Append(child.VarName).Append(" in __owner.")
-                        .Append(CollectionHelperName(child)).Append('(').Append(WrapperHelperArgs(loop)).AppendLine("))");
-                    sb.AppendLine("#line hidden");
-                    sb.AppendLine("                {");
-                    sb.Append("                    __awa2wxItems.Add(new ").Append(child.WrapperClassName)
-                        .Append(" { __owner = __owner, __parent = this, __src = ").Append(child.VarName).Append(" });").AppendLine();
-                    sb.AppendLine("                }");
-                    sb.AppendLine("                return __awa2wxItems;");
+                    sb.Append("                return __owner.").Append(LoopSourceMethodName(child)).Append('(')
+                        .Append(ChildLoopCallArgs(child)).AppendLine(");");
                     sb.AppendLine("            }");
                     sb.AppendLine("        }");
                 }
@@ -1408,83 +1977,130 @@ internal static class TemplateLowering
                 sb.AppendLine();
             }
 
-            foreach (LoopScope loop in _loops.Where(l => l.Parent == null))
-            {
-                sb.Append("    public object ").Append(loop.LoopPropertyName).AppendLine();
-                sb.AppendLine("    {");
-                sb.AppendLine("        get");
-                sb.AppendLine("        {");
-                sb.Append("            var __awa2wxItems = new List<").Append(loop.WrapperClassName).AppendLine(">();");
-                AppendLineDirective(sb, loop.Line);
-                sb.Append("            foreach (var ").Append(loop.VarName).Append(" in ").Append(loop.CollectionEmitRaw).AppendLine(")");
-                sb.AppendLine("#line hidden");
-                sb.AppendLine("            {");
-                sb.Append("                __awa2wxItems.Add(new ").Append(loop.WrapperClassName)
-                    .Append(" { __owner = this, __src = ").Append(loop.VarName).Append(" });").AppendLine();
-                sb.AppendLine("            }");
-                sb.AppendLine("            return __awa2wxItems;");
-                sb.AppendLine("        }");
-                sb.AppendLine("    }");
-                sb.AppendLine();
-            }
-
-            foreach (BinderPlan binder in _binders)
-            {
-                string patternWithBinder = binder.StrippedPattern + " __b";
-                AppendLineDirective(sb, binder.Line);
-                sb.Append("    private ").Append(binder.TypeText).Append(' ').Append(binder.AccessorName)
-                    .Append('(').Append(FormatLoopParams(binder.Loop)).AppendLine(")");
-                sb.AppendLine("    {");
-                sb.Append("        var __v = ").Append(binder.SourceExpr).AppendLine(";");
-                sb.Append("        return __v switch { ").Append(patternWithBinder).Append(" => __b, _ => default };").AppendLine();
-                sb.AppendLine("    }");
-                sb.AppendLine("#line hidden");
-                sb.AppendLine();
-
-                AppendLineDirective(sb, binder.Line);
-                sb.Append("    private bool ").Append(binder.MatchName)
-                    .Append('(').Append(FormatLoopParams(binder.Loop)).AppendLine(")");
-                sb.AppendLine("    {");
-                sb.Append("        var __v = ").Append(binder.SourceExpr).AppendLine(";");
-                sb.Append("        return __v switch { ").Append(patternWithBinder).Append(" => true, _ => false };").AppendLine();
-                sb.AppendLine("    }");
-                sb.AppendLine("#line hidden");
-                sb.AppendLine();
-            }
-
             foreach (LoopScope loop in _loops)
             {
-                if (loop.Parent != null)
+                sb.Append("    private List<").Append(loop.WrapperClassName).Append("> ")
+                    .Append(LoopSourceMethodName(loop)).Append('(').Append(FormatSourceParams(loop)).AppendLine(")");
+                sb.AppendLine("    {");
+                sb.Append("        var __awa2wxItems = new List<").Append(loop.WrapperClassName).AppendLine(">();");
+                string parentInit = loop.Parent != null ? ", __parent = __parent" : string.Empty;
+                if (loop.Kind == LoopKind.ForEach)
                 {
                     AppendLineDirective(sb, loop.Line);
-                    sb.Append("    private ").Append(loop.CollectionTypeText).Append(' ')
-                        .Append(CollectionHelperName(loop)).Append('(').Append(FormatLoopParams(loop.Parent))
-                        .Append(") => ").Append(loop.CollectionEmitRaw).AppendLine(";");
-                    sb.AppendLine("#line hidden");
+                    sb.Append("        foreach (var ").Append(loop.VarName).Append(" in ").Append(loop.CollectionEmitRaw).AppendLine(")");
+                    sb.AppendLine("        #line hidden");
+                    sb.AppendLine("        {");
+                    sb.Append("            var __item = new ").Append(loop.WrapperClassName)
+                        .Append(" { __owner = this").Append(parentInit).Append(", __src = ").Append(loop.VarName).AppendLine(" };");
+                    EmitLoopSteps(sb, loop);
+                    sb.AppendLine("            __awa2wxItems.Add(__item);");
+                    sb.AppendLine("        }");
                 }
-                foreach (WrapperProp prop in loop.WrapperProps)
+                else if (loop.Kind == LoopKind.For)
                 {
-                    string body = prop.Raw;
-                    if (prop.Expr != null && prop.Expr.Kind is ExprKind.LoopValue or ExprKind.LoopKey or ExprKind.LoopCondition)
-                    {
-                        string? guard = BinderGuard(prop.Expr);
-                        if (guard != null)
-                        {
-                            body = prop.Expr.Kind == ExprKind.LoopCondition
-                                ? $"({guard}) && ({prop.Raw})"
-                                : $"({guard}) ? (object)({prop.Raw}) : null";
-                        }
-                    }
-                    AppendLineDirective(sb, prop.Line);
-                    sb.Append("    private object ").Append(prop.HelperName).Append('(')
-                        .Append(FormatLoopParams(loop)).Append(") => ")
-                        .Append(body).AppendLine(";");
-                    sb.AppendLine("#line hidden");
+                    AppendLineDirective(sb, loop.Line);
+                    sb.Append("        for (").Append(loop.ElementTypeText).Append(' ').Append(loop.VarName).Append(" = ")
+                        .Append(loop.ForInitEmitRaw).Append("; ").Append(loop.ForConditionEmitRaw).Append("; ")
+                        .Append(loop.ForIncrementorEmitRaw).AppendLine(")");
+                    sb.AppendLine("        #line hidden");
+                    sb.AppendLine("        {");
+                    sb.Append("            var __item = new ").Append(loop.WrapperClassName)
+                        .Append(" { __owner = this").Append(parentInit).Append(", __src = ").Append(loop.VarName).AppendLine(" };");
+                    EmitLoopSteps(sb, loop);
+                    sb.AppendLine("            __awa2wxItems.Add(__item);");
+                    sb.AppendLine("        }");
                 }
-                if (loop.Parent != null || loop.WrapperProps.Count > 0) sb.AppendLine();
+                else
+                {
+                    sb.AppendLine("        var __guard = 0;");
+                    AppendLineDirective(sb, loop.Line);
+                    sb.Append("        while (").Append(loop.ForConditionEmitRaw).AppendLine(")");
+                    sb.AppendLine("        {");
+                    sb.AppendLine("            if (++__guard > 1000)");
+                    sb.AppendLine("            {");
+                    sb.Append("                throw new System.InvalidOperationException(\"@while loop exceeded the maximum of 1000 iterations at markup line ")
+                        .Append(loop.Line).AppendLine(".\");");
+                    sb.AppendLine("            }");
+                    sb.AppendLine("        #line hidden");
+                    sb.Append("            var __item = new ").Append(loop.WrapperClassName)
+                        .Append(" { __owner = this").Append(parentInit).AppendLine(", __src = __guard - 1 };");
+                    EmitLoopSteps(sb, loop);
+                    sb.AppendLine("            __awa2wxItems.Add(__item);");
+                    sb.AppendLine("        }");
+                }
+                sb.AppendLine("        return __awa2wxItems;");
+                sb.AppendLine("    }");
+                sb.AppendLine();
             }
 
-            foreach (BlockPlan block in _blocks)
+            foreach (LoopScope loop in _loops.Where(l => l.Parent == null))
+            {
+                sb.Append("    public object ").Append(loop.LoopPropertyName).Append(" => ").Append(LoopSourceMethodName(loop)).AppendLine("();");
+                sb.AppendLine();
+            }
+
+            foreach (BinderPlan binder in topBinders)
+            {
+                AppendLineDirective(sb, binder.Line);
+                sb.Append("    private bool __tpl_ready_").Append(binder.Id).AppendLine(";");
+                sb.Append("    private bool __tpl_ok_").Append(binder.Id).AppendLine(";");
+                sb.Append("    private ").Append(binder.TypeText).Append(" __tpl_val_").Append(binder.Id).AppendLine(";");
+                sb.Append("    private void __tpl_eval_").Append(binder.Id).AppendLine("()");
+                sb.AppendLine("    {");
+                sb.Append("        if (__tpl_ready_").Append(binder.Id).Append(") return;").AppendLine();
+                sb.Append("        __tpl_ready_").Append(binder.Id).AppendLine(" = true;");
+                sb.Append("        var __v = ").Append(binder.SourceExpr).AppendLine(";");
+                string pattern = binder.StrippedPattern + " __b";
+                sb.Append("        if (__v switch { ").Append(pattern).AppendLine(" => true, _ => false })");
+                sb.AppendLine("        {");
+                sb.Append("            __tpl_ok_").Append(binder.Id).AppendLine(" = true;");
+                sb.Append("            __tpl_val_").Append(binder.Id).Append(" = __v switch { ").Append(pattern).AppendLine(" => __b, _ => default };");
+                sb.AppendLine("        }");
+                sb.AppendLine("        else");
+                sb.AppendLine("        {");
+                sb.Append("            __tpl_ok_").Append(binder.Id).AppendLine(" = false;");
+                sb.Append("            __tpl_val_").Append(binder.Id).AppendLine(" = default;");
+                sb.AppendLine("        }");
+                sb.AppendLine("    }");
+                sb.Append("    private bool ").Append(binder.MatchName).AppendLine("()");
+                sb.AppendLine("    {");
+                sb.Append("        __tpl_eval_").Append(binder.Id).AppendLine("();");
+                sb.Append("        return __tpl_ok_").Append(binder.Id).AppendLine(";");
+                sb.AppendLine("    }");
+                sb.Append("    private ").Append(binder.TypeText).Append(' ').Append(binder.AccessorName).AppendLine("()");
+                sb.AppendLine("    {");
+                sb.Append("        __tpl_eval_").Append(binder.Id).AppendLine("();");
+                sb.Append("        return __tpl_val_").Append(binder.Id).AppendLine(";");
+                sb.AppendLine("    }");
+                sb.AppendLine("#line hidden");
+                sb.AppendLine();
+            }
+
+            foreach (BinderPlan binder in _binders.Where(b => b.Loop != null))
+            {
+                string pattern = binder.StrippedPattern + " __b";
+                string parameters = FormatBinderParams(binder);
+                AppendLineDirective(sb, binder.Line);
+                sb.Append("    private ").Append(binder.TypeText).Append(' ').Append(binder.AccessorName)
+                    .Append('(').Append(parameters).AppendLine(")");
+                sb.AppendLine("    {");
+                sb.Append("        var __v = ").Append(binder.SourceExpr).AppendLine(";");
+                sb.Append("        return __v switch { ").Append(pattern).Append(" => __b, _ => default };").AppendLine();
+                sb.AppendLine("    }");
+                sb.AppendLine("#line hidden");
+                sb.AppendLine();
+
+                AppendLineDirective(sb, binder.Line);
+                sb.Append("    private bool ").Append(binder.MatchName).Append('(').Append(parameters).AppendLine(")");
+                sb.AppendLine("    {");
+                sb.Append("        var __v = ").Append(binder.SourceExpr).AppendLine(";");
+                sb.Append("        return __v switch { ").Append(pattern).Append(" => true, _ => false };").AppendLine();
+                sb.AppendLine("    }");
+                sb.AppendLine("#line hidden");
+                sb.AppendLine();
+            }
+
+            foreach (BlockPlan block in topBlocks)
             {
                 foreach (LocalBinding local in block.Locals)
                 {
@@ -1493,23 +2109,27 @@ internal static class TemplateLowering
                     sb.AppendLine("#line hidden");
                 }
             }
-            if (_blocks.Count > 0) sb.AppendLine();
+            if (topBlocks.Count > 0) sb.AppendLine();
 
-            if (_blocks.Count > 0)
+            if (topBlocks.Count > 0 || topBinders.Count > 0)
             {
                 sb.AppendLine("    internal void __tplRefresh()");
                 sb.AppendLine("    {");
-                foreach (BlockPlan block in _blocks)
+                foreach (BinderPlan binder in topBinders)
                 {
-                    string? guard = null;
+                    sb.Append("        __tpl_ready_").Append(binder.Id).AppendLine(" = false;");
+                }
+                foreach (BlockPlan block in topBlocks)
+                {
+                    var guardParts = new List<string>();
+                    string? branchGuard = BuildGuardSource(block.Guards, targetLoop: null);
+                    if (branchGuard != null) guardParts.Add(branchGuard);
                     foreach (string statement in block.EmitStatements)
                     {
                         string? statementGuard = BinderGuard(statement);
-                        if (statementGuard != null)
-                        {
-                            guard = guard == null ? statementGuard : guard + " && " + statementGuard;
-                        }
+                        if (statementGuard != null && !guardParts.Contains(statementGuard)) guardParts.Add(statementGuard);
                     }
+                    string? guard = guardParts.Count == 0 ? null : string.Join(" && ", guardParts);
                     AppendLineDirective(sb, block.Line);
                     if (guard != null)
                     {
@@ -1520,6 +2140,16 @@ internal static class TemplateLowering
                             sb.Append("            ").Append(statement).AppendLine();
                         }
                         sb.AppendLine("        }");
+                        if (block.Locals.Count > 0)
+                        {
+                            sb.AppendLine("        else");
+                            sb.AppendLine("        {");
+                            foreach (LocalBinding local in block.Locals)
+                            {
+                                sb.Append("            ").Append(local.FieldName).AppendLine(" = default;");
+                            }
+                            sb.AppendLine("        }");
+                        }
                     }
                     else
                     {
@@ -1536,10 +2166,15 @@ internal static class TemplateLowering
 
             foreach (TemplateExpr expr in topGetters)
             {
+                var guards = new List<string>();
+                string? branchGuard = BuildGuardSource(expr.Guards, targetLoop: null);
+                if (branchGuard != null) guards.Add(branchGuard);
+                string? binderGuard = BinderGuard(expr.EmitRaw);
+                if (binderGuard != null && !guards.Contains(binderGuard)) guards.Add(binderGuard);
                 string body = expr.EmitRaw;
-                string? guard = BinderGuard(expr);
-                if (guard != null)
+                if (guards.Count > 0)
                 {
+                    string guard = string.Join(" && ", guards.Select(g => $"({g})"));
                     body = expr.Kind == ExprKind.TopCondition
                         ? $"({guard}) && ({expr.EmitRaw})"
                         : $"({guard}) ? (object)({expr.EmitRaw}) : null";
@@ -1552,7 +2187,18 @@ internal static class TemplateLowering
 
             foreach (EventPlan evt in wrapperEvents)
             {
-                string parameters = evt.HasInputParam ? "AwAUI.InputEvent " + evt.InputParamName : string.Empty;
+                var paramParts = new List<string>();
+                if (evt.HasInputParam)
+                {
+                    paramParts.Add("AwAUI.InputEvent " + evt.InputParamName);
+                }
+                for (int i = 0; i < evt.Args.Count && evt.EmitDispatchHandler; i++)
+                {
+                    EventArg arg = evt.Args[i];
+                    string type = arg.Expr?.ResolvedType != null ? TypeDisplay(arg.Expr.ResolvedType) : "object";
+                    paramParts.Add(type + " __p" + i);
+                }
+                string parameters = string.Join(", ", paramParts);
                 AppendLineDirective(sb, evt.Line);
                 string returnType = evt.IsAsync ? "async System.Threading.Tasks.Task" : "void";
                 sb.Append("    public ").Append(returnType).Append(' ').Append(evt.WrapperName)
@@ -1562,13 +2208,14 @@ internal static class TemplateLowering
                 {
                     sb.Append("        ").AppendLine(evt.EffectiveBody);
                 }
-                else if (evt.IsAsync)
-                {
-                    sb.Append("        await ").Append(evt.EffectiveBody).AppendLine(";");
-                }
                 else
                 {
-                    sb.Append("        ").Append(evt.EffectiveBody).AppendLine(";");
+                    string statement = evt.EffectiveBody;
+                    if (evt.IsAsync && !evt.AwaitAlreadyPresent)
+                    {
+                        statement = "await " + statement;
+                    }
+                    sb.Append("        ").Append(statement).AppendLine(";");
                 }
                 sb.AppendLine("    }");
                 sb.AppendLine("#line hidden");
@@ -1577,6 +2224,69 @@ internal static class TemplateLowering
             sb.AppendLine("}");
             sb.AppendLine("#line default");
             return sb.ToString();
+        }
+
+        private static string WrapperFieldName(WrapperProp prop) => "__f_" + prop.Name;
+
+        private void EmitLoopSteps(StringBuilder sb, LoopScope loop)
+        {
+            foreach (LoopStep step in loop.Steps)
+            {
+                if (step.Expr != null)
+                {
+                    TemplateExpr expr = step.Expr;
+                    WrapperProp? prop = expr.WrapperProp;
+                    if (prop == null || prop.IsPassthroughMember) continue;
+                    string field = "__item." + WrapperFieldName(prop);
+                    string? guard = BuildGuardSource(expr.Guards, loop);
+                    string assignment = field + " = " + expr.EmitRaw + ";";
+                    if (guard == null)
+                    {
+                        sb.Append("            ").Append(assignment).AppendLine();
+                    }
+                    else
+                    {
+                        sb.Append("            if (").Append(guard).AppendLine(")");
+                        sb.AppendLine("            {");
+                        sb.Append("                ").Append(assignment).AppendLine();
+                        sb.AppendLine("            }");
+                        sb.AppendLine("            else");
+                        sb.AppendLine("            {");
+                        sb.Append("                ").Append(field).AppendLine(" = null;");
+                        sb.AppendLine("            }");
+                    }
+                    continue;
+                }
+                BlockPlan block = step.Block!;
+                string? blockGuard = BuildGuardSource(block.Guards, loop);
+                if (blockGuard == null)
+                {
+                    foreach (string statement in block.EmitStatements)
+                    {
+                        sb.Append("            ").Append(statement).AppendLine();
+                    }
+                }
+                else
+                {
+                    sb.Append("            if (").Append(blockGuard).AppendLine(")");
+                    sb.AppendLine("            {");
+                    foreach (string statement in block.EmitStatements)
+                    {
+                        sb.Append("                ").Append(statement).AppendLine();
+                    }
+                    sb.AppendLine("            }");
+                    if (block.Locals.Count > 0)
+                    {
+                        sb.AppendLine("            else");
+                        sb.AppendLine("            {");
+                        foreach (LocalBinding local in block.Locals)
+                        {
+                            sb.Append("                __item.").Append(local.FieldName).AppendLine(" = default;");
+                        }
+                        sb.AppendLine("            }");
+                    }
+                }
+            }
         }
 
         private static bool IsIdentifierReference(IdentifierNameSyntax node)
@@ -1599,20 +2309,26 @@ internal static class TemplateLowering
         private sealed class ScopeIdentifierRewriter : CSharpSyntaxRewriter
         {
             private readonly Func<string, string?> _lookup;
+            private readonly HashSet<string>? _excluded;
 
-            public ScopeIdentifierRewriter(Func<string, string?> lookup)
+            public ScopeIdentifierRewriter(Func<string, string?> lookup, HashSet<string>? excluded)
             {
                 _lookup = lookup;
+                _excluded = excluded;
             }
 
             public override SyntaxNode? VisitIdentifierName(IdentifierNameSyntax node)
             {
                 if (IsIdentifierReference(node))
                 {
-                    string? replacement = _lookup(node.Identifier.Text);
-                    if (replacement != null)
+                    string name = node.Identifier.Text;
+                    if (_excluded == null || !_excluded.Contains(name))
                     {
-                        return SyntaxFactory.ParseExpression(replacement).WithTriviaFrom(node);
+                        string? replacement = _lookup(name);
+                        if (replacement != null)
+                        {
+                            return SyntaxFactory.ParseExpression(replacement).WithTriviaFrom(node);
+                        }
                     }
                 }
                 return base.VisitIdentifierName(node);
@@ -1622,19 +2338,21 @@ internal static class TemplateLowering
         private sealed class ConditionBinderRewriter : CSharpSyntaxRewriter
         {
             private readonly Dictionary<PatternSyntax, BinderPlan> _patternMap;
-            private readonly Dictionary<string, BinderPlan> _nameMap;
+            private readonly Func<string, string?> _lookup;
+            private readonly HashSet<string>? _excluded;
 
-            public ConditionBinderRewriter(Dictionary<PatternSyntax, BinderPlan> patternMap, Dictionary<string, BinderPlan> nameMap)
+            public ConditionBinderRewriter(Dictionary<PatternSyntax, BinderPlan> patternMap, Func<string, string?> lookup, HashSet<string>? excluded)
             {
                 _patternMap = patternMap;
-                _nameMap = nameMap;
+                _lookup = lookup;
+                _excluded = excluded;
             }
 
             public override SyntaxNode? VisitIsPatternExpression(IsPatternExpressionSyntax node)
             {
                 if (_patternMap.TryGetValue(node.Pattern, out BinderPlan? binder))
                 {
-                    return SyntaxFactory.ParseExpression(binder.MatchCall).WithTriviaFrom(node);
+                    return SyntaxFactory.ParseExpression(MatchToken(binder)).WithTriviaFrom(node);
                 }
                 ExpressionSyntax? visitedExpression = Visit(node.Expression) as ExpressionSyntax;
                 PatternSyntax? visitedPattern = Visit(node.Pattern) as PatternSyntax;
@@ -1644,9 +2362,17 @@ internal static class TemplateLowering
 
             public override SyntaxNode? VisitIdentifierName(IdentifierNameSyntax node)
             {
-                if (IsIdentifierReference(node) && _nameMap.TryGetValue(node.Identifier.Text, out BinderPlan? binder))
+                if (IsIdentifierReference(node))
                 {
-                    return SyntaxFactory.ParseExpression(binder.AccessorCall).WithTriviaFrom(node);
+                    string name = node.Identifier.Text;
+                    if (_excluded == null || !_excluded.Contains(name))
+                    {
+                        string? replacement = _lookup(name);
+                        if (replacement != null)
+                        {
+                            return SyntaxFactory.ParseExpression(replacement).WithTriviaFrom(node);
+                        }
+                    }
                 }
                 return base.VisitIdentifierName(node);
             }
@@ -1655,7 +2381,7 @@ internal static class TemplateLowering
         private sealed class LexicalScope
         {
             private readonly LexicalScope? _parent;
-            private readonly Dictionary<string, string> _names = new(StringComparer.Ordinal);
+            private readonly Dictionary<string, ScopeBinding> _names = new(StringComparer.Ordinal);
 
             public LexicalScope(LexicalScope? parent)
             {
@@ -1666,20 +2392,35 @@ internal static class TemplateLowering
 
             public LexicalScope Child() => new(this);
 
-            public void Bind(string name, string replacement)
+            public void BindField(string name, string fieldName)
             {
-                _names[name] = replacement;
+                _names[name] = new ScopeBinding(name, ScopeBindingKind.OwnerField, fieldName, null, null);
             }
 
-            public bool TryLookup(string name, out string? replacement)
+            public void BindBinder(BinderPlan binder)
             {
-                if (_names.TryGetValue(name, out string? value))
+                _names[binder.Name] = new ScopeBinding(binder.Name, ScopeBindingKind.Binder, null, binder, null);
+            }
+
+            public void BindLoopLocal(string name, LoopScope loop, string fieldName)
+            {
+                _names[name] = new ScopeBinding(name, ScopeBindingKind.LoopLocal, fieldName, null, loop);
+            }
+
+            public void BindLoopVariable(string name, LoopScope loop)
+            {
+                _names[name] = new ScopeBinding(name, ScopeBindingKind.LoopVariable, null, null, loop);
+            }
+
+            public bool TryLookup(string name, out ScopeBinding? binding)
+            {
+                if (_names.TryGetValue(name, out ScopeBinding? value))
                 {
-                    replacement = value;
+                    binding = value;
                     return true;
                 }
-                if (_parent != null) return _parent.TryLookup(name, out replacement);
-                replacement = null;
+                if (_parent != null) return _parent.TryLookup(name, out binding);
+                binding = null;
                 return false;
             }
 
@@ -1688,7 +2429,49 @@ internal static class TemplateLowering
                 if (_names.ContainsKey(name)) return true;
                 return _parent?.ContainsName(name) ?? false;
             }
+
+            public List<LocalBinding> VisibleLoopLocals(LoopScope loop)
+            {
+                var result = new List<LocalBinding>();
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                void Collect(LexicalScope? scope)
+                {
+                    if (scope == null) return;
+                    Collect(scope._parent);
+                    foreach (ScopeBinding binding in scope._names.Values)
+                    {
+                        if (binding.Kind == ScopeBindingKind.LoopLocal && ReferenceEquals(binding.Loop, loop) && seen.Add(binding.Name))
+                        {
+                            result.Add(new LocalBinding
+                            {
+                                Name = binding.Name,
+                                FieldName = binding.FieldName!,
+                                Loop = loop,
+                            });
+                        }
+                    }
+                }
+                Collect(this);
+                return result;
+            }
         }
+
+        private enum ScopeBindingKind
+        {
+            OwnerField,
+            Binder,
+            LoopLocal,
+            LoopVariable,
+        }
+
+        private sealed record ScopeBinding(string Name, ScopeBindingKind Kind, string? FieldName, BinderPlan? Binder, LoopScope? Loop);
+    }
+
+    private enum LoopKind
+    {
+        ForEach,
+        For,
+        While,
     }
 
     private enum ExprKind
@@ -1713,6 +2496,7 @@ internal static class TemplateLowering
         public string Raw = string.Empty;
         public string ProbeRaw = string.Empty;
         public string EmitRaw = string.Empty;
+        public string? GuardEmitRaw;
         public int Line;
         public int ProbeOffset = -1;
         public LoopScope? Loop;
@@ -1726,11 +2510,14 @@ internal static class TemplateLowering
         public string? Resolved;
         public string? TopPropertyName;
         public WrapperProp? WrapperProp;
+        public List<GuardTerm> Guards = new();
+        public List<LocalBinding> VisibleLoopLocals = new();
     }
 
     private sealed class LoopScope
     {
         public int Id;
+        public LoopKind Kind;
         public LoopScope? Parent;
         public string VarName = string.Empty;
         public int Line;
@@ -1739,12 +2526,17 @@ internal static class TemplateLowering
         public string CollectionProbeVar = string.Empty;
         public string LoopVarProbeVar = string.Empty;
         public string CollectionTypeText = "object";
+        public string ForInitEmitRaw = string.Empty;
+        public string ForConditionEmitRaw = string.Empty;
+        public string ForIncrementorEmitRaw = string.Empty;
         public List<LoopScope> Children { get; } = new();
         public List<TemplateExpr> Exprs { get; } = new();
         public string ElementTypeText = "object";
         public ISymbol? VarSymbol;
         public List<WrapperProp> WrapperProps { get; } = new();
         public Dictionary<string, WrapperProp> MemberProps { get; } = new(StringComparer.Ordinal);
+        public List<LocalBinding> Locals { get; } = new();
+        public List<LoopStep> Steps { get; } = new();
         public string WrapperClassName => $"__Loop{Id}Item";
         public string LoopPropertyName => $"__loop_{Id}";
         public string WxmlCollectionExpr => Parent == null ? LoopPropertyName : $"{Parent.VarName}.{LoopPropertyName}";
@@ -1763,10 +2555,19 @@ internal static class TemplateLowering
     private sealed class WrapperProp
     {
         public string Name = string.Empty;
-        public string HelperName = string.Empty;
         public TemplateExpr? Expr;
         public string Raw = string.Empty;
         public int Line;
+        public bool IsPassthroughMember;
+    }
+
+    private sealed class LoopStep
+    {
+        public TemplateExpr? Expr;
+        public BlockPlan? Block;
+
+        public static LoopStep ForExpr(TemplateExpr expr) => new() { Expr = expr };
+        public static LoopStep ForBlock(BlockPlan block) => new() { Block = block };
     }
 
     private sealed class BinderPlan
@@ -1779,12 +2580,13 @@ internal static class TemplateLowering
         public string StrippedPattern = string.Empty;
         public string SourceExpr = string.Empty;
         public string TypeText = "object";
+        public List<BinderParam> Params = new();
         public string AccessorName => $"__tpl_bind_{Id}";
         public string MatchName => $"__tpl_match_{Id}";
         public string ProbeVar => $"__bind{Id}";
-        public string AccessorCall = string.Empty;
-        public string MatchCall = string.Empty;
     }
+
+    private sealed record BinderParam(LoopScope Loop, List<LocalBinding> Locals);
 
     private sealed class BlockPlan
     {
@@ -1793,6 +2595,8 @@ internal static class TemplateLowering
         public string RawCode = string.Empty;
         public int ProbeOffset;
         public int ProbeLength;
+        public LoopScope? Loop;
+        public List<GuardTerm> Guards = new();
         public List<LocalBinding> Locals { get; } = new();
         public List<string> EmitStatements { get; } = new();
     }
@@ -1803,6 +2607,7 @@ internal static class TemplateLowering
         public string FieldName = string.Empty;
         public string TypeText = "object";
         public BlockPlan Block = null!;
+        public LoopScope? Loop;
     }
 
     private sealed class EventPlan
@@ -1819,6 +2624,9 @@ internal static class TemplateLowering
         public string? InputParamName;
         public bool IsBlockBody;
         public bool IsAsync;
+        public bool AsyncKeyword;
+        public bool AwaitAlreadyPresent;
+        public bool EmitDispatchHandler;
         public string? FinalHandler;
         public string WrapperName => $"__evt_{Id}";
     }
@@ -1828,6 +2636,8 @@ internal static class TemplateLowering
         public TemplateExpr? Expr;
         public string? Literal;
     }
+
+    private sealed record GuardTerm(TemplateExpr Condition, bool Positive);
 
     private sealed record ConditionPlan(TemplateExpr Expr, List<BinderPlan> Binders);
 

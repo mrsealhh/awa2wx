@@ -48,6 +48,12 @@ public static class IconLibrary
         ["globe"] = "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18\"/>",
         ["arrow-left"] = "<path d=\"M19 12H5M11 6l-6 6 6 6\"/>",
         ["arrow-right"] = "<path d=\"M5 12h14M13 6l6 6-6 6\"/>",
+        ["arrow-up-right"] = "<path d=\"M7 17L17 7M9.5 7H17v7.5\"/>",
+        ["arrow-down-right"] = "<path d=\"M7 7l10 10M17 9.5V17H9.5\"/>",
+        ["edit"] = "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"M13.5 6.5l4 4\"/>",
+        ["more"] = "<circle cx=\"5\" cy=\"12\" r=\"1\"/><circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"19\" cy=\"12\" r=\"1\"/>",
+        ["sort"] = "<path d=\"M8 5v14m0 0l-3-3m3 3l3-3M16 19V5m0 0l-3 3m3-3l3 3\"/>",
+        ["trash"] = "<path d=\"M3.5 6.2h17M9 6.2V4.3h6v1.9M6.3 6.2l1 14h9.4l1-14M10 10.5v5.6M14 10.5v5.6\"/>",
         ["copy"] = "<rect x=\"8\" y=\"8\" width=\"12\" height=\"12\" rx=\"2\"/><path d=\"M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2\"/>",
         ["eye"] = "<path d=\"M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>",
     };

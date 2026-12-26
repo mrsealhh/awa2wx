@@ -325,6 +325,10 @@ public static class Awa2WxCompiler
             {
                 string behaviorPath = ResolveExisting(projectDir, page.Behavior, $"page '{page.Name}' behavior");
                 behavior = File.ReadAllText(behaviorPath, Encoding.UTF8);
+                if (wxml.Contains(WxmlEmitter.DoubleClickHandler, StringComparison.Ordinal))
+                {
+                    behavior = WrapBehaviorWithDblclickSupport(behavior);
+                }
             }
             string pageJs = "// " + GeneratedHeader + "\n" + behavior;
             string? dataJs = dataPath != null ? File.ReadAllText(dataPath, Encoding.UTF8) : null;
@@ -677,6 +681,95 @@ public static class Awa2WxCompiler
         string path = string.Join("/", parts);
         if (!path.StartsWith(".", StringComparison.Ordinal)) path = "./" + path;
         return path;
+    }
+
+    private static string WrapBehaviorWithDblclickSupport(string behavior)
+    {
+        const string template = """
+            // awa2wx @ondblclick lowering (generated): double-tap detection on the Page config.
+            (function () {
+              var DBLCLICK_WINDOW_MS = 320;
+              var dblclickStates = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+
+              function getState(host) {
+                if (!host) return null;
+                if (dblclickStates) return dblclickStates.get(host) || null;
+                return host.__awa2wxDblclickPending || null;
+              }
+              function setState(host, state) {
+                if (!host) return;
+                if (dblclickStates) {
+                  if (state) dblclickStates.set(host, state);
+                  else dblclickStates.delete(host);
+                } else {
+                  host.__awa2wxDblclickPending = state || null;
+                }
+              }
+              function targetKey(e) {
+                var cur = e && e.currentTarget ? e.currentTarget : null;
+                var tgt = e && e.target ? e.target : null;
+                var source = cur || tgt || {};
+                var ds = source.dataset || (tgt && tgt.dataset) || {};
+                var parts = [];
+                Object.keys(ds).sort().forEach(function (k) {
+                  if (k === 'dblclick') return;
+                  var v = ds[k];
+                  try {
+                    parts.push(k + '=' + (v && typeof v === 'object' ? JSON.stringify(v) : String(v)));
+                  } catch (_) {
+                    parts.push(k + '=' + String(v));
+                  }
+                });
+                var id = source.id || (tgt && tgt.id) || '';
+                return String(id) + '|' + parts.join('&');
+              }
+              function dispatchDblclick(host, e) {
+                if (!host || !e) return undefined;
+                var cur = e.currentTarget || e.target || {};
+                var ds = cur.dataset || (e.target && e.target.dataset) || {};
+                var handler = ds.dblclick;
+                if (!handler) return undefined;
+                var key = String(handler) + '|' + targetKey(e);
+                var now = Date.now();
+                var state = getState(host);
+                if (state && state.key === key && (now - state.at) <= DBLCLICK_WINDOW_MS) {
+                  if (state.timer) clearTimeout(state.timer);
+                  setState(host, null);
+                  var fn = host[handler];
+                  if (typeof fn !== 'function') {
+                    if (typeof console !== 'undefined' && console.warn) console.warn('[awa2wx] missing @ondblclick handler:', handler);
+                    return undefined;
+                  }
+                  var evt = e;
+                  try {
+                    evt = {};
+                    Object.keys(e).forEach(function (k) { evt[k] = e[k]; });
+                    evt.type = 'dblclick';
+                  } catch (_) { evt = e; }
+                  return fn.call(host, evt);
+                }
+                if (state && state.timer) clearTimeout(state.timer);
+                var pending = { key: key, at: now, timer: null };
+                pending.timer = setTimeout(function () {
+                  if (getState(host) === pending) setState(host, null);
+                }, DBLCLICK_WINDOW_MS);
+                setState(host, pending);
+                return undefined;
+              }
+
+              var originalPage = (typeof Page === 'function') ? Page : null;
+              var registerPage = function (config) {
+                if (config && typeof config === 'object' && typeof config.__awa2wx_dblclick !== 'function') {
+                  config.__awa2wx_dblclick = function (e) { return dispatchDblclick(this, e); };
+                }
+                if (originalPage) return originalPage.apply(this, arguments);
+              };
+              (function (Page) {
+            __BEHAVIOR_SOURCE__
+              }).call(this, registerPage);
+            })();
+            """;
+        return template.Replace("__BEHAVIOR_SOURCE__", behavior, StringComparison.Ordinal);
     }
 
     private static string GenerateComponentBehavior(PageConfig page, string csharpModuleRel, string csharpRuntimeRel)

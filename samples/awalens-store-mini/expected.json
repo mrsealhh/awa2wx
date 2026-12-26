@@ -1,0 +1,1957 @@
+{
+  "upstreamCommit": "0744bff2ccee1da334dd51e5c79a1b310fc5b189",
+  "order": [
+    "initial",
+    "filterEast",
+    "searchOne",
+    "sortedFirstColumn",
+    "pivotAverage",
+    "pivotChanged",
+    "viewSaved",
+    "viewApplied",
+    "trendWeek",
+    "trendMonth",
+    "trendAuto",
+    "trendQuick5",
+    "trendReset",
+    "trendZoom",
+    "trendAverage",
+    "trendMinMax",
+    "trendZScore",
+    "trendPeriods",
+    "trendPeriodAdded",
+    "importCsv",
+    "importCsvEmpty",
+    "loadSaas",
+    "loadOrdersSilent"
+  ],
+  "scenarios": {
+    "initial": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          28.69092672395222,
+          10.312339163465928,
+          2.880153917380647
+        ]
+      },
+      "views": {
+        "count": 0,
+        "firstName": null,
+        "firstRow": null,
+        "firstAggregate": null,
+        "firstFilterCount": null,
+        "toast": "",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "filterEast": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 256,
+      "hasFilters": true,
+      "filterSummary": "区域 等于 华东",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 256,
+        "grandTotal": 195993.94000000018,
+        "groupCount": 1,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n合计,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n"
+      },
+      "rowsCsvLength": 16168,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 256,
+        "pageIndex": 0,
+        "pageCount": 6,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          24.1006808250266,
+          15.02746587883963,
+          4.1970511280873435
+        ]
+      },
+      "views": {
+        "count": 0,
+        "firstName": null,
+        "firstRow": null,
+        "firstAggregate": null,
+        "firstFilterCount": null,
+        "toast": "已添加筛选：区域 等于 华东",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "searchOne": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 1,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 1,
+        "pageIndex": 0,
+        "pageCount": 1,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          0
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          28.69092672395222,
+          10.312339163465928,
+          2.880153917380647
+        ]
+      },
+      "views": {
+        "count": 0,
+        "firstName": null,
+        "firstRow": null,
+        "firstAggregate": null,
+        "firstFilterCount": null,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "sortedFirstColumn": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          28.69092672395222,
+          10.312339163465928,
+          2.880153917380647
+        ]
+      },
+      "views": {
+        "count": 0,
+        "firstName": null,
+        "firstRow": null,
+        "firstAggregate": null,
+        "firstFilterCount": null,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "pivotAverage": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 1,
+        "rowKeys": [
+          "华中",
+          "华东",
+          "华南",
+          "华北",
+          "西南"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 754.5688870967734,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华中,1543.78,772.95,430.61,424.35,311.74,770.99\n华东,1828.34,743.7,543,468.81,286.03,765.6\n华南,1655.49,594.03,538.96,396.3,293.65,760.42\n华北,1902.75,573.42,534.98,317.98,297.43,750.16\n西南,1470.38,500.49,632.17,460.62,303.55,702.3\n合计,1724.04,671.1,542.36,429.45,294.39,754.57\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          28.69092672395222,
+          10.312339163465928,
+          2.880153917380647
+        ]
+      },
+      "views": {
+        "count": 0,
+        "firstName": null,
+        "firstRow": null,
+        "firstAggregate": null,
+        "firstFilterCount": null,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "pivotChanged": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "城市",
+        "col": "品类",
+        "measure": "数量",
+        "aggregate": 2,
+        "rowKeys": [
+          "南京",
+          "杭州",
+          "上海",
+          "苏州",
+          "广州",
+          "青岛",
+          "北京",
+          "厦门",
+          "天津",
+          "成都",
+          "深圳",
+          "长沙"
+        ],
+        "colKeys": [
+          "服饰",
+          "数码",
+          "食品",
+          "家居",
+          "美妆"
+        ],
+        "filtered": 620,
+        "grandTotal": 620,
+        "groupCount": 16,
+        "truncatedRows": 4,
+        "csv": "城市,服饰,数码,食品,家居,美妆,合计\n南京,13,10,15,16,15,69\n杭州,16,11,13,15,14,69\n上海,20,15,7,14,9,65\n苏州,10,12,10,8,13,53\n广州,8,13,8,9,8,46\n青岛,10,8,10,7,8,43\n北京,5,7,10,7,4,33\n厦门,7,7,9,5,5,33\n天津,7,9,7,5,5,33\n成都,9,7,4,6,7,33\n深圳,10,8,6,6,2,32\n长沙,7,5,5,5,2,24\n合计,142,134,120,117,107,620\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          28.69092672395222,
+          10.312339163465928,
+          2.880153917380647
+        ]
+      },
+      "views": {
+        "count": 0,
+        "firstName": null,
+        "firstRow": null,
+        "firstAggregate": null,
+        "firstFilterCount": null,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "viewSaved": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 256,
+      "hasFilters": true,
+      "filterSummary": "区域 等于 华东",
+      "tab": 2,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 1,
+        "rowKeys": [
+          "华东"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 256,
+        "grandTotal": 765.6013281250007,
+        "groupCount": 1,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,1828.34,743.7,543,468.81,286.03,765.6\n合计,1828.34,743.7,543,468.81,286.03,765.6\n"
+      },
+      "rowsCsvLength": 16168,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 256,
+        "pageIndex": 0,
+        "pageCount": 6,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          610,
+          606,
+          603,
+          598,
+          596
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          24.1006808250266,
+          15.02746587883963,
+          4.1970511280873435
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已保存视图「ParityView」",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "viewApplied": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 256,
+      "hasFilters": true,
+      "filterSummary": "区域 等于 华东",
+      "tab": 2,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 1,
+        "rowKeys": [
+          "华东"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 256,
+        "grandTotal": 765.6013281250007,
+        "groupCount": 1,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,1828.34,743.7,543,468.81,286.03,765.6\n合计,1828.34,743.7,543,468.81,286.03,765.6\n"
+      },
+      "rowsCsvLength": 16168,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 256,
+        "pageIndex": 0,
+        "pageCount": 6,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          610,
+          606,
+          603,
+          598,
+          596
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          24.1006808250266,
+          15.02746587883963,
+          4.1970511280873435
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已应用视图「ParityView」",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "trendWeek": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按周",
+        "emptyTitle": "",
+        "effectiveGrain": 4,
+        "lineCount": 2,
+        "pointCount": 26,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "12-30",
+          "01-06",
+          "01-13"
+        ],
+        "lineFirst": [
+          9.08960139956126,
+          49.936611503733154,
+          17.834985283637547
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "trendMonth": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按月",
+        "emptyTitle": "",
+        "effectiveGrain": 5,
+        "lineCount": 2,
+        "pointCount": 6,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "2025-01",
+          "2025-02",
+          "2025-03"
+        ],
+        "lineFirst": [
+          62.6916550525211,
+          100,
+          0
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "trendAuto": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          28.69092672395222,
+          10.312339163465928,
+          2.880153917380647
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "trendQuick5": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 6,
+        "isZoomed": true,
+        "viewStart": 0.97191,
+        "viewEnd": 1,
+        "quickDays": 5,
+        "notice": null,
+        "labelsFirst": [
+          "06-23",
+          "06-24",
+          "06-25"
+        ],
+        "lineFirst": [
+          77.78896775477469,
+          22.183593349535354,
+          76.83041556358287
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "trendReset": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          28.69092672395222,
+          10.312339163465928,
+          2.880153917380647
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "trendZoom": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 89,
+        "isZoomed": true,
+        "viewStart": 0.25,
+        "viewEnd": 0.75,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "02-15",
+          "02-16",
+          "02-17"
+        ],
+        "lineFirst": [
+          22.02065131305282,
+          19.97165751816058,
+          0
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "trendAverage": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          14.350881841128915,
+          9.711291765908149,
+          2.818142740119333
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "trendMinMax": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          14.350881841128915,
+          9.711291765908149,
+          2.818142740119333
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "trendZScore": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          -0.2703287087760505,
+          -0.5974005304370843,
+          -1.0833388940194426
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "trendPeriods": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "时段叠加 · 销售额（求和）",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 90,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "第1天",
+          "第2天",
+          "第3天"
+        ],
+        "lineFirst": [
+          3662.48,
+          1316.3999999999999,
+          367.65999999999997
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "trendPeriodAdded": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          613,
+          612,
+          611,
+          610,
+          609
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "时段叠加 · 销售额（求和）",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 90,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": "时段 3 在所选窗口内没有数据，已跳过",
+        "labelsFirst": [
+          "第1天",
+          "第2天",
+          "第3天"
+        ],
+        "lineFirst": [
+          3662.48,
+          1316.3999999999999,
+          367.65999999999997
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已清除全部筛选条件",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "importCsv": {
+      "rows": 3,
+      "cols": 4,
+      "quality": 100,
+      "dataId": "custom-<id>",
+      "dataName": "测试导入",
+      "visibleRows": 3,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华南",
+          "华东"
+        ],
+        "colKeys": [
+          "家居",
+          "数码"
+        ],
+        "filtered": 3,
+        "grandTotal": 350.75,
+        "groupCount": 2,
+        "truncatedRows": 0,
+        "csv": "区域,家居,数码,合计\n华南,200,,200\n华东,50.25,100.5,150.75\n合计,250.25,100.5,350.75\n"
+      },
+      "rowsCsvLength": 80,
+      "rowsCsvFirstLine": "区域,品类,销售额,日期",
+      "table": {
+        "totalRows": 3,
+        "pageIndex": 0,
+        "pageCount": 1,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 1,
+        "pointCount": 3,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          100.5,
+          200,
+          50.25
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已解析「测试导入」· 3 行 × 4 列 · <ms>",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "importCsvEmpty": {
+      "rows": 3,
+      "cols": 4,
+      "quality": 100,
+      "dataId": "custom-<id>",
+      "dataName": "测试导入",
+      "visibleRows": 3,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华南",
+          "华东"
+        ],
+        "colKeys": [
+          "家居",
+          "数码"
+        ],
+        "filtered": 3,
+        "grandTotal": 350.75,
+        "groupCount": 2,
+        "truncatedRows": 0,
+        "csv": "区域,家居,数码,合计\n华南,200,,200\n华东,50.25,100.5,150.75\n合计,250.25,100.5,350.75\n"
+      },
+      "rowsCsvLength": 80,
+      "rowsCsvFirstLine": "区域,品类,销售额,日期",
+      "table": {
+        "totalRows": 3,
+        "pageIndex": 0,
+        "pageCount": 1,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 1,
+        "pointCount": 3,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          100.5,
+          200,
+          50.25
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已解析「测试导入」· 3 行 × 4 列 · <ms>",
+        "importError": "CSV 内容为空，请粘贴或导入包含表头的数据。",
+        "dark": false
+      }
+    },
+    "loadSaas": {
+      "rows": 72,
+      "cols": 9,
+      "quality": 90,
+      "dataId": "saas",
+      "dataName": "SaaS 订阅 · 区域月报",
+      "visibleRows": 72,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "套餐",
+        "col": "地区",
+        "measure": "MRR",
+        "aggregate": 0,
+        "rowKeys": [
+          "旗舰版",
+          "专业版",
+          "基础版"
+        ],
+        "colKeys": [
+          "华东",
+          "华北",
+          "华南",
+          "海外"
+        ],
+        "filtered": 72,
+        "grandTotal": 752620,
+        "groupCount": 3,
+        "truncatedRows": 0,
+        "csv": "套餐,华东,华北,华南,海外,合计\n旗舰版,189021,85148,69431,43690,387290\n专业版,98490,54449,48116,28986,230041\n基础版,57661,33121,28465,16042,135289\n合计,345172,172718,146012,88718,752620\n"
+      },
+      "rowsCsvLength": 2526,
+      "rowsCsvFirstLine": "月份,套餐,地区,新增客户,流失客户,MRR,工单数,首响分钟,NPS",
+      "table": {
+        "totalRows": 72,
+        "pageIndex": 0,
+        "pageCount": 2,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按月",
+        "emptyTitle": "",
+        "effectiveGrain": 5,
+        "lineCount": 3,
+        "pointCount": 6,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "2025-01",
+          "2025-02",
+          "2025-03"
+        ],
+        "lineFirst": [
+          12.630484508213765,
+          48.675400291120816,
+          75.49178623414431
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已载入示例「SaaS 订阅 · 区域月报」· 72 行",
+        "importError": null,
+        "dark": false
+      }
+    },
+    "loadOrdersSilent": {
+      "rows": 620,
+      "cols": 12,
+      "quality": 85,
+      "dataId": "orders",
+      "dataName": "电商订单 · 区域销售",
+      "visibleRows": 620,
+      "hasFilters": false,
+      "filterSummary": "全部数据",
+      "tab": 0,
+      "pivot": {
+        "row": "区域",
+        "col": "品类",
+        "measure": "销售额",
+        "aggregate": 0,
+        "rowKeys": [
+          "华东",
+          "华南",
+          "华北",
+          "西南",
+          "华中"
+        ],
+        "colKeys": [
+          "数码",
+          "家居",
+          "服饰",
+          "美妆",
+          "食品"
+        ],
+        "filtered": 620,
+        "grandTotal": 467832.7099999995,
+        "groupCount": 5,
+        "truncatedRows": 0,
+        "csv": "区域,数码,家居,服饰,美妆,食品,合计\n华东,87760.2,39416.22,32037.03,23909.09,12871.4,195993.94\n华南,46353.7,11880.6,13473.95,5944.44,6753.97,84406.66\n华北,45666.09,10895.03,11769.51,5405.71,8030.69,81767.03\n西南,24996.45,5505.34,13275.64,6448.74,4553.26,54779.43\n华中,26244.3,10821.35,6459.13,4243.45,3117.42,50885.65\n合计,231020.74,78518.54,77015.26,45951.43,35326.74,467832.71\n"
+      },
+      "rowsCsvLength": 39040,
+      "rowsCsvFirstLine": "订单号,下单日期,区域,城市,品类,渠道,数量,单价,销售额,评分,是否退货,备注",
+      "table": {
+        "totalRows": 620,
+        "pageIndex": 0,
+        "pageCount": 13,
+        "startOffset": 1,
+        "pageSize": 50,
+        "firstIndices": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "trend": {
+        "hasData": true,
+        "title": "多指标趋势 · 按天",
+        "emptyTitle": "",
+        "effectiveGrain": 3,
+        "lineCount": 2,
+        "pointCount": 179,
+        "isZoomed": false,
+        "viewStart": 0,
+        "viewEnd": 1,
+        "quickDays": 0,
+        "notice": null,
+        "labelsFirst": [
+          "01-01",
+          "01-02",
+          "01-03"
+        ],
+        "lineFirst": [
+          28.69092672395222,
+          10.312339163465928,
+          2.880153917380647
+        ]
+      },
+      "views": {
+        "count": 1,
+        "firstName": "ParityView",
+        "firstRow": "区域",
+        "firstAggregate": 1,
+        "firstFilterCount": 1,
+        "toast": "已载入示例「SaaS 订阅 · 区域月报」· 72 行",
+        "importError": null,
+        "dark": false
+      }
+    }
+  }
+}

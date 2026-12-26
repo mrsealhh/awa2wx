@@ -1,0 +1,18 @@
+<div class="root">
+    <div class="hero">
+        <text class="eyebrow">awa2wx sample · real AwaLens LensStore</text>
+        <div class="title">@PageTitle</div>
+        <text class="summary">@RowSummary · @DataName</text>
+    </div>
+
+    <div class="toolbar">
+        <div class="chip" @onclick="FilterEast">筛选华东</div>
+        <div class="chip" @onclick="ClearFilters">清除筛选</div>
+    </div>
+
+    <div class="card">
+        <div class="card-title">Filter: @FilterSummary</div>
+        <text class="code">@PivotHeader</text>
+        <text class="muted">@TrendTitle</text>
+    </div>
+</div>

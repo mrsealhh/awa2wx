@@ -126,6 +126,63 @@
     return set(obj, key, fn(get(obj, key)));
   }
 
+  // Tuple values are JS arrays with non-enumerable Item1..ItemN / named aliases so JSON and
+  // toPlain keep the array shape while generated code can still read .Item1 aliases.
+  function tuple(items, names) {
+    var a = Array.isArray(items) ? items.slice() : [];
+    Object.defineProperty(a, '__csTuple', { value: true, enumerable: false, configurable: true });
+    for (var i = 0; i < a.length; i++) {
+      (function (idx) {
+        function alias(key) {
+          if (!key || key === 'length') return;
+          try {
+            Object.defineProperty(a, key, {
+              get: function () { return a[idx]; },
+              set: function (v) { a[idx] = v; },
+              enumerable: false,
+              configurable: true
+            });
+          } catch (_) { /* ignore non-configurable aliases */ }
+        }
+        alias('Item' + (idx + 1));
+        if (names && names[idx]) alias(String(names[idx]));
+      })(i);
+    }
+    return a;
+  }
+
+  function tupleEq(a, b) {
+    if (a === b) return true;
+    if (a === null || a === undefined || b === null || b === undefined) return false;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      var x = a[i];
+      var y = b[i];
+      if (Array.isArray(x) && Array.isArray(y) && x.__csTuple && y.__csTuple) {
+        if (!tupleEq(x, y)) return false;
+      } else if (x === y) {
+        continue;
+      } else if (typeof x === 'number' && typeof y === 'number' && x !== x && y !== y) {
+        continue; // double.NaN equals NaN through EqualityComparer<double>.Default
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function State(value) {
+    this.Value = value;
+  }
+  State.prototype.Peek = function () { return this.Value; };
+  State.prototype.Set = function (value) { this.Value = value; return value; };
+  State.prototype.Update = function (updater) { this.Value = updater(this.Value); return this.Value; };
+  State.prototype.ToString = function () { return str(this.Value); };
+
+  function batch(fn) {
+    return fn();
+  }
+
   function size(x) {
     if (x === null || x === undefined) return 0;
     if (x instanceof List) return x.Count;
@@ -1092,6 +1149,8 @@
     try {
       if (v instanceof List) {
         out = v._a.map(function (x) { return toPlain(x, stack); });
+      } else if (v instanceof State) {
+        out = toPlain(v.Value, stack);
       } else if (v instanceof HashSet) {
         out = Array.from(v._s).map(function (x) { return toPlain(x, stack); });
       } else if (v instanceof SortedSet) {
@@ -4627,11 +4686,120 @@
     return -1;
   }
 
+  // ---- AwAUI.Platform.PreferencesStore shim: synchronous memory cache + wx/localStorage sync persistence
+  var PREF_STORAGE_PREFIX = 'awa2wx.prefs.';
+  var prefsCache = {};
+  function prefsStorageGet(key) {
+    try {
+      if (typeof wx !== 'undefined' && wx && typeof wx.getStorageSync === 'function') {
+        var exists = true;
+        if (typeof wx.getStorageInfoSync === 'function') {
+          try {
+            var info = wx.getStorageInfoSync();
+            exists = !info || !info.keys || info.keys.indexOf(key) >= 0;
+          } catch (_) { /* assume present */ }
+        }
+        if (exists) return wx.getStorageSync(key);
+        return undefined;
+      }
+      if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function') {
+        var raw = localStorage.getItem(PREF_STORAGE_PREFIX + key);
+        return raw === null ? undefined : raw;
+      }
+    } catch (_) { }
+    return undefined;
+  }
+  function prefsStorageSet(key, value) {
+    try {
+      if (typeof wx !== 'undefined' && wx && typeof wx.setStorageSync === 'function') {
+        wx.setStorageSync(key, value);
+      } else if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.setItem === 'function') {
+        localStorage.setItem(PREF_STORAGE_PREFIX + key, value);
+      }
+    } catch (_) { }
+  }
+  function prefsStorageRemove(key) {
+    try {
+      if (typeof wx !== 'undefined' && wx && typeof wx.removeStorageSync === 'function') {
+        wx.removeStorageSync(key);
+      } else if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.removeItem === 'function') {
+        localStorage.removeItem(PREF_STORAGE_PREFIX + key);
+      }
+    } catch (_) { }
+  }
+  function prefsGetRaw(key) {
+    if (Object.prototype.hasOwnProperty.call(prefsCache, key)) return prefsCache[key];
+    var stored = prefsStorageGet(key);
+    if (stored !== undefined && stored !== null) {
+      prefsCache[key] = String(stored);
+      return prefsCache[key];
+    }
+    return undefined;
+  }
+  function prefsSetRaw(key, value) {
+    prefsCache[key] = value;
+    prefsStorageSet(key, value);
+  }
+  var prefsApi = {
+    GetString: function (key, def) {
+      var v = prefsGetRaw(key);
+      if (v === undefined) return def === undefined ? null : def;
+      return v;
+    },
+    SetString: function (key, value) { prefsSetRaw(key, str(value)); },
+    Get: function (key, def) { return prefsApi.GetString(key, def); },
+    Set: function (key, value) { prefsApi.SetString(key, value); },
+    GetInt: function (key, def) {
+      var v = prefsGetRaw(key);
+      if (v === undefined) return def === undefined ? 0 : def;
+      var n = parseInt(v, 10);
+      return isNaN(n) ? (def === undefined ? 0 : def) : n;
+    },
+    SetInt: function (key, value) { prefsSetRaw(key, String(Math.trunc(Number(value)))); },
+    GetLong: function (key, def) { return prefsApi.GetInt(key, def); },
+    SetLong: function (key, value) { prefsApi.SetInt(key, value); },
+    GetDouble: function (key, def) {
+      var v = prefsGetRaw(key);
+      if (v === undefined) return def === undefined ? 0 : def;
+      var n = Number(v);
+      return isNaN(n) ? (def === undefined ? 0 : def) : n;
+    },
+    SetDouble: function (key, value) { prefsSetRaw(key, String(Number(value))); },
+    GetBool: function (key, def) {
+      var v = prefsGetRaw(key);
+      if (v === undefined) return def === undefined ? false : def;
+      var s = String(v).toLowerCase();
+      if (s === 'true' || s === '1') return true;
+      if (s === 'false' || s === '0') return false;
+      return def === undefined ? false : def;
+    },
+    SetBool: function (key, value) { prefsSetRaw(key, value ? 'true' : 'false'); },
+    ContainsKey: function (key) { return prefsGetRaw(key) !== undefined; },
+    Remove: function (key) {
+      var had = prefsGetRaw(key) !== undefined;
+      delete prefsCache[key];
+      prefsStorageRemove(key);
+      return had;
+    },
+    Clear: function () {
+      Object.keys(prefsCache).forEach(function (k) {
+        delete prefsCache[k];
+        prefsStorageRemove(k);
+      });
+    },
+    Flush: function () { }
+  };
+
   var api = {
     str: str,
     fmt: fmt,
     cat: cat,
     iter: iter,
+    tuple: tuple,
+    tupleEq: tupleEq,
+    State: State,
+    batch: batch,
+    prefs: prefsApi,
     get: get,
     set: set,
     update: update,

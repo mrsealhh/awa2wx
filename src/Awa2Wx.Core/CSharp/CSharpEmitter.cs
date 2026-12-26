@@ -23,6 +23,8 @@ internal sealed class CSharpEmitter
     private string? _bindingReceiver;
     private int _tempCounter;
     private readonly HashSet<DeclarationExpressionSyntax> _hoistedOutNodes = new();
+    private readonly HashSet<SyntaxNode> _hoistedDeconstructNodes = new();
+    private readonly List<Dictionary<IParameterSymbol, string>> _outParamScopes = new();
     // Synthetic expression nodes (e.g. omitted optional arguments) mapped to pre-rendered JS.
     private readonly Dictionary<SyntaxNode, string> _syntheticExprs = new(ReferenceEqualityComparer.Instance);
     private CapabilityProfile _capabilities = CapabilityProfile.CreateDefault();
@@ -633,15 +635,28 @@ internal sealed class CSharpEmitter
         Line("}");
     }
 
-    private string EmitParameterList(ParameterListSyntax list, SemanticModel model)
+    private string EmitParameterList(ParameterListSyntax list, SemanticModel model, Dictionary<IParameterSymbol, string>? outParams = null, bool allowOut = false, SyntaxNode? owner = null)
     {
         var parts = new List<string>();
         foreach (ParameterSyntax p in list.Parameters)
         {
             if (p.Modifiers.Any(SyntaxKind.ThisKeyword)) throw Unsupported(p, "Extension methods are not supported yet.");
-            if (p.Modifiers.Any(SyntaxKind.RefKeyword) || p.Modifiers.Any(SyntaxKind.OutKeyword) || p.Modifiers.Any(SyntaxKind.InKeyword))
+            if (p.Modifiers.Any(SyntaxKind.RefKeyword) || p.Modifiers.Any(SyntaxKind.InKeyword))
             {
-                throw Unsupported(p, "ref/out/in parameters are not supported yet.");
+                throw Unsupported(p, "ref/in parameters are not supported yet.");
+            }
+            if (p.Modifiers.Any(SyntaxKind.OutKeyword))
+            {
+                if (!allowOut)
+                {
+                    throw new CompileException($"out parameters are only supported on methods/local functions, not constructors, at line {GetLine(p)}.");
+                }
+                string outName = JsNames.Identifier(p.Identifier.Text);
+                string callback = "$out_" + outName;
+                IParameterSymbol? ps = model.GetDeclaredSymbol(p) as IParameterSymbol;
+                if (ps != null && outParams != null) outParams[ps] = callback;
+                parts.Add(callback);
+                continue;
             }
             string name = JsNames.Identifier(p.Identifier.Text);
             if (p.Modifiers.Any(SyntaxKind.ParamsKeyword)) name = "..." + name;
@@ -649,6 +664,23 @@ internal sealed class CSharpEmitter
             parts.Add(name);
         }
         return string.Join(", ", parts);
+    }
+
+    private bool TryGetOutCallback(ExpressionSyntax expr, out string callback)
+    {
+        callback = string.Empty;
+        if (expr is not IdentifierNameSyntax id) return false;
+        IParameterSymbol? param = _ctx.Model(id).GetSymbolInfo(id).Symbol as IParameterSymbol;
+        if (param == null || param.RefKind != RefKind.Out) return false;
+        for (int i = _outParamScopes.Count - 1; i >= 0; i--)
+        {
+            if (_outParamScopes[i].TryGetValue(param, out string? cb))
+            {
+                callback = cb;
+                return true;
+            }
+        }
+        return false;
     }
 
     private void EmitProperty(PropertyDeclarationSyntax prop, SemanticModel model)
@@ -714,24 +746,40 @@ internal sealed class CSharpEmitter
         bool isStatic = symbol.IsStatic;
         bool isAsync = symbol.IsAsync || method.Modifiers.Any(SyntaxKind.AsyncKeyword);
         _inStaticMember = isStatic;
+        var outParams = new Dictionary<IParameterSymbol, string>(SymbolEqualityComparer.Default);
         try
         {
             string name = JsNames.Identifier(symbol.Name);
-            string paramList = EmitParameterList(method.ParameterList, model);
+            string paramList = EmitParameterList(method.ParameterList, model, outParams, allowOut: true, method);
             Line($"{(isStatic ? "static " : string.Empty)}{(isAsync ? "async " : string.Empty)}{name}({paramList}) {{");
             _indent++;
-            if (method.Body != null)
+            _outParamScopes.Add(outParams);
+            try
             {
-                EmitStatementList(method.Body.Statements);
+                foreach (IParameterSymbol p in symbol.Parameters)
+                {
+                    if (p.RefKind == RefKind.Out)
+                    {
+                        Line($"let {JsNames.Identifier(p.Name)} = {DefaultForType(p.Type)};");
+                    }
+                }
+                if (method.Body != null)
+                {
+                    EmitStatementList(method.Body.Statements);
+                }
+                else if (method.ExpressionBody != null)
+                {
+                    string expr = EmitExpression(method.ExpressionBody.Expression);
+                    Line(symbol.ReturnsVoid ? expr + ";" : "return " + expr + ";");
+                }
+                else
+                {
+                    throw Unsupported(method, "Method without a body is not supported yet.");
+                }
             }
-            else if (method.ExpressionBody != null)
+            finally
             {
-                string expr = EmitExpression(method.ExpressionBody.Expression);
-                Line(symbol.ReturnsVoid ? expr + ";" : "return " + expr + ";");
-            }
-            else
-            {
-                throw Unsupported(method, "Method without a body is not supported yet.");
+                _outParamScopes.RemoveAt(_outParamScopes.Count - 1);
             }
             _indent--;
             Line("}");
@@ -773,6 +821,13 @@ internal sealed class CSharpEmitter
     {
         // Nested blocks / lambdas / local functions own their scope and run their own hoisting pass.
         if (node is BlockSyntax or LocalFunctionStatementSyntax or LambdaExpressionSyntax or AnonymousMethodExpressionSyntax) return;
+        if (node is ForEachVariableStatementSyntax forEachVar)
+        {
+            // The deconstructed foreach variables are declared per iteration, not hoisted to the outer block.
+            CollectHoistedOutDeclarations(forEachVar.Expression, into);
+            CollectHoistedOutDeclarations(forEachVar.Statement, into);
+            return;
+        }
         if (node is DeclarationExpressionSyntax decl)
         {
             if (decl.Designation is SingleVariableDesignationSyntax single)
@@ -792,8 +847,32 @@ internal sealed class CSharpEmitter
                 _hoistedOutNodes.Add(decl);
                 return;
             }
+            if (decl.Designation is ParenthesizedVariableDesignationSyntax pvd)
+            {
+                _hoistedDeconstructNodes.Add(decl);
+                CollectDeconstructionVariables(pvd, into);
+                return;
+            }
         }
         foreach (SyntaxNode child in node.ChildNodes()) CollectHoistedOutDeclarations(child, into);
+    }
+
+    private void CollectDeconstructionVariables(VariableDesignationSyntax designation, List<(string Name, string Default)> into)
+    {
+        if (designation is SingleVariableDesignationSyntax single)
+        {
+            SemanticModel model = _ctx.Model(single);
+            if (model.GetDeclaredSymbol(single) is not ILocalSymbol local)
+            {
+                throw Unsupported(single, "Could not resolve the deconstruction variable declaration.");
+            }
+            string name = JsNames.Identifier(single.Identifier.Text);
+            if (!into.Any(h => h.Name == name)) into.Add((name, DefaultForType(local.Type)));
+        }
+        else if (designation is ParenthesizedVariableDesignationSyntax pvd)
+        {
+            foreach (VariableDesignationSyntax v in pvd.Variables) CollectDeconstructionVariables(v, into);
+        }
     }
 
     private void EmitStatement(StatementSyntax stmt)
@@ -854,8 +933,9 @@ internal sealed class CSharpEmitter
                 _indent--;
                 Line("}");
                 break;
-            case ForEachVariableStatementSyntax:
-                throw Unsupported(stmt, "Deconstructing foreach is not supported yet.");
+            case ForEachVariableStatementSyntax forEachVar:
+                EmitDeconstructingForEach(forEachVar);
+                break;
             case WhileStatementSyntax whileStmt:
                 Line($"while ({EmitExpression(whileStmt.Condition)}) {{");
                 _indent++;
@@ -949,19 +1029,35 @@ internal sealed class CSharpEmitter
         if (symbol == null) throw Unsupported(localFn, "Could not resolve local function.");
         if (symbol.IsGenericMethod) throw Unsupported(localFn, "Generic local functions are not supported yet.");
         string name = JsNames.Identifier(symbol.Name);
-        string paramList = EmitParameterList(localFn.ParameterList, model);
+        var outParams = new Dictionary<IParameterSymbol, string>(SymbolEqualityComparer.Default);
+        string paramList = EmitParameterList(localFn.ParameterList, model, outParams, allowOut: true, localFn);
         string prefix = symbol.IsAsync ? "async " : string.Empty;
         // Arrow function keeps lexical `this` (C# local functions capture the enclosing instance).
         Line($"const {name} = {prefix}({paramList}) => {{");
         _indent++;
-        if (localFn.Body != null)
+        _outParamScopes.Add(outParams);
+        try
         {
-            EmitStatementList(localFn.Body.Statements);
+            foreach (IParameterSymbol p in symbol.Parameters)
+            {
+                if (p.RefKind == RefKind.Out)
+                {
+                    Line($"let {JsNames.Identifier(p.Name)} = {DefaultForType(p.Type)};");
+                }
+            }
+            if (localFn.Body != null)
+            {
+                EmitStatementList(localFn.Body.Statements);
+            }
+            else if (localFn.ExpressionBody != null)
+            {
+                string expr = EmitExpression(localFn.ExpressionBody.Expression);
+                Line(symbol.ReturnsVoid ? expr + ";" : "return " + expr + ";");
+            }
         }
-        else if (localFn.ExpressionBody != null)
+        finally
         {
-            string expr = EmitExpression(localFn.ExpressionBody.Expression);
-            Line(symbol.ReturnsVoid ? expr + ";" : "return " + expr + ";");
+            _outParamScopes.RemoveAt(_outParamScopes.Count - 1);
         }
         _indent--;
         Line("};");
@@ -1182,8 +1278,8 @@ internal sealed class CSharpEmitter
                 throw Unsupported(memberBinding, "Unexpected member binding outside a null-conditional expression.");
             case SwitchExpressionSyntax switchExpression:
                 return EmitSwitchExpression(switchExpression);
-            case TupleExpressionSyntax:
-                throw Unsupported(expr, "Tuples are not supported yet.");
+            case TupleExpressionSyntax tuple:
+                return EmitTupleExpression(tuple);
             case TypeOfExpressionSyntax:
                 throw Unsupported(expr, "typeof is not supported yet.");
             case SizeOfExpressionSyntax:
@@ -1197,8 +1293,8 @@ internal sealed class CSharpEmitter
             case ThrowExpressionSyntax throwExpr:
                 // Expression-position throw: evaluate in an immediately-invoked arrow.
                 return $"(() => {{ throw {EmitExpression(throwExpr.Expression)}; }})()";
-            case DeclarationExpressionSyntax:
-                throw Unsupported(expr, "out var declarations are only supported as arguments to the supported TryParse/TryGetValue calls.");
+            case DeclarationExpressionSyntax declExpr:
+                throw Unsupported(expr, $"Declaration expression '{declExpr.Designation}' is only supported as an out argument or tuple deconstruction target.");
             case RefExpressionSyntax:
                 throw Unsupported(expr, "ref expressions are not supported yet.");
             default:
@@ -1381,6 +1477,15 @@ internal sealed class CSharpEmitter
 
         string receiverExpr = EmitExpression(member.Expression);
         string receiver = NeedsParensForMember(member.Expression) ? "(" + receiverExpr + ")" : receiverExpr;
+
+        // Tuple element access maps to the backing array index (named elements and Item1..ItemN).
+        ITypeSymbol? tupleReceiverType = model.GetTypeInfo(member.Expression).Type;
+        if (tupleReceiverType is INamedTypeSymbol tupleReceiver && tupleReceiver.IsTupleType)
+        {
+            int tupleIndex = TupleElementIndexOf(tupleReceiver, member.Name.Identifier.Text);
+            if (tupleIndex >= 0) return $"{receiver}[{tupleIndex}]";
+            throw new CompileException($"Tuple type '{tupleReceiver.ToDisplayString()}' has no element '{member.Name.Identifier.Text}' at line {GetLine(member)}.");
+        }
 
         if (symbol is IMethodSymbol groupMethod && !(member.Parent is InvocationExpressionSyntax groupInvocation && groupInvocation.Expression == member))
         {
@@ -1833,6 +1938,20 @@ internal sealed class CSharpEmitter
         }
         string? containingFull = containing?.ToDisplayString();
 
+        if (containingFull == "AwAUI.UI.Reactive" && method.Name == "Batch")
+        {
+            if (args.Count != 1) throw new CompileException($"Reactive.Batch expects one action argument at line {GetLine(invocation)}.");
+            return $"__cs.batch({EmitExpression(args[0])})";
+        }
+        if (containingFull == "AwAUI.Platform.PreferencesStore")
+        {
+            if (method.Name is not ("GetString" or "SetString" or "Get" or "Set" or "GetInt" or "SetInt" or "GetLong" or "SetLong"
+                or "GetDouble" or "SetDouble" or "GetBool" or "SetBool" or "ContainsKey" or "Remove" or "Clear" or "Flush"))
+            {
+                throw new CompileException($"Unsupported AwAUI.Platform.PreferencesStore member '{method.Name}' at line {GetLine(invocation)}.");
+            }
+            return $"__cs.prefs.{method.Name}({ArgsText()})";
+        }
         if (containingFull == "Awa2Wx.Capabilities" && method.Name == "Supports")
         {
             return EmitCapabilitySupportsCall(invocation, args);
@@ -1886,6 +2005,14 @@ internal sealed class CSharpEmitter
         if (containingFull == "System.Enum" && method.IsStatic) return EmitEnumStaticInvocation(invocation, method, args);
         if (method.IsStatic && containingFull == "System.Array") return EmitArrayStatic(invocation, method, args);
         if (method.IsStatic && containingFull == "System.Linq.Enumerable") return EmitEnumerableStatic(invocation, method, args);
+        if (method.IsStatic && containingFull == "System.ValueTuple" && method.Name == "Create")
+        {
+            if (args.Count == 0 || args.Count > 7)
+            {
+                throw new CompileException($"ValueTuple.Create with {args.Count} arguments is not supported at line {GetLine(invocation)}; only 1..7 elements are supported.");
+            }
+            return "__cs.tuple([" + string.Join(", ", args.Select(EmitExpression)) + "])";
+        }
         if (method.IsStatic && containing?.SpecialType is SpecialType.System_Double or SpecialType.System_Single) return EmitFloatingStatic(invocation, method, args);
         if (method.IsStatic && containing?.SpecialType == SpecialType.System_Char) return EmitCharStatic(invocation, method, args);
         if (method.IsGenericMethod && method.TypeArguments.Length > 0 && method.MethodKind != MethodKind.ReducedExtension)
@@ -2531,10 +2658,14 @@ internal sealed class CSharpEmitter
         {
             if (a.RefKindKeyword.IsKind(SyntaxKind.RefKeyword) || a.RefKindKeyword.IsKind(SyntaxKind.InKeyword))
             {
-                throw new CompileException($"Unsupported ref/in argument for '{owner}.{method.Name}' at line {GetLine(invocation)}; only TryParse/TryGetValue out arguments are supported.");
+                throw new CompileException($"Unsupported ref/in argument for '{owner}.{method.Name}' at line {GetLine(invocation)}; ref/in parameters are not supported yet (only out arguments on source methods and supported BCL TryParse/TryGetValue calls are supported).");
             }
         }
         ArgumentSyntax?[] slots = BuildArgumentSlots(invocation.ArgumentList, method, invocation);
+        if (method.MethodKind == MethodKind.LocalFunction || (method.ContainingType != null && _ctx.IsSourceType(method.ContainingType)))
+        {
+            return EmitSourceOutInvocation(invocation, method, model, slots);
+        }
         int outIndex = -1;
         for (int i = 0; i < method.Parameters.Length; i++)
         {
@@ -2685,6 +2816,62 @@ internal sealed class CSharpEmitter
         throw new CompileException($"Unsupported out/ref call '{owner}.{method.Name}' at line {GetLine(invocation)}. Only int/long/short/byte/double/float/decimal/bool/DateTime/DateTimeOffset/DateOnly/TimeOnly/TimeSpan/Guid/Enum TryParse, DateTime/DateTimeOffset/DateOnly/TimeSpan TryParseExact, JsonElement.TryGetProperty and Dictionary/SortedDictionary.TryGetValue are supported.");
     }
 
+    private string EmitSourceOutInvocation(InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel model, ArgumentSyntax?[] slots)
+    {
+        string owner = method.ContainingType?.ToDisplayString() ?? "?";
+        if (method.Parameters.Length > 0 && method.Parameters[^1].IsParams)
+        {
+            throw new CompileException($"User-defined method '{owner}.{method.Name}' combining params and out parameters is not supported yet at line {GetLine(invocation)}.");
+        }
+        var argParts = new List<string>();
+        for (int i = 0; i < method.Parameters.Length; i++)
+        {
+            IParameterSymbol param = method.Parameters[i];
+            ArgumentSyntax? slot = i < slots.Length ? slots[i] : null;
+            if (param.RefKind == RefKind.Out)
+            {
+                if (slot == null || !slot.RefKindKeyword.IsKind(SyntaxKind.OutKeyword))
+                {
+                    throw new CompileException($"Missing out argument for parameter '{param.Name}' of '{owner}.{method.Name}' at line {GetLine(invocation)}.");
+                }
+                (string setter, _) = BuildOutSlot(slot.Expression, model, invocation, method);
+                argParts.Add(setter);
+                continue;
+            }
+            if (slot == null)
+            {
+                if (param.IsOptional)
+                {
+                    argParts.Add(OptionalParameterDefaultJs(param));
+                    continue;
+                }
+                throw new CompileException($"Missing argument for parameter '{param.Name}' of '{owner}.{method.Name}' at line {GetLine(invocation)}.");
+            }
+            if (slot.RefKindKeyword != default)
+            {
+                throw new CompileException($"Unsupported ref/in argument for parameter '{param.Name}' of '{owner}.{method.Name}' at line {GetLine(invocation)}.");
+            }
+            argParts.Add(EmitExpression(slot.Expression));
+        }
+        string argsText = string.Join(", ", argParts);
+        string methodName = JsNames.Identifier(method.Name);
+        if (method.MethodKind == MethodKind.LocalFunction)
+        {
+            return $"{methodName}({argsText})";
+        }
+        if (method.IsStatic)
+        {
+            if (method.ContainingType == null || !_ctx.IsSourceType(method.ContainingType))
+            {
+                throw new CompileException($"Could not resolve the declaring source type for '{owner}.{method.Name}' at line {GetLine(invocation)}.");
+            }
+            return $"{_ctx.JsName((INamedTypeSymbol)method.ContainingType)}.{methodName}({argsText})";
+        }
+        string? receiver = EmitInvocationReceiver(invocation);
+        if (receiver != null) return $"{receiver}.{methodName}({argsText})";
+        return $"this.{methodName}({argsText})";
+    }
+
     private (string Setter, string Default) BuildOutSlot(ExpressionSyntax outExpr, SemanticModel model, InvocationExpressionSyntax invocation, IMethodSymbol method)
     {
         if (outExpr is DeclarationExpressionSyntax decl)
@@ -2716,6 +2903,18 @@ internal sealed class CSharpEmitter
             MemberAccessExpressionSyntax => EmitExpression(outExpr),
             _ => throw new CompileException($"Unsupported out argument form in '{method.Name}' at line {GetLine(invocation)}. Only variables, fields and out var declarations are supported."),
         };
+        if (outExpr is IdentifierNameSyntax && TryGetOutCallback(outExpr, out string outCallback))
+        {
+            return ($"(($v) => (({target} = $v), {outCallback} && {outCallback}($v)))", DefaultForType(type));
+        }
+        if (outExpr is MemberAccessExpressionSyntax memberOut
+            && memberOut.Expression is not (IdentifierNameSyntax or ThisExpressionSyntax or BaseExpressionSyntax))
+        {
+            string recv = EmitExpression(memberOut.Expression);
+            string temp = "$o" + (++_tempCounter);
+            string prop = JsNames.Identifier(memberOut.Name.Identifier.Text);
+            return ($"(({temp}) => (($v) => ({temp}.{prop} = $v)))({recv})", DefaultForType(type));
+        }
         return ($"(($v) => ({target} = $v))", DefaultForType(type));
     }
 
@@ -2772,6 +2971,16 @@ internal sealed class CSharpEmitter
     {
         SemanticModel model = _ctx.Model(binding);
         ISymbol? symbol = model.GetSymbolInfo(binding).Symbol;
+        if (binding.Parent is ConditionalAccessExpressionSyntax conditionalParent)
+        {
+            ITypeSymbol? condReceiverType = model.GetTypeInfo(conditionalParent.Expression).Type;
+            if (condReceiverType is INamedTypeSymbol tupleReceiver && tupleReceiver.IsTupleType)
+            {
+                int tupleIndex = TupleElementIndexOf(tupleReceiver, binding.Name.Identifier.Text);
+                if (tupleIndex >= 0) return $"{receiver}[{tupleIndex}]";
+                throw new CompileException($"Tuple type '{tupleReceiver.ToDisplayString()}' has no element '{binding.Name.Identifier.Text}' at line {GetLine(binding)}.");
+            }
+        }
         if (symbol is IPropertySymbol prop)
         {
             if (prop.ContainingType?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
@@ -3060,6 +3269,13 @@ internal sealed class CSharpEmitter
         ITypeSymbol? leftType = model.GetTypeInfo(binary.Left).Type;
         ITypeSymbol? rightType = model.GetTypeInfo(binary.Right).Type;
 
+        if ((kind is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression)
+            && IsTupleOrNullableTuple(leftType) && IsTupleOrNullableTuple(rightType))
+        {
+            string tupleCall = $"__cs.tupleEq({EmitExpression(binary.Left)}, {EmitExpression(binary.Right)})";
+            return kind == SyntaxKind.NotEqualsExpression ? $"(!{tupleCall})" : tupleCall;
+        }
+
         if (kind == SyntaxKind.AddExpression && IsStringType(leftType) || kind == SyntaxKind.AddExpression && IsStringType(rightType))
         {
             return $"__cs.cat({EmitStringOperand(binary.Left)}, {EmitStringOperand(binary.Right)})";
@@ -3210,6 +3426,14 @@ internal sealed class CSharpEmitter
     private string EmitAssignment(AssignmentExpressionSyntax assignment)
     {
         SyntaxKind kind = assignment.Kind();
+        if (assignment.Left is TupleExpressionSyntax tupleLeft)
+        {
+            return EmitDeconstructionAssignment(tupleLeft, assignment);
+        }
+        if (assignment.Left is DeclarationExpressionSyntax declLeft)
+        {
+            return EmitDeconstructionAssignment(declLeft, assignment);
+        }
         if (assignment.Left is IdentifierNameSyntax { Identifier.Text: "_" } discardLeft)
         {
             ISymbol? discardSymbol = _ctx.Model(discardLeft).GetSymbolInfo(discardLeft).Symbol;
@@ -3281,28 +3505,312 @@ internal sealed class CSharpEmitter
         }
         string left = EmitExpression(assignment.Left);
         string rhs = EmitExpression(assignment.Right);
-        if (kind == SyntaxKind.SimpleAssignmentExpression) return $"({left} = {rhs})";
-        if (kind == SyntaxKind.CoalesceAssignmentExpression) return $"({left} = ({left} ?? {rhs}))";
-        if (kind == SyntaxKind.AddAssignmentExpression && IsStringType(_ctx.Model(assignment).GetTypeInfo(assignment.Left).Type))
+        string assignResult;
+        if (kind == SyntaxKind.SimpleAssignmentExpression) assignResult = $"({left} = {rhs})";
+        else if (kind == SyntaxKind.CoalesceAssignmentExpression) assignResult = $"({left} = ({left} ?? {rhs}))";
+        else if (kind == SyntaxKind.AddAssignmentExpression && IsStringType(_ctx.Model(assignment).GetTypeInfo(assignment.Left).Type))
         {
-            return $"({left} = __cs.cat({left}, {rhs}))";
+            assignResult = $"({left} = __cs.cat({left}, {rhs}))";
         }
-        string compoundOp = kind switch
+        else
         {
-            SyntaxKind.AddAssignmentExpression => "+",
-            SyntaxKind.SubtractAssignmentExpression => "-",
-            SyntaxKind.MultiplyAssignmentExpression => "*",
-            SyntaxKind.DivideAssignmentExpression => "/",
-            SyntaxKind.ModuloAssignmentExpression => "%",
-            _ => throw Unsupported(assignment, $"Compound assignment '{kind}' is not supported yet."),
+            string compoundOp = kind switch
+            {
+                SyntaxKind.AddAssignmentExpression => "+",
+                SyntaxKind.SubtractAssignmentExpression => "-",
+                SyntaxKind.MultiplyAssignmentExpression => "*",
+                SyntaxKind.DivideAssignmentExpression => "/",
+                SyntaxKind.ModuloAssignmentExpression => "%",
+                _ => throw Unsupported(assignment, $"Compound assignment '{kind}' is not supported yet."),
+            };
+            if (kind == SyntaxKind.DivideAssignmentExpression
+                && IsIntegral(_ctx.Model(assignment).GetTypeInfo(assignment.Left).Type)
+                && IsIntegral(_ctx.Model(assignment).GetTypeInfo(assignment.Right).Type))
+            {
+                assignResult = $"({left} = __cs.idiv({left}, {rhs}))";
+            }
+            else
+            {
+                assignResult = $"({left} {compoundOp}= {rhs})";
+            }
+        }
+        if (TryGetOutCallback(assignment.Left, out string outCallback))
+        {
+            return $"(({assignResult}), {outCallback} && {outCallback}({left}), {left})";
+        }
+        return assignResult;
+    }
+
+    private static bool IsTupleType(ITypeSymbol? type) => type is INamedTypeSymbol named && named.IsTupleType;
+
+    private static bool IsTupleOrNullableTuple(ITypeSymbol? type)
+    {
+        if (type is not INamedTypeSymbol named) return false;
+        if (named.IsTupleType) return true;
+        return named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            && named.TypeArguments.Length == 1
+            && named.TypeArguments[0] is INamedTypeSymbol inner
+            && inner.IsTupleType;
+    }
+
+    private static bool IsKeyValuePairType(ITypeSymbol? type)
+    {
+        return type is INamedTypeSymbol named && named.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.KeyValuePair<TKey, TValue>";
+    }
+
+    private static int TupleElementIndexOf(INamedTypeSymbol tuple, string name)
+    {
+        var elements = tuple.TupleElements;
+        for (int i = 0; i < elements.Length; i++)
+        {
+            if (string.Equals(elements[i].Name, name, StringComparison.Ordinal)) return i;
+        }
+        if (name.StartsWith("Item", StringComparison.Ordinal) && int.TryParse(name[4..], out int n) && n >= 1 && n <= elements.Length)
+        {
+            return n - 1;
+        }
+        return -1;
+    }
+
+    private string EmitTupleExpression(TupleExpressionSyntax tuple)
+    {
+        if (tuple.Arguments.Count > 7)
+        {
+            throw new CompileException($"Tuples with more than 7 elements are not supported yet at line {GetLine(tuple)}.");
+        }
+        var values = new List<string>();
+        var names = new List<string?>();
+        foreach (ArgumentSyntax arg in tuple.Arguments)
+        {
+            values.Add(EmitExpression(arg.Expression));
+            names.Add(arg.NameColon != null ? arg.NameColon.Name.Identifier.ValueText : null);
+        }
+        if (names.All(n => n == null))
+        {
+            ITypeSymbol? converted = _ctx.Model(tuple).GetTypeInfo(tuple).ConvertedType;
+            if (converted is INamedTypeSymbol convertedTuple && convertedTuple.IsTupleType && convertedTuple.TupleElements.Length == names.Count)
+            {
+                for (int i = 0; i < names.Count; i++)
+                {
+                    if (convertedTuple.TupleElements[i].IsExplicitlyNamedTupleElement)
+                    {
+                        names[i] = convertedTuple.TupleElements[i].Name;
+                    }
+                }
+            }
+        }
+        string result = "__cs.tuple([" + string.Join(", ", values) + "]";
+        if (names.Any(n => n != null))
+        {
+            result += ", [" + string.Join(", ", names.Select(n => n == null ? "null" : JsonSerializer.Serialize(n))) + "]";
+        }
+        return result + ")";
+    }
+
+    private string EmitDeconstructionAssignment(ExpressionSyntax left, AssignmentExpressionSyntax assignment)
+    {
+        if (!assignment.IsKind(SyntaxKind.SimpleAssignmentExpression))
+        {
+            throw Unsupported(assignment, "Only simple = deconstruction assignments are supported.");
+        }
+        SemanticModel model = _ctx.Model(assignment);
+        ITypeSymbol? rhsType = model.GetTypeInfo(assignment.Right).Type ?? model.GetTypeInfo(assignment.Right).ConvertedType;
+        EnsureDeconstructable(rhsType, assignment, "deconstruction assignment");
+        string rhs = EmitExpression(assignment.Right);
+        string temp = "$d" + (++_tempCounter);
+        var parts = new List<string>();
+        EmitDeconstructionTarget(left, temp, rhsType, parts, declareLocals: false, assignment);
+        parts.Add(temp);
+        return $"(({temp}) => ({string.Join(", ", parts)}))({rhs})";
+    }
+
+    private void EnsureDeconstructable(ITypeSymbol? type, SyntaxNode node, string context)
+    {
+        if (IsTupleType(type) || IsKeyValuePairType(type)) return;
+        throw new CompileException($"Unsupported deconstruction target type '{type?.ToDisplayString() ?? "unknown"}' in {context} at line {GetLine(node)}; only tuples and KeyValuePair<TKey,TValue> are supported (custom Deconstruct methods are not supported yet).");
+    }
+
+    private string DeconstructionElementSource(string parent, ITypeSymbol? parentType, int index, SyntaxNode context)
+    {
+        if (IsKeyValuePairType(parentType))
+        {
+            if (index == 0) return parent + ".Key";
+            if (index == 1) return parent + ".Value";
+            throw new CompileException($"KeyValuePair deconstruction has only 2 elements at line {GetLine(context)}.");
+        }
+        return parent + "[" + index + "]";
+    }
+
+    private static ITypeSymbol? DeconstructionElementType(ITypeSymbol? parentType, int index)
+    {
+        if (parentType is not INamedTypeSymbol named) return null;
+        if (named.IsTupleType)
+        {
+            var elements = named.TupleElements;
+            if (index >= 0 && index < elements.Length) return elements[index].Type;
+            return null;
+        }
+        if (named.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.KeyValuePair<TKey, TValue>")
+        {
+            if (index == 0) return named.TypeArguments[0];
+            if (index == 1) return named.TypeArguments[1];
+        }
+        return null;
+    }
+
+    private void EmitDeconstructionTarget(SyntaxNode node, string source, ITypeSymbol? sourceType, List<string> parts, bool declareLocals, SyntaxNode context)
+    {
+        switch (node)
+        {
+            case DeclarationExpressionSyntax decl:
+                if (!declareLocals && !_hoistedOutNodes.Contains(decl) && !_hoistedDeconstructNodes.Contains(decl))
+                {
+                    throw new CompileException($"Deconstruction declaration at line {GetLine(context)} must appear in a block-bodied statement list (expression-bodied members/expression lambdas are not supported yet).");
+                }
+                EmitDeconstructionDesignation(decl.Designation, source, sourceType, parts, declareLocals, context);
+                break;
+            case TupleExpressionSyntax tuple:
+                EmitDeconstructionTupleTarget(tuple, source, sourceType, parts, declareLocals, context);
+                break;
+            case ParenthesizedVariableDesignationSyntax designation:
+                EmitDeconstructionDesignation(designation, source, sourceType, parts, declareLocals, context);
+                break;
+            case SingleVariableDesignationSyntax single:
+                AddDeconstructionLocalAssignment(single.Identifier.Text, source, parts, declareLocals);
+                break;
+            case DiscardDesignationSyntax:
+                break;
+            default:
+                throw Unsupported(node, "Unsupported deconstruction target.");
+        }
+    }
+
+    private void EmitDeconstructionDesignation(VariableDesignationSyntax designation, string source, ITypeSymbol? sourceType, List<string> parts, bool declareLocals, SyntaxNode context)
+    {
+        if (designation is DiscardDesignationSyntax) return;
+        if (designation is SingleVariableDesignationSyntax single)
+        {
+            AddDeconstructionLocalAssignment(single.Identifier.Text, source, parts, declareLocals);
+            return;
+        }
+        if (designation is ParenthesizedVariableDesignationSyntax pvd)
+        {
+            for (int i = 0; i < pvd.Variables.Count; i++)
+            {
+                string childSource = DeconstructionElementSource(source, sourceType, i, context);
+                ITypeSymbol? childType = DeconstructionElementType(sourceType, i);
+                EmitDeconstructionTarget(pvd.Variables[i], childSource, childType, parts, declareLocals, context);
+            }
+            return;
+        }
+        throw Unsupported(designation, "Unsupported deconstruction designation.");
+    }
+
+    private void AddDeconstructionLocalAssignment(string rawName, string source, List<string> parts, bool declareLocals)
+    {
+        if (rawName == "_") return;
+        string name = JsNames.Identifier(rawName);
+        parts.Add(declareLocals ? $"let {name} = {source}" : $"{name} = {source}");
+    }
+
+    private void EmitDeconstructionTupleTarget(TupleExpressionSyntax tuple, string source, ITypeSymbol? sourceType, List<string> parts, bool declareLocals, SyntaxNode context)
+    {
+        for (int i = 0; i < tuple.Arguments.Count; i++)
+        {
+            ExpressionSyntax targetExpr = tuple.Arguments[i].Expression;
+            string childSource = DeconstructionElementSource(source, sourceType, i, context);
+            ITypeSymbol? childType = DeconstructionElementType(sourceType, i);
+            if (targetExpr is DeclarationExpressionSyntax childDecl)
+            {
+                if (!declareLocals && !_hoistedOutNodes.Contains(childDecl) && !_hoistedDeconstructNodes.Contains(childDecl))
+                {
+                    throw new CompileException($"Deconstruction declaration at line {GetLine(context)} must appear in a block-bodied statement list (expression-bodied members/expression lambdas are not supported yet).");
+                }
+                EmitDeconstructionDesignation(childDecl.Designation, childSource, childType, parts, declareLocals, context);
+            }
+            else if (targetExpr is TupleExpressionSyntax nestedTuple)
+            {
+                EmitDeconstructionTupleTarget(nestedTuple, childSource, childType, parts, declareLocals, context);
+            }
+            else if (targetExpr is ParenthesizedExpressionSyntax paren && paren.Expression is TupleExpressionSyntax parenTuple)
+            {
+                EmitDeconstructionTupleTarget(parenTuple, childSource, childType, parts, declareLocals, context);
+            }
+            else if (targetExpr is IdentifierNameSyntax id)
+            {
+                ISymbol? symbol = _ctx.Model(id).GetSymbolInfo(id).Symbol;
+                if (id.Identifier.Text == "_" || symbol == null || symbol.Kind == SymbolKind.Discard) continue;
+                if (declareLocals)
+                {
+                    AddDeconstructionLocalAssignment(id.Identifier.Text, childSource, parts, true);
+                }
+                else
+                {
+                    string targetJs = EmitDeconstructionLValue(targetExpr, context);
+                    parts.Add(EmitOutAwareAssignment(targetExpr, targetJs, childSource));
+                }
+            }
+            else if (targetExpr is MemberAccessExpressionSyntax)
+            {
+                string targetJs = EmitDeconstructionLValue(targetExpr, context);
+                parts.Add(EmitOutAwareAssignment(targetExpr, targetJs, childSource));
+            }
+            else
+            {
+                throw new CompileException($"Unsupported deconstruction target '{targetExpr.Kind()}' at line {GetLine(context)}. Only locals, fields/properties and out variables are supported.");
+            }
+        }
+    }
+
+    private string EmitDeconstructionLValue(ExpressionSyntax targetExpr, SyntaxNode context)
+    {
+        return targetExpr switch
+        {
+            IdentifierNameSyntax or MemberAccessExpressionSyntax => EmitExpression(targetExpr),
+            _ => throw new CompileException($"Unsupported deconstruction target '{targetExpr.Kind()}' at line {GetLine(context)}."),
         };
-        if (kind == SyntaxKind.DivideAssignmentExpression
-            && IsIntegral(_ctx.Model(assignment).GetTypeInfo(assignment.Left).Type)
-            && IsIntegral(_ctx.Model(assignment).GetTypeInfo(assignment.Right).Type))
+    }
+
+    private string EmitOutAwareAssignment(ExpressionSyntax targetExpr, string targetJs, string rhsJs)
+    {
+        if (TryGetOutCallback(targetExpr, out string outCallback))
         {
-            return $"({left} = __cs.idiv({left}, {rhs}))";
+            return $"(({targetJs} = {rhsJs}), {outCallback} && {outCallback}({rhsJs}))";
         }
-        return $"({left} {compoundOp}= {rhs})";
+        return $"({targetJs} = {rhsJs})";
+    }
+
+    private static ITypeSymbol? GetEnumerableElementType(ITypeSymbol? type)
+    {
+        if (type == null) return null;
+        if (type is IArrayTypeSymbol array) return array.ElementType;
+        if (type is INamedTypeSymbol named)
+        {
+            if (named.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.IEnumerable<T>") return named.TypeArguments[0];
+            foreach (INamedTypeSymbol iface in named.AllInterfaces)
+            {
+                if (iface.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.IEnumerable<T>") return iface.TypeArguments[0];
+            }
+        }
+        return null;
+    }
+
+    private void EmitDeconstructingForEach(ForEachVariableStatementSyntax forEach)
+    {
+        if (forEach.AwaitKeyword != default) throw Unsupported(forEach, "await foreach is not supported yet.");
+        SemanticModel model = _ctx.Model(forEach);
+        ITypeSymbol? collectionType = model.GetTypeInfo(forEach.Expression).Type ?? model.GetTypeInfo(forEach.Expression).ConvertedType;
+        ITypeSymbol? elementType = GetEnumerableElementType(collectionType);
+        EnsureDeconstructable(elementType, forEach, "foreach deconstruction");
+        string it = "$it" + (++_tempCounter);
+        Line($"for (const {it} of __cs.iter({EmitExpression(forEach.Expression)})) {{");
+        _indent++;
+        var parts = new List<string>();
+        EmitDeconstructionTarget(forEach.Variable, it, elementType, parts, declareLocals: true, forEach);
+        foreach (string part in parts) Line(part + ";");
+        EmitEmbedded(forEach.Statement, true);
+        _indent--;
+        Line("}");
     }
 
     private string EmitPrefix(PrefixUnaryExpressionSyntax prefix)
@@ -3520,6 +4028,23 @@ internal sealed class CSharpEmitter
             if (isList || isDictionary || isHashSet || isSortedSet || isSortedDictionary || isJsonOptions) named = null;
         }
         string full = named != null ? named.OriginalDefinition.ToDisplayString() : string.Empty;
+        if (named != null && full == "AwAUI.UI.State<T>")
+        {
+            if (initializer != null) throw Unsupported(node, "Object initializers are not supported for State<T>.");
+            int stateArgc = ArgCount();
+            if (stateArgc > 1)
+            {
+                throw new CompileException($"Unsupported State<T> constructor with {stateArgc} arguments at line {GetLine(node)}; use new State<T>(value) or new State<T>().");
+            }
+            string stateArg = stateArgc == 0 ? DefaultForType(named.TypeArguments[0]) : EmitExpression(ArgAt(0));
+            return $"new __cs.State({stateArg})";
+        }
+        if (named != null && full == "AwAUI.Platform.PreferencesStore")
+        {
+            if (initializer != null) throw Unsupported(node, "Object initializers are not supported for PreferencesStore.");
+            if (ArgCount() > 0) throw new CompileException($"Unsupported PreferencesStore constructor at line {GetLine(node)}.");
+            return "__cs.prefs";
+        }
         if (isJsonOptions || full == "System.Text.Json.JsonSerializerOptions")
         {
             if (argumentList != null && argumentList.Arguments.Count > 0)
@@ -4267,6 +4792,15 @@ internal sealed class CSharpEmitter
         if (type == null) return "null";
         if (type is IArrayTypeSymbol) return "null";
         if (type.TypeKind == TypeKind.Enum) return "0";
+        if (type is INamedTypeSymbol tupleDefault && tupleDefault.IsTupleType)
+        {
+            var tupleElements = tupleDefault.TupleElements;
+            if (tupleElements.Length > 7)
+            {
+                throw new CompileException($"Tuple types with more than 7 elements are not supported yet (type '{tupleDefault.ToDisplayString()}').");
+            }
+            return "__cs.tuple([" + string.Join(", ", tupleElements.Select(e => DefaultForType(e.Type))) + "])";
+        }
         if (type is INamedTypeSymbol namedDefault)
         {
             string defaultFull = namedDefault.OriginalDefinition.ToDisplayString();

@@ -1568,7 +1568,7 @@ internal static class TemplateLowering
                     if (TryGetSimpleMemberPath(expr.ProbeNode, out List<IdentifierNameSyntax>? path, out _))
                     {
                         ISymbol? rootSymbol = expr.ProbeModel!.GetSymbolInfo(path![0]).Symbol;
-                        if (IsPublicViewMember(rootSymbol))
+                        if (IsPublicViewMember(rootSymbol) && !IsForbiddenSimplePath(path, expr.EmitRaw))
                         {
                             expr.KeepSimple = true;
                             expr.Resolved = expr.EmitRaw;
@@ -1700,6 +1700,17 @@ internal static class TemplateLowering
                     && !field.IsStatic && !field.IsConst,
                 _ => false,
             };
+        }
+
+        private static bool IsForbiddenSimplePath(List<IdentifierNameSyntax> path, string emitRaw)
+        {
+            if (Expr.ContainsForbidden(emitRaw)) return true;
+            foreach (IdentifierNameSyntax segment in path)
+            {
+                string name = segment.Identifier.Text;
+                if (name is "Store" or "LensText" or "Invariant") return true;
+            }
+            return false;
         }
 
         private string BuildProbeSource()

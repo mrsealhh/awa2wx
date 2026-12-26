@@ -15,6 +15,16 @@ public static class Expr
 
     private static readonly Regex AssignmentRegex = new("(?<![=!<>])=(?!=)", RegexOptions.Compiled);
 
+    /// <summary>True when <see cref="Validate"/> would reject the expression because it contains a forbidden C#-only token.</summary>
+    public static bool ContainsForbidden(string expression)
+    {
+        foreach (string token in Forbidden)
+        {
+            if (expression.Contains(token, StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
     public static string Validate(string expression, string where)
     {
         string expr = expression.Trim();

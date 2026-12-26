@@ -176,6 +176,64 @@ public sealed class V013CorrectnessTests : IDisposable
     }
 
     [Fact]
+    public void Distinct_arity_overloads_dispatch_on_argument_count()
+    {
+        const string source = """
+            namespace Demo;
+            public class Calc
+            {
+                public string Label(int a) => "one:" + a;
+                public string Label(int a, int b) => "two:" + a + "," + b;
+                public string Label(string a, string b, string c) => "three:" + a + b + c;
+                public static int Sum(int a) => a;
+                public static int Sum(int a, int b) => a + b;
+                public static string Describe(object o) => "obj:" + o;
+                public static string Describe(object o, bool upper) => upper ? ("obj:" + o).ToUpperInvariant() : "obj:" + o;
+                public string Caller() => Label(7) + "|" + Label(7, 8) + "|" + Label("a", "b", "c");
+            }
+            """;
+        const string test = """
+            const assert = require('assert');
+            const C = require('./csharp.js')['Demo.Calc'];
+            const c = new C();
+            assert.strictEqual(c.Label(4), 'one:4');
+            assert.strictEqual(c.Label(4, 5), 'two:4,5');
+            assert.strictEqual(c.Label('a', 'b', 'c'), 'three:abc');
+            assert.strictEqual(c.Caller(), 'one:7|two:7,8|three:abc');
+            assert.strictEqual(C.Sum(3), 3);
+            assert.strictEqual(C.Sum(3, 9), 12);
+            assert.strictEqual(C.Describe('hi'), 'obj:hi');
+            assert.strictEqual(C.Describe('hi', true), 'OBJ:HI');
+            assert.throws(() => C.Sum(), /No overload/);
+            assert.throws(() => c.Label(), /No overload/);
+            console.log('ok');
+            """;
+        Assert.Equal("ok", RunNode(source, test, "overloads"));
+    }
+
+    [Fact]
+    public void Overlapping_arity_or_default_overloads_fail_loudly()
+    {
+        var ex = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
+            public class Bad
+            {
+                public int Pick(int a) => a;
+                public int Pick(int a, int b = 2) => a + b;
+            }
+            """));
+        Assert.Contains("Overlapping", ex.Message, StringComparison.OrdinalIgnoreCase);
+
+        var paramsEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
+            public class Bad2
+            {
+                public int Pick(int a) => a;
+                public int Pick(params int[] xs) => xs.Length;
+            }
+            """));
+        Assert.Contains("Overlapping", paramsEx.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Static_initializers_are_deferred_and_ordered_by_cross_type_dependency()
     {
         const string source = """

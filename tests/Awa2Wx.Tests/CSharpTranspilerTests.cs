@@ -1086,9 +1086,9 @@ public sealed class CSharpTranspilerTests : IDisposable
         Assert.Contains("Generic", nullableEx.Message, StringComparison.OrdinalIgnoreCase);
 
         var overloadEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("""
-            public class A { public int Add(int a) => a; public int Add(int a, int b) => a + b; }
+            public class A { public int Add(int a) => a; public int Add(int a, int b = 1) => a + b; }
             """));
-        Assert.Contains("Overloaded", overloadEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Overlapping", overloadEx.Message, StringComparison.OrdinalIgnoreCase);
 
         var syntaxEx = Assert.Throws<CompileException>(() => CSharpTranspiler.Compile("public class A { public void M( { }"));
         Assert.Contains("syntax", syntaxEx.Message, StringComparison.OrdinalIgnoreCase);

@@ -544,6 +544,38 @@ internal sealed class CSharpEmitter
             }
         }
 
+        // Pre-scan declared methods to group overloads (distinct arities only).
+        var overloaded = new Dictionary<(bool IsStatic, string Name), List<(MethodDeclarationSyntax Decl, SemanticModel Model, IMethodSymbol Symbol)>>();
+        foreach (TypeDeclarationSyntax decl in declarations)
+        {
+            SemanticModel model = _ctx.Model(decl);
+            foreach (MethodDeclarationSyntax methodDecl in decl.Members.OfType<MethodDeclarationSyntax>())
+            {
+                if (model.GetDeclaredSymbol(methodDecl) is not IMethodSymbol methodSymbol) continue;
+                if (methodSymbol.IsGenericMethod || methodSymbol.IsAbstract) continue;
+                var key = (methodSymbol.IsStatic, methodSymbol.Name);
+                if (!overloaded.TryGetValue(key, out var overloadGroup)) overloaded[key] = overloadGroup = new();
+                overloadGroup.Add((methodDecl, model, methodSymbol));
+            }
+        }
+        var overloadJsNames = new Dictionary<IMethodSymbol, string>(SymbolEqualityComparer.Default);
+        foreach (var pair in overloaded)
+        {
+            if (pair.Value.Count <= 1) continue;
+            List<(int Min, int Max)> ranges = pair.Value.Select(m => EffectiveArity(m.Symbol)).OrderBy(r => r.Min).ThenBy(r => r.Max).ToList();
+            for (int r = 1; r < ranges.Count; r++)
+            {
+                if (ranges[r].Min <= ranges[r - 1].Max)
+                {
+                    throw new CompileException($"Overloaded method '{type.Name}.{pair.Key.Name}' has overlapping arity/default/params arguments, which is not supported yet (line {GetLine(pair.Value[0].Decl)}). Rename the overloads or remove optional parameters that overlap.");
+                }
+            }
+            for (int i = 0; i < pair.Value.Count; i++)
+            {
+                overloadJsNames[pair.Value[i].Symbol] = JsNames.Identifier(pair.Key.Name) + "$" + (i + 1);
+            }
+        }
+
         // Properties and methods in source order.
         foreach (TypeDeclarationSyntax decl in declarations)
         {
@@ -556,10 +588,36 @@ internal sealed class CSharpEmitter
                         EmitProperty(propDecl, model);
                         break;
                     case MethodDeclarationSyntax methodDecl:
-                        EmitMethod(methodDecl, model);
+                        string? overrideName = model.GetDeclaredSymbol(methodDecl) is IMethodSymbol ms && overloadJsNames.TryGetValue(ms, out string? mangled) ? mangled : null;
+                        EmitMethod(methodDecl, model, overrideName);
                         break;
                 }
             }
+        }
+
+        // Arity-based dispatchers for overloaded methods.
+        foreach (var pair in overloaded)
+        {
+            if (pair.Value.Count <= 1) continue;
+            bool isStatic = pair.Key.IsStatic;
+            string plainName = JsNames.Identifier(pair.Key.Name);
+            Line($"{(isStatic ? "static " : string.Empty)}{plainName}(...args) {{");
+            _indent++;
+            foreach (var item in pair.Value.OrderBy(v => EffectiveArity(v.Symbol).Min))
+            {
+                (int min, int max) = EffectiveArity(item.Symbol);
+                string condition = min == max
+                    ? $"args.length === {min}"
+                    : max == int.MaxValue
+                        ? $"args.length >= {min}"
+                        : $"args.length >= {min} && args.length <= {max}";
+                string target = overloadJsNames[item.Symbol];
+                string receiver = isStatic ? jsName : "this";
+                Line($"if ({condition}) return {receiver}.{target}(...args);");
+            }
+            Line($"throw new Error({JsonSerializer.Serialize($"No overload of {type.Name}.{pair.Key.Name} matches ")} + args.length + \" argument(s).\");");
+            _indent--;
+            Line("}");
         }
 
         _indent--;
@@ -817,7 +875,19 @@ internal sealed class CSharpEmitter
         }
     }
 
-    private void EmitMethod(MethodDeclarationSyntax method, SemanticModel model)
+    private static (int Min, int Max) EffectiveArity(IMethodSymbol method)
+    {
+        int min = 0;
+        bool hasParams = false;
+        foreach (IParameterSymbol p in method.Parameters)
+        {
+            if (p.IsParams) hasParams = true;
+            else if (!p.IsOptional) min++;
+        }
+        return (min, hasParams ? int.MaxValue : method.Parameters.Length);
+    }
+
+    private void EmitMethod(MethodDeclarationSyntax method, SemanticModel model, string? jsNameOverride = null)
     {
         if (method.Modifiers.Any(SyntaxKind.AbstractKeyword)) return;
         IMethodSymbol? symbol = model.GetDeclaredSymbol(method);
@@ -829,7 +899,7 @@ internal sealed class CSharpEmitter
         var outParams = new Dictionary<IParameterSymbol, string>(SymbolEqualityComparer.Default);
         try
         {
-            string name = JsNames.Identifier(symbol.Name);
+            string name = jsNameOverride ?? JsNames.Identifier(symbol.Name);
             string paramList = EmitParameterList(method.ParameterList, model, outParams, allowOut: true, method);
             Line($"{(isStatic ? "static " : string.Empty)}{(isAsync ? "async " : string.Empty)}{name}({paramList}) {{");
             _indent++;

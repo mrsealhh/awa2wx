@@ -347,7 +347,7 @@ public static class CSharpTranspiler
     private static void CollectMethodMetadata(INamedTypeSymbol type, TranspileContext ctx, List<CSharpMethodMetadata> into, List<CSharpMethodMetadata> bindings)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var overloads = new Dictionary<string, int>(StringComparer.Ordinal);
+        var overloads = new Dictionary<string, List<IMethodSymbol>>(StringComparer.Ordinal);
         var overriddenByDerived = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
         for (INamedTypeSymbol? t = type; t != null; t = t.BaseType)
         {
@@ -384,7 +384,8 @@ public static class CSharpTranspiler
                 }
                 else
                 {
-                    overloads[method.Name] = overloads.TryGetValue(method.Name, out int c) ? c + 1 : 1;
+                    if (!overloads.TryGetValue(method.Name, out List<IMethodSymbol>? list)) overloads[method.Name] = list = new();
+                    list.Add(method);
                 }
                 // All instance methods (including private @code handlers and protected lifecycle hooks)
                 // are addressable from WXML bindings / createPage wrappers; static methods are not page handlers.
@@ -398,11 +399,28 @@ public static class CSharpTranspiler
         }
         foreach (var pair in overloads)
         {
-            if (pair.Value > 1)
+            if (pair.Value.Count <= 1) continue;
+            List<(int Min, int Max)> ranges = pair.Value.Select(EffectiveArity).OrderBy(r => r.Min).ThenBy(r => r.Max).ToList();
+            for (int i = 1; i < ranges.Count; i++)
             {
-                throw new CompileException($"Overloaded method '{type.Name}.{pair.Key}' is not supported yet (JS classes cannot overload by parameter types).");
+                if (ranges[i].Min <= ranges[i - 1].Max)
+                {
+                    throw new CompileException($"Overloaded method '{type.Name}.{pair.Key}' has overlapping arity/default/params arguments, which is not supported yet (JS dispatch supports distinct argument counts only). Rename the overloads or remove overlapping optional parameters.");
+                }
             }
         }
+    }
+
+    private static (int Min, int Max) EffectiveArity(IMethodSymbol method)
+    {
+        int min = 0;
+        bool hasParams = false;
+        foreach (IParameterSymbol p in method.Parameters)
+        {
+            if (p.IsParams) hasParams = true;
+            else if (!p.IsOptional) min++;
+        }
+        return (min, hasParams ? int.MaxValue : method.Parameters.Length);
     }
 
     private static bool HasParameterlessConstructor(INamedTypeSymbol type, TranspileContext ctx)

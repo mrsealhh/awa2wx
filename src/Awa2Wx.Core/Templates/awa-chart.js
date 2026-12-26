@@ -68,7 +68,21 @@ Component({
       observer: function () {
         this.scheduleDraw();
       }
-    }
+    },
+    slices: { type: null, value: null, observer: function () { this.scheduleDraw(); } },
+    series: { type: null, value: null, observer: function () { this.scheduleDraw(); } },
+    xLabels: { type: null, value: null, observer: function () { this.scheduleDraw(); } },
+    categories: { type: null, value: null, observer: function () { this.scheduleDraw(); } },
+    innerRadiusRatio: { type: null, value: null, observer: function () { this.scheduleDraw(); } },
+    showSliceLabels: { type: null, value: null, observer: function () { this.scheduleDraw(); } },
+    padding: { type: null, value: null, observer: function () { this.scheduleDraw(); } },
+    smooth: { type: null, value: null, observer: function () { this.scheduleDraw(); } },
+    showGridLines: { type: null, value: null, observer: function () { this.scheduleDraw(); } },
+    showCrosshair: { type: null, value: null, observer: function () { this.scheduleDraw(); } },
+    maxRenderPoints: { type: null, value: null, observer: function () { this.scheduleDraw(); } },
+    showValueLabels: { type: null, value: null, observer: function () { this.scheduleDraw(); } },
+    cornerRadius: { type: null, value: null, observer: function () { this.scheduleDraw(); } },
+    usePortalTooltip: { type: null, value: null, observer: function () { this.scheduleDraw(); } }
   },
 
   data: {},
@@ -107,6 +121,18 @@ Component({
       }
       if (this.data && typeof this.data.showLegend === 'boolean') {
         payload.showLegend = this.data.showLegend;
+      }
+      var optionKeys = [
+        'slices', 'series', 'xLabels', 'categories', 'innerRadiusRatio', 'showSliceLabels',
+        'padding', 'smooth', 'showGridLines', 'showCrosshair', 'maxRenderPoints',
+        'showValueLabels', 'cornerRadius', 'usePortalTooltip'
+      ];
+      for (var i = 0; i < optionKeys.length; i++) {
+        var key = optionKeys[i];
+        if (!this.data || !Object.prototype.hasOwnProperty.call(this.data, key)) continue;
+        var value = this.data[key];
+        if (value === null || value === undefined || value === '') continue;
+        payload[key] = value;
       }
       return payload;
     },

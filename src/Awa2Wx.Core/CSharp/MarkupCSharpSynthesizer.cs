@@ -54,6 +54,7 @@ public static class MarkupCSharpSynthesizer
         }
         foreach (string u in ImplicitUsings) AddUsing(u);
         AddUsing("AwAUI");
+        AddUsing("AwAUI.Charts");
         if (projectUsings != null)
         {
             foreach (string u in projectUsings) AddUsing(u);

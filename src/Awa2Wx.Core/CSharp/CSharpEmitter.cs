@@ -1862,6 +1862,12 @@ internal sealed class CSharpEmitter
             if (_ctx.IsSourceType(property.ContainingType)) return _ctx.JsName((INamedTypeSymbol)property.ContainingType!) + "." + JsNames.Identifier(property.Name);
             if (property.ContainingType?.SpecialType == SpecialType.System_Int32 && property.Name == "MaxValue") return "2147483647";
             if (property.ContainingType?.SpecialType == SpecialType.System_Int32 && property.Name == "MinValue") return "-2147483648";
+            if (property.ContainingType?.ToDisplayString() == "AwAUI.Color")
+            {
+                if (property.Name == "Black") return "\"#000000\"";
+                if (property.Name == "White") return "\"#ffffff\"";
+                if (property.Name == "Transparent") return "\"#00000000\"";
+            }
             throw new CompileException($"Unsupported static property access: {property.ContainingType?.ToDisplayString()}.{property.Name} at line {GetLine(member)}.");
         }
         if (symbol is IFieldSymbol staticField && staticField.IsStatic)
@@ -2339,6 +2345,23 @@ internal sealed class CSharpEmitter
         {
             if (args.Count != 1) throw new CompileException($"Reactive.Batch expects one action argument at line {GetLine(invocation)}.");
             return $"__cs.batch({EmitExpression(args[0])})";
+        }
+        if (containingFull == "AwAUI.Color")
+        {
+            switch (method.Name)
+            {
+                case "FromRgb":
+                    if (args.Count != 3) throw new CompileException($"AwAUI.Color.FromRgb expects 3 arguments at line {GetLine(invocation)}.");
+                    return $"__cs.charts.rgb({ArgsText()})";
+                case "FromRgba":
+                    if (args.Count != 4) throw new CompileException($"AwAUI.Color.FromRgba expects 4 arguments at line {GetLine(invocation)}.");
+                    return $"__cs.charts.rgba({ArgsText()})";
+                case "Parse":
+                    if (args.Count != 1) throw new CompileException($"AwAUI.Color.Parse expects 1 argument at line {GetLine(invocation)}.");
+                    return $"__cs.charts.hex({ArgsText()})";
+                default:
+                    throw new CompileException($"Unsupported AwAUI.Color static member '{method.Name}' at line {GetLine(invocation)}. Supported: FromRgb, FromRgba, Parse.");
+            }
         }
         if (containingFull == "AwAUI.Platform.PreferencesStore")
         {
@@ -4524,6 +4547,26 @@ internal sealed class CSharpEmitter
             if (isList || isDictionary || isHashSet || isSortedSet || isSortedDictionary || isJsonOptions) named = null;
         }
         string full = named != null ? named.OriginalDefinition.ToDisplayString() : string.Empty;
+        if (named != null && full == "AwAUI.Charts.PieSlice")
+        {
+            if (ArgCount() > 3) throw new CompileException($"Unsupported PieSlice constructor with {ArgCount()} arguments at line {GetLine(node)}; supported: (), (label, value[, color]).");
+            return ApplyChartModelInitializer($"__cs.charts.pieSlice({CtorArgsText()})", initializer, node);
+        }
+        if (named != null && full == "AwAUI.Charts.ChartSeries")
+        {
+            if (ArgCount() > 3) throw new CompileException($"Unsupported ChartSeries constructor with {ArgCount()} arguments at line {GetLine(node)}; supported: (), (name, values[, color]).");
+            return ApplyChartModelInitializer($"__cs.charts.series({CtorArgsText()})", initializer, node);
+        }
+        if (named != null && full == "AwAUI.Charts.ChartPoint")
+        {
+            if (ArgCount() > 4) throw new CompileException($"Unsupported ChartPoint constructor with {ArgCount()} arguments at line {GetLine(node)}; supported: (x, y[, label[, tag]]).");
+            return $"__cs.charts.point({CtorArgsText()})";
+        }
+        if (named != null && full == "AwAUI.Charts.ChartPadding")
+        {
+            if (ArgCount() > 4) throw new CompileException($"Unsupported ChartPadding constructor with {ArgCount()} arguments at line {GetLine(node)}; supported: (all), (horizontal, vertical) or (left, top, right, bottom).");
+            return $"__cs.charts.padding({CtorArgsText()})";
+        }
         if (typeSyntax == null && named != null)
         {
             // Target-typed `new(...)` (e.g. `DateTime d = new(ticks);`) uses the semantic type path.
@@ -4926,6 +4969,25 @@ internal sealed class CSharpEmitter
             return $"(({var}) => {{ {string.Join(" ", adds)} return {var}; }})({created})";
         }
         throw Unsupported(initializer, "Unsupported initializer kind.");
+    }
+
+    private string ApplyChartModelInitializer(string created, InitializerExpressionSyntax? initializer, SyntaxNode node)
+    {
+        if (initializer == null) return created;
+        if (initializer.Kind() != SyntaxKind.ObjectInitializerExpression)
+        {
+            throw Unsupported(initializer, "Only object initializers are supported for AwAUI.Charts model types.");
+        }
+        var props = new List<string>();
+        foreach (ExpressionSyntax item in initializer.Expressions)
+        {
+            if (item is not AssignmentExpressionSyntax assign || assign.Left is not IdentifierNameSyntax propName)
+            {
+                throw Unsupported(item, "Only simple property assignments are supported in object initializers.");
+            }
+            props.Add($"{JsNames.Identifier(propName.Identifier.Text)}: {EmitExpression(assign.Right)}");
+        }
+        return props.Count == 0 ? created : $"__cs.init({created}, {{ {string.Join(", ", props)} }})";
     }
 
     private static bool LooksLikeComparerType(ITypeSymbol? type)
@@ -5374,6 +5436,9 @@ internal sealed class CSharpEmitter
             if (defaultFull == "System.TimeOnly") return "__cs.TimeOnly.MinValue";
             if (defaultFull == "System.TimeSpan") return "__cs.TimeSpan.Zero";
             if (defaultFull == "System.Guid") return "__cs.Guid.Empty";
+            if (defaultFull == "AwAUI.Charts.ChartPoint") return "__cs.charts.point(0, 0, null, null)";
+            if (defaultFull == "AwAUI.Charts.ChartPadding") return "__cs.charts.padding(0)";
+            if (defaultFull == "AwAUI.Color") return "null";
         }
         return type.SpecialType switch
         {

@@ -5004,6 +5004,98 @@
     }
   }
 
+  // --- AwAUI.Charts model helpers (v0.14 Issue #13/#5) ---
+  function chartColorChannel(v) {
+    var n = Math.round(Math.max(0, Math.min(255, Number(v) || 0)));
+    var h = n.toString(16);
+    return h.length < 2 ? '0' + h : h;
+  }
+  function chartRgb(r, g, b) {
+    return '#' + chartColorChannel(r) + chartColorChannel(g) + chartColorChannel(b);
+  }
+  function chartRgba(r, g, b, a) {
+    var alpha = Number(a);
+    if (!isFinite(alpha) || alpha >= 255) return chartRgb(r, g, b);
+    return 'rgba(' + Math.round(Number(r) || 0) + ',' + Math.round(Number(g) || 0) + ',' + Math.round(Number(b) || 0) + ',' + (Math.max(0, alpha) / 255) + ')';
+  }
+  function chartHex(value) {
+    var s = value === null || value === undefined ? '' : str(value).trim();
+    if (!s) return null;
+    if (s.charAt(0) !== '#') return s;
+    var body = s.slice(1);
+    if (body.length === 3 || body.length === 4) {
+      body = body.split('').map(function (c) { return c + c; }).join('');
+    }
+    return '#' + body.toLowerCase();
+  }
+  var chartsApi = {
+    rgb: chartRgb,
+    rgba: chartRgba,
+    hex: chartHex,
+    pieSlice: function (label, value, color) {
+      return {
+        Label: label === null || label === undefined ? '' : str(label),
+        Value: Number(value) || 0,
+        Color: color === null || color === undefined ? null : color
+      };
+    },
+    point: function (x, y, label, tag) {
+      return {
+        X: Number(x) || 0,
+        Y: Number(y) || 0,
+        Label: label === null || label === undefined ? null : label,
+        Tag: tag === undefined ? null : tag
+      };
+    },
+    padding: function () {
+      var L = 0, T = 0, R = 0, B = 0;
+      if (arguments.length === 1) {
+        L = T = R = B = Number(arguments[0]) || 0;
+      } else if (arguments.length === 2) {
+        L = R = Number(arguments[0]) || 0;
+        T = B = Number(arguments[1]) || 0;
+      } else {
+        L = Number(arguments[0]) || 0;
+        T = Number(arguments[1]) || 0;
+        R = Number(arguments[2]) || 0;
+        B = Number(arguments[3]) || 0;
+      }
+      return { Left: L, Top: T, Right: R, Bottom: B };
+    },
+    series: function (name, values, color) {
+      var points = [];
+      if (values !== null && values !== undefined) {
+        var arr = toArray(values);
+        for (var i = 0; i < arr.length; i++) {
+          var item = arr[i];
+          if (item !== null && typeof item === 'object') {
+            var y = item.Y !== undefined ? item.Y : item.y;
+            var x = item.X !== undefined ? item.X : (item.x !== undefined ? item.x : i);
+            points.push({
+              X: Number(x) || 0,
+              Y: Number(y) || 0,
+              Label: item.Label !== undefined ? item.Label : (item.label !== undefined ? item.label : null),
+              Tag: item.Tag !== undefined ? item.Tag : (item.tag !== undefined ? item.tag : null)
+            });
+          } else {
+            points.push({ X: i, Y: Number(item) || 0, Label: null, Tag: null });
+          }
+        }
+      }
+      return {
+        Name: name === null || name === undefined ? '' : str(name),
+        Color: color === null || color === undefined ? null : color,
+        Points: points,
+        IsVisible: true,
+        StrokeWidth: 2,
+        ShowArea: false,
+        AreaOpacity: 0.2,
+        ShowMarkers: true,
+        MarkerRadius: 4
+      };
+    }
+  };
+
   var api = {
     str: str,
     fmt: fmt,
@@ -5017,6 +5109,7 @@
     State: State,
     batch: batch,
     prefs: prefsApi,
+    charts: chartsApi,
     get: get,
     set: set,
     update: update,

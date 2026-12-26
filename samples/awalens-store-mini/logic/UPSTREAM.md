@@ -23,6 +23,7 @@ Verified by SHA-256 against the files in `F:\gitlab\awa-lens` at commit `0744bff
 | `AwaLens/Core/Internal/TimeSeriesMathImpl.cs` | `src/AwaLens.Core/Internal/TimeSeriesMathImpl.cs` | `10524D48A400D06400F5D759A69710BCB621F8DD1E84C5BAF76EFEDBE53015DE` |
 | `AwaLens/LensStore.cs` | `src/AwaLens/LensStore.cs` | `24764EB1B14B738A24737E14B1987B02850265C7ED5DCBE8B0FBD6ED8878A46F` |
 | `AwaLens/LensStore.Trend.cs` | `src/AwaLens/LensStore.Trend.cs` | `C2AE22EF75B5031DA8CB4C0B2EC2C9CBD704C2E792D6B7916C95FBD832F087A9` |
+| `components/FilterBar.awaui` | `src/AwaLens/Components/FilterBar.awaui` | `5EA6889C569FEC5546828D73541CBDABDA862D018E2BBDAE8DFAFF0C0CDA25C1` |
 
 **Modifications to copied files: none.** Every file above is an exact byte copy (verified by SHA-256); no `#if`, no partial rewrites, no formatting or encoding changes. The 11 `AwaLens.Core` files are also the same unmodified sources copied in `samples/awalens-logic-mini/logic/AwaLens/Core/`.
 
@@ -32,8 +33,8 @@ Verified by SHA-256 against the files in `F:\gitlab\awa-lens` at commit `0744bff
 | --- | --- |
 | `logic/AwaLensSamples.cs` | Copied from `samples/awalens-logic-mini/logic/AwaLensSamples.cs`. Replaces upstream `Internal/SampleCatalog.cs` only (reflection + embedded resource streams are outside the C# subset). Keeps the same internal surface (`Samples`, `SampleInfo(id)`, `LoadSample(id)`) and feeds verbatim `orders.csv` (620 rows) and `saas.csv` (72 rows) literals into the real upstream `CsvParser` → `CsvImportImpl.ParseWithInfo` → `DatasetBuilder.Build` pipeline. |
 | `logic/StubWorkbook.cs` | Minimal stand-in for upstream `Internal/Workbook*.cs` + `LensWorkbook.cs`: declares `WorkbookFormat`, `WorkbookImportException` and `LensWorkbook` with `MaxBytes`, `DetectFormat` returning `Csv`, and `Parse` throwing `WorkbookImportException("stub")`. Allows unmodified `LensStore.ImportBytes` to compile and fail gracefully; real XLSX/XLS/CSV byte parsing is not implemented. |
-| `logic/LensStorePage.cs` | Minimal AwAUI page controller (new code, not upstream) that constructs `AwaLens.LensStore` and exposes row/pivot/trend summary values plus `FilterEast`/`ClearFilters`. |
-| `pages/Store.awaui`, `styles/theme.css`, `styles/page.wxss` | Minimal page markup/styles; styles copied from `samples/awalens-logic-mini`. |
+| `logic/LensStorePage.cs` | Minimal AwAUI page controller (new code, not upstream) that constructs `AwaLens.LensStore`, exposes `Store` for the live child binding, and exposes row/visible/filter/pivot/trend summary values plus `FilterEast`/`ClearFilters`. |
+| `pages/Store.awaui`, `styles/theme.css`, `styles/page.wxss` | Minimal page markup/styles; page styles copied from `samples/awalens-logic-mini`, with local preview styles for `.filter-*`/`.picker-*` component classes added (not upstream copies). The markup renders the unmodified upstream `<FilterBar Store="Store" />`. |
 
 ## How `expected.json` was generated
 
@@ -50,3 +51,5 @@ The harness is not committed. To regenerate, create a `net10.0` console project 
 ## Compiler/runtime requirements exercised
 
 Upstream `LensStore.cs`/`LensStore.Trend.cs` are uncompiled test material for several awa2wx features fixed in main up to `fa46629` (v0.13.0): lazy static initialization order, pattern bindings (`is not { } v`), multiple catch clauses and rethrow, enum typedefs + `Enum.IsDefined`, `List<T>` collection initializers, and **arity-based method overload dispatch** (`LoadSample(string)` / `LoadSample(string, bool)` declared by upstream `LensStore`). Same-arity method overloads are still rejected by the compiler.
+
+The v0.14 live-binding feature additionally compiles the unmodified upstream `components/FilterBar.awaui` (`@namespace AwaLens.Components`, nested-quote shorthand calls such as `@PickerClass("col")`, `@code` records, `[State]` wrapper, `Store.*` template expressions wrapped as `__tpl_*`/`__loop_*`), emits `store="__awa2wx_live__:Store"` for the live C# object prop, resolves that token to the page's actual `LensStore` instance at runtime (never a JSON copy), and refreshes active hosts through `State<T>` dependency tracking. See `README.md` and `tests/Awa2Wx.Tests/V014LiveBindingTests.cs`.

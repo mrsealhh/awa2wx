@@ -2,12 +2,51 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Awa2Wx.Core;
 
 /// <summary>Naming helpers shared by component discovery, WXML emission and generated files.</summary>
 public static class ComponentNaming
 {
+    /// <summary>
+    /// Reserved WXML prop value prefix for live C# object references. The suffix is a dotted
+    /// property path evaluated on the owner (parent page/component) C# instance at runtime.
+    /// Only props declared with a source-class C# type resolve these tokens.
+    /// </summary>
+    public const string LiveTokenPrefix = "__awa2wx_live__:";
+
+    private static readonly Regex LivePathRegex = new(@"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Extracts a simple owner-relative path from an AwAUI component attribute value:
+    /// <c>Store</c>, <c>Store.Sub</c>, <c>@Store</c>, <c>@(Store.Sub)</c>. Returns false for
+    /// any other expression so callers fall back to regular JSON/template lowering.
+    /// </summary>
+    public static bool TryExtractLivePath(string? raw, out string path)
+    {
+        path = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        string value = raw.Trim();
+        if (value.StartsWith("@(", StringComparison.Ordinal))
+        {
+            if (!value.EndsWith(")", StringComparison.Ordinal)) return false;
+            value = value.Substring(2, value.Length - 3).Trim();
+        }
+        else if (value.StartsWith("@", StringComparison.Ordinal))
+        {
+            value = value[1..].Trim();
+        }
+        if (!LivePathRegex.IsMatch(value)) return false;
+        path = value;
+        return true;
+    }
+
+    public static bool IsLiveToken(string? value)
+    {
+        return value != null && value.StartsWith(LiveTokenPrefix, StringComparison.Ordinal);
+    }
+
     public static string LowerFirst(string name)
     {
         if (string.IsNullOrEmpty(name)) return name;
@@ -40,16 +79,19 @@ public static class ComponentNaming
 
 public sealed class ComponentPropBinding
 {
-    public ComponentPropBinding(string name, string type)
+    public ComponentPropBinding(string name, string type, bool isLive = false)
     {
         Name = name;
         Type = type;
+        IsLive = isLive;
     }
 
     /// <summary>C# property/field name (JS-escaped identifier).</summary>
     public string Name { get; }
     /// <summary>C# simple type name (e.g. string, int, bool, double, List).</summary>
     public string Type { get; }
+    /// <summary>True when the C# type is a source class: WXML bindings may pass a live owner object reference.</summary>
+    public bool IsLive { get; }
     public string WxmlName => ComponentNaming.LowerFirst(Name);
 }
 

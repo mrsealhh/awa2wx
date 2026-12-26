@@ -10,6 +10,7 @@
     "backgroundTextStyle": "light"
   },
   "csharp": {
+    "usings": ["AwaLens", "AwaLens.Core"],
     "sources": [
       "logic/AwaLens/Core/Contracts.cs",
       "logic/AwaLens/Core/TimeSeriesContracts.cs",

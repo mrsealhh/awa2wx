@@ -324,3 +324,179 @@
   line-height: 1.6;
   color: var(--muted);
 }
+
+/* FilterBar component (real upstream AwaLens markup) */
+.filter-bar {
+  display: block;
+  margin-top: 10px;
+}
+
+.filter-builder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.picker-wrap {
+  position: relative;
+}
+
+.picker-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+  font-size: 11px;
+  color: var(--ink);
+}
+
+.picker-btn.open {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.picker-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+}
+
+.picker-panel {
+  position: absolute;
+  top: 34px;
+  left: 0;
+  z-index: 21;
+  width: 210px;
+  max-height: 230px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.picker-panel-sm {
+  width: 150px;
+}
+
+.picker-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 11px;
+}
+
+.picker-item.selected {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.pi-main {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.pi-name {
+  font-weight: 600;
+}
+
+.pi-kind {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.pi-check {
+  color: var(--amber);
+}
+
+.filter-input {
+  flex: 1 1 100px;
+  min-width: 80px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+  font-size: 11px;
+}
+
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.chips-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.chip-x {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px;
+}
+
+.chip-clear {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+  text-decoration: underline;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.btn-ink {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fffdf9;
+}
+
+.btn-sm {
+  padding: 6px 9px;
+  font-size: 10.5px;
+}
+
+.ic-xs {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+}

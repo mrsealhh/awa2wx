@@ -171,16 +171,237 @@
     return true;
   }
 
-  function State(value) {
-    this.Value = value;
+  var LIVE_TOKEN_PREFIX = '__awa2wx_live__:';
+
+  function sameStateValue(a, b) {
+    if (a === b) return true;
+    // EqualityComparer<T>.Default treats NaN as equal to NaN; avoid spurious notifications.
+    return typeof a === 'number' && typeof b === 'number' && a !== a && b !== b;
   }
-  State.prototype.Peek = function () { return this.Value; };
-  State.prototype.Set = function (value) { this.Value = value; return value; };
-  State.prototype.Update = function (updater) { this.Value = updater(this.Value); return this.Value; };
-  State.prototype.ToString = function () { return str(this.Value); };
+
+  // ---- reactive scheduling: State notifications + active host view refresh ----
+  var batchDepth = 0;
+  var actionDepth = 0;
+  var flushing = false;
+  var pendingHosts = [];
+  var pendingStateEvents = [];
+  var trackingStack = [];
+  var hostEntries = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+  var hostEntriesFallback = [];
+  var hostComponents = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+  var hostComponentsFallback = [];
+  var liveBindings = [];
+  var liveRefreshDepth = 0;
+  var componentClassSet = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
+  var componentClassList = [];
+
+  function markComponentClass(cls) {
+    if (!cls) return;
+    if (componentClassSet) { componentClassSet.add(cls); return; }
+    if (componentClassList.indexOf(cls) < 0) componentClassList.push(cls);
+  }
+
+  function isComponentClass(cls) {
+    if (!cls) return false;
+    if (componentClassSet) return componentClassSet.has(cls);
+    return componentClassList.indexOf(cls) >= 0;
+  }
+
+  function addUnique(list, item) {
+    if (list.indexOf(item) < 0) list.push(item);
+  }
+
+  function removeItem(list, item) {
+    var i = list.indexOf(item);
+    if (i >= 0) list.splice(i, 1);
+  }
+
+  function getHostEntry(host) {
+    if (!host) return null;
+    if (hostEntries) return hostEntries.get(host) || null;
+    for (var i = 0; i < hostEntriesFallback.length; i++) {
+      if (hostEntriesFallback[i].host === host) return hostEntriesFallback[i].entry;
+    }
+    return null;
+  }
+
+  function setHostEntry(host, entry) {
+    if (!host) return;
+    if (hostEntries) { hostEntries.set(host, entry); return; }
+    for (var i = 0; i < hostEntriesFallback.length; i++) {
+      if (hostEntriesFallback[i].host === host) { hostEntriesFallback[i].entry = entry; return; }
+    }
+    hostEntriesFallback.push({ host: host, entry: entry });
+  }
+
+  function clearHostEntry(host, entry) {
+    if (!host) return;
+    if (hostEntries) {
+      if (!entry || hostEntries.get(host) === entry) hostEntries.delete(host);
+      return;
+    }
+    for (var i = hostEntriesFallback.length - 1; i >= 0; i--) {
+      if (hostEntriesFallback[i].host === host && (!entry || hostEntriesFallback[i].entry === entry)) hostEntriesFallback.splice(i, 1);
+    }
+  }
+
+  function getHostComponent(host) {
+    if (!host) return null;
+    var direct = null;
+    try { direct = host.__awa2wxComponent; } catch (_) { direct = null; }
+    if (direct) return direct;
+    if (hostComponents) return hostComponents.get(host) || null;
+    for (var i = 0; i < hostComponentsFallback.length; i++) {
+      if (hostComponentsFallback[i].host === host) return hostComponentsFallback[i].component;
+    }
+    return null;
+  }
+
+  function setHostComponent(host, component) {
+    if (!host || !component) return;
+    try {
+      Object.defineProperty(host, '__awa2wxComponent', { value: component, writable: true, configurable: true, enumerable: false });
+    } catch (_) {
+      try { host.__awa2wxComponent = component; } catch (_2) { /* host not extensible */ }
+    }
+    if (hostComponents) { hostComponents.set(host, component); return; }
+    for (var i = 0; i < hostComponentsFallback.length; i++) {
+      if (hostComponentsFallback[i].host === host) { hostComponentsFallback[i].component = component; return; }
+    }
+    hostComponentsFallback.push({ host: host, component: component });
+  }
+
+  function clearHostComponent(host, component) {
+    if (!host) return;
+    try {
+      if (host.__awa2wxComponent === component) delete host.__awa2wxComponent;
+    } catch (_) { /* ignore */ }
+    if (hostComponents) {
+      if (!component || hostComponents.get(host) === component) hostComponents.delete(host);
+      return;
+    }
+    for (var i = hostComponentsFallback.length - 1; i >= 0; i--) {
+      if (hostComponentsFallback[i].host === host && (!component || hostComponentsFallback[i].component === component)) hostComponentsFallback.splice(i, 1);
+    }
+  }
+
+  function trackStateRead(state) {
+    if (trackingStack.length === 0) return;
+    for (var i = 0; i < trackingStack.length; i++) {
+      var entry = trackingStack[i];
+      if (entry && entry._tracking && entry._tracked) entry._tracked.add(state);
+    }
+  }
+
+  function State(value) {
+    Object.defineProperty(this, '_v', { value: value, writable: true, enumerable: false, configurable: true });
+    Object.defineProperty(this, '_subs', { value: null, writable: true, enumerable: false, configurable: true });
+    Object.defineProperty(this, '_hosts', { value: null, writable: true, enumerable: false, configurable: true });
+  }
+
+  Object.defineProperty(State.prototype, 'Value', {
+    get: function () {
+      trackStateRead(this);
+      return this._v;
+    },
+    set: function (value) {
+      setStateValue(this, value);
+    },
+    enumerable: false,
+    configurable: true
+  });
+  State.prototype.Peek = function () { return this._v; };
+  State.prototype.Set = function (value) { this.Value = value; return this._v; };
+  State.prototype.Update = function (updater) { this.Value = updater(this._v); return this._v; };
+  State.prototype.__subscribe = function (listener) {
+    if (typeof listener !== 'function') return function () {};
+    if (!this._subs) this._subs = [];
+    this._subs.push(listener);
+    var self = this;
+    return function () { if (self._subs) removeItem(self._subs, listener); };
+  };
+  State.prototype.ToString = function () { return str(this._v); };
+
+  function setStateValue(state, value) {
+    var oldValue = state._v;
+    if (sameStateValue(oldValue, value)) return;
+    state._v = value;
+    if (state._hosts && state._hosts.size) {
+      state._hosts.forEach(function (entry) {
+        if (entry && entry.active) addUnique(pendingHosts, entry);
+      });
+    }
+    if (state._subs && state._subs.length) {
+      var queued = null;
+      for (var i = 0; i < pendingStateEvents.length; i++) {
+        if (pendingStateEvents[i].state === state) { queued = pendingStateEvents[i]; break; }
+      }
+      if (queued) queued.newValue = value;
+      else pendingStateEvents.push({ state: state, oldValue: oldValue, newValue: value });
+    }
+    flushPending();
+  }
+
+  function flushPending() {
+    if (flushing || batchDepth > 0 || actionDepth > 0) return;
+    if (pendingHosts.length === 0 && pendingStateEvents.length === 0) return;
+    flushing = true;
+    try {
+      var guard = 0;
+      while ((pendingHosts.length > 0 || pendingStateEvents.length > 0) && guard < 50) {
+        guard++;
+        if (pendingStateEvents.length > 0) {
+          var events = pendingStateEvents;
+          pendingStateEvents = [];
+          for (var e = 0; e < events.length; e++) {
+            var evt = events[e];
+            if (sameStateValue(evt.oldValue, evt.newValue)) continue;
+            var subs = evt.state._subs;
+            if (!subs || !subs.length) continue;
+            var listeners = subs.slice();
+            for (var s = 0; s < listeners.length; s++) {
+              try {
+                listeners[s](evt.newValue, evt.oldValue);
+              } catch (err) {
+                if (typeof console !== 'undefined' && console.error) console.error('[awa2wx] State subscriber failed:', err);
+              }
+            }
+          }
+        }
+        if (pendingHosts.length > 0) {
+          var hosts = pendingHosts;
+          pendingHosts = [];
+          for (var h = 0; h < hosts.length; h++) {
+            var entry = hosts[h];
+            if (!entry || !entry.active) continue;
+            try {
+              if (typeof entry.sync === 'function') entry.sync();
+            } catch (err2) {
+              if (typeof console !== 'undefined' && console.error) console.error('[awa2wx] State refresh failed for ' + (entry.kind || 'host') + ':', err2);
+            }
+          }
+        }
+      }
+      if (guard >= 50 && (pendingHosts.length > 0 || pendingStateEvents.length > 0)) {
+        pendingHosts = [];
+        pendingStateEvents = [];
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[awa2wx] State refresh did not settle after 50 passes; dropping pending refreshes to avoid an update loop.');
+        }
+      }
+    } finally {
+      flushing = false;
+    }
+  }
 
   function batch(fn) {
-    return fn();
+    batchDepth++;
+    try {
+      return fn();
+    } finally {
+      batchDepth--;
+      if (batchDepth === 0) flushPending();
+    }
   }
 
   function size(x) {
@@ -1239,15 +1460,51 @@
     return out;
   }
 
-  function toViewData(component) {
+  function livePropNameMap(cls) {
+    var props = cls && cls.__props;
+    if (!props || !props.length) return null;
+    var map = null;
+    for (var i = 0; i < props.length; i++) {
+      var p = props[i];
+      if (p && (p.live === true || p.live === 'true')) {
+        if (!map) map = {};
+        map[p.name] = true;
+      }
+    }
+    return map;
+  }
+
+  var viewErrorWarned = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+
+  function toViewData(component, quiet) {
     if (component && typeof component.__tplRefresh === 'function') {
       component.__tplRefresh();
     }
-    var view = component.constructor && component.constructor.__view ? component.constructor.__view : [];
+    var cls = component && component.constructor;
+    var view = cls && cls.__view ? cls.__view : [];
+    var liveProps = isComponentClass(cls) ? livePropNameMap(cls) : null;
     var out = {};
     for (var i = 0; i < view.length; i++) {
       var k = view[i];
-      out[k] = toPlain(component[k]);
+      // Live object props are resolved directly from the owner C# instance, never serialized as data.
+      if (liveProps && liveProps[k]) continue;
+      try {
+        out[k] = toPlain(component[k]);
+      } catch (err) {
+        // Initial seed config (and briefly an unresolved live prop) can leave Store null while
+        // computed template wrappers still evaluate; keep the host alive and retry on next sync.
+        out[k] = null;
+        if (!quiet && cls) {
+          var warned = viewErrorWarned ? viewErrorWarned.get(cls) : null;
+          if (!warned) { warned = {}; if (viewErrorWarned) viewErrorWarned.set(cls, warned); }
+          if (!warned[k]) {
+            warned[k] = true;
+            if (typeof console !== 'undefined' && console.warn) {
+              console.warn('[awa2wx] view member "' + k + '" failed on ' + ((cls && cls.name) || 'component') + ': ' + (err && err.message ? err.message : err));
+            }
+          }
+        }
+      }
     }
     return out;
   }
@@ -1454,6 +1711,7 @@
     var bindings = (cls && cls.__bindings) || {};
     var config = {};
     config.data = toViewData(component);
+    var hostEntry = createHostEntry('page', null, component);
 
     function registerMethod(name, params) {
       if (name === '__event' || name === 'onLoad' || name === 'onShow' || name === 'onReady' || name === 'onHide' || name === 'onUnload') return;
@@ -1486,6 +1744,7 @@
     config.onLoad = function (options) {
       var page = this;
       component.__sync = bindSync(page);
+      activateHostEntry(hostEntry, page, component);
       var args = [options === undefined ? {} : options];
       var fn = findLifecycle(component, 'OnLoad', 'onLoad');
       if (fn) return invokeComponent(page, component, fn, args);
@@ -1499,6 +1758,7 @@
     config.onShow = function (options) {
       var page = this;
       component.__sync = bindSync(page);
+      activateHostEntry(hostEntry, page, component);
       var fn = findLifecycle(component, 'OnShow', 'onShow');
       if (fn) return invokeComponent(page, component, fn, [options === undefined ? {} : options]);
       syncPage(page, component);
@@ -1507,6 +1767,7 @@
     config.onReady = function () {
       var page = this;
       component.__sync = bindSync(page);
+      activateHostEntry(hostEntry, page, component);
       var results = [];
       if (!awaMounted && typeof component.OnMount === 'function') {
         awaMounted = true;
@@ -1535,10 +1796,9 @@
       var fn = findLifecycle(component, 'OnUnload', 'onUnload');
       if (fn) results.push(invokeComponent(page, component, fn, []));
       if (typeof component.OnUnmount === 'function') results.push(invokeComponent(page, component, component.OnUnmount, []));
-      if (results.length === 0) {
-        syncPage(page, component);
-        return undefined;
-      }
+      if (results.length === 0) syncPage(page, component);
+      deactivateHostEntry(hostEntry);
+      if (results.length === 0) return undefined;
       return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));
     };
     return config;
@@ -1553,6 +1813,276 @@
     return Object.prototype.hasOwnProperty.call(COMPONENT_LIFECYCLE_NAMES, name);
   }
 
+  // ---- live C# object props: owner resolution, tokens and binding refresh ----
+
+  function isLiveProp(prop) {
+    return !!(prop && (prop.live === true || prop.live === 'true'));
+  }
+
+  function isLiveToken(value) {
+    return typeof value === 'string' && value.indexOf(LIVE_TOKEN_PREFIX) === 0;
+  }
+
+  function resolveOwnerHost(host) {
+    if (!host) return null;
+    var owner = null;
+    if (typeof host.selectOwnerComponent === 'function') {
+      try { owner = host.selectOwnerComponent(); } catch (_) { owner = null; }
+    }
+    if (!owner && host.__awaOwner) owner = host.__awaOwner;
+    if (!owner && host.__owner) owner = host.__owner;
+    if (owner === host) owner = null;
+    if (owner) return owner;
+    // WeChat returns null for selectOwnerComponent() on page-root components; resolve the
+    // owning page instance through the page stack (matching pageId when available).
+    if (typeof getCurrentPages === 'function') {
+      var pages = null;
+      try { pages = getCurrentPages() || []; } catch (_) { pages = null; }
+      if (pages && pages.length) {
+        var pageId = null;
+        try { if (typeof host.getPageId === 'function') pageId = host.getPageId(); } catch (_) { pageId = null; }
+        if (pageId !== null && pageId !== undefined) {
+          for (var i = pages.length - 1; i >= 0; i--) {
+            try {
+              if (pages[i] && typeof pages[i].getPageId === 'function' && pages[i].getPageId() === pageId) return pages[i];
+            } catch (_) { /* keep looking */ }
+          }
+        }
+        for (var j = pages.length - 1; j >= 0; j--) {
+          if (pages[j] && getHostComponent(pages[j])) return pages[j];
+        }
+      }
+    }
+    return null;
+  }
+
+  function resolveLivePath(ownerHost, path) {
+    var ownerComp = getHostComponent(ownerHost);
+    if (!ownerComp) return { ok: false, reason: 'owner C# component is not registered' };
+    var parts = String(path || '').split('.');
+    var value = ownerComp;
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      if (!part) return { ok: false, reason: 'empty path segment in "' + path + '"' };
+      if (value === null || value === undefined) {
+        return { ok: false, reason: 'path "' + path + '" traverses null at "' + part + '"' };
+      }
+      var boxed = Object(value);
+      if (!(part in boxed)) {
+        return { ok: false, reason: 'property "' + part + '" was not found on path "' + path + '"' };
+      }
+      try {
+        value = boxed[part];
+      } catch (err) {
+        return { ok: false, reason: 'property "' + part + '" on path "' + path + '" threw: ' + (err && err.message ? err.message : err) };
+      }
+    }
+    return { ok: true, value: value };
+  }
+
+  function warnLiveBinding(binding, reason) {
+    if (!binding || binding.warned) return;
+    binding.warned = true;
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn('[awa2wx] live object prop <' + binding.tag + '> ' + binding.prop + ' (path "' + binding.path + '") could not be resolved: ' + reason + '; keeping the previous value.');
+    }
+  }
+
+  function removeLiveBinding(binding) {
+    if (!binding) return;
+    binding.active = false;
+    removeItem(liveBindings, binding);
+  }
+
+  function clearLiveBindingForProp(st, propName) {
+    if (!st || !st.liveBindings) return;
+    var binding = st.liveBindings[propName];
+    if (binding) {
+      removeLiveBinding(binding);
+      delete st.liveBindings[propName];
+    }
+  }
+
+  function clearLiveBindingsForState(st) {
+    if (!st || !st.liveBindings) return;
+    var keys = Object.keys(st.liveBindings);
+    for (var i = 0; i < keys.length; i++) removeLiveBinding(st.liveBindings[keys[i]]);
+    st.liveBindings = {};
+  }
+
+  function bindLiveProp(host, st, prop, token) {
+    var tag = (st.component && st.component.constructor && st.component.constructor.name) || 'component';
+    var path = token.slice(LIVE_TOKEN_PREFIX.length);
+    if (!st.liveBindings) st.liveBindings = {};
+    var binding = st.liveBindings[prop.name];
+    var forceAssign = false;
+    if (!binding) {
+      binding = {
+        tag: tag,
+        prop: prop.name,
+        path: path,
+        host: host || st.host || null,
+        st: st,
+        ownerHost: null,
+        active: true,
+        warned: false,
+        hasLast: false,
+        lastValue: undefined
+      };
+      st.liveBindings[prop.name] = binding;
+      liveBindings.push(binding);
+      forceAssign = true;
+    } else {
+      if (binding.path !== path) {
+        binding.path = path;
+        binding.warned = false;
+        binding.hasLast = false;
+        forceAssign = true;
+      }
+      binding.host = host || binding.host;
+      binding.active = true;
+    }
+    var childHost = host || st.host || binding.host;
+    var ownerHost = resolveOwnerHost(childHost);
+    var res = ownerHost
+      ? resolveLivePath(ownerHost, path)
+      : { ok: false, reason: 'owner component not found (selectOwnerComponent returned null and no page owner was available)' };
+    if (!res.ok) {
+      binding.ownerHost = null;
+      warnLiveBinding(binding, res.reason);
+      return false;
+    }
+    binding.ownerHost = ownerHost;
+    binding.warned = false;
+    var value = res.value;
+    var comp = st.component;
+    var changed = forceAssign || !binding.hasLast || !sameStateValue(binding.lastValue, value) || comp[prop.name] !== value;
+    binding.lastValue = value;
+    binding.hasLast = true;
+    comp[prop.name] = value;
+    return changed;
+  }
+
+  function refreshLiveChildren(ownerEntry, ownerComponent) {
+    if (!ownerEntry || !ownerEntry.active || liveRefreshDepth > 20 || liveBindings.length === 0) return;
+    liveRefreshDepth++;
+    try {
+      var snapshot = liveBindings.slice();
+      for (var i = 0; i < snapshot.length; i++) {
+        var binding = snapshot[i];
+        if (!binding || !binding.active) continue;
+        var ownerHost = binding.ownerHost;
+        if (!ownerHost) {
+          var candidate = resolveOwnerHost(binding.host);
+          if (!candidate || candidate !== ownerEntry.host) continue;
+          ownerHost = candidate;
+          binding.ownerHost = candidate;
+        }
+        if (ownerHost !== ownerEntry.host) continue;
+        var res = resolveLivePath(ownerHost, binding.path);
+        if (!res.ok) {
+          warnLiveBinding(binding, res.reason);
+          continue;
+        }
+        binding.warned = false;
+        var value = res.value;
+        var comp = binding.st.component;
+        if (binding.hasLast && sameStateValue(binding.lastValue, value) && comp[binding.prop] === value) continue;
+        var changed = comp[binding.prop] !== value;
+        binding.lastValue = value;
+        binding.hasLast = true;
+        comp[binding.prop] = value;
+        if (changed) {
+          var childHost = binding.host || (binding.st && binding.st.host);
+          if (childHost) syncPage(childHost, comp);
+        }
+      }
+    } finally {
+      liveRefreshDepth--;
+    }
+  }
+
+  function createHostEntry(kind, host, component) {
+    var entry = {
+      kind: kind,
+      host: host || null,
+      component: component || null,
+      active: false,
+      _deps: [],
+      _tracked: null,
+      _tracking: false,
+      sync: null
+    };
+    entry.sync = function () {
+      if (entry.active && entry.host && entry.component) syncPage(entry.host, entry.component);
+    };
+    return entry;
+  }
+
+  function updateEntryDeps(entry, nextSet) {
+    var next = nextSet || new Set();
+    var prev = entry._deps || [];
+    for (var i = 0; i < prev.length; i++) {
+      var oldState = prev[i];
+      if (!next.has(oldState) && oldState && oldState._hosts) oldState._hosts.delete(entry);
+    }
+    var prevSet = new Set(prev);
+    next.forEach(function (state) {
+      if (!prevSet.has(state)) {
+        if (!state._hosts) state._hosts = new Set();
+        state._hosts.add(entry);
+      }
+    });
+    entry._deps = [];
+    next.forEach(function (state) { entry._deps.push(state); });
+  }
+
+  function activateHostEntry(entry, host, component) {
+    if (!entry) return;
+    if (entry.active && entry.host === host && entry.component === component) return;
+    if (entry.active) {
+      if (entry.host !== host) clearHostEntry(entry.host, entry);
+      updateEntryDeps(entry, new Set());
+    }
+    entry.host = host || null;
+    entry.component = component || null;
+    entry.active = !!(host && component);
+    if (entry.active) {
+      setHostEntry(host, entry);
+      setHostComponent(host, component);
+    }
+  }
+
+  function deactivateHostEntry(entry) {
+    if (!entry) return;
+    entry.active = false;
+    removeItem(pendingHosts, entry);
+    updateEntryDeps(entry, new Set());
+    if (entry.host) clearHostEntry(entry.host, entry);
+    if (entry.host && entry.component) clearHostComponent(entry.host, entry.component);
+    entry.host = null;
+    entry.component = null;
+    entry._tracked = null;
+    entry._tracking = false;
+  }
+
+  function renderWithTracking(entry, component) {
+    if (!entry || !entry.active) return toViewData(component);
+    if (entry._tracking) return toViewData(component);
+    var tracked = new Set();
+    entry._tracked = tracked;
+    entry._tracking = true;
+    trackingStack.push(entry);
+    try {
+      return toViewData(component);
+    } finally {
+      trackingStack.pop();
+      entry._tracking = false;
+      entry._tracked = null;
+      if (entry.active) updateEntryDeps(entry, tracked);
+    }
+  }
+
   // Builds a WeChat Component({...}) configuration for a transpiled C# component class.
   // Public settable members become mini-program properties (lowerCamelCase keys) mapped onto
   // the C# instance; public methods become event handlers; lifetimes map to AwAUI hooks.
@@ -1562,6 +2092,7 @@
     var isFactory = typeof source === 'function';
     var seed = isFactory ? source() : source;
     var cls = seed && seed.constructor;
+    markComponentClass(cls);
     var propList = (cls && cls.__props) || [];
     var methods = (cls && cls.__methods) || {};
     var bindings = (cls && cls.__bindings) || {};
@@ -1572,7 +2103,8 @@
 
     function createState(host) {
       var comp = isFactory ? source() : seed;
-      var st = { host: host || null, component: comp, awaMounted: false };
+      var st = { host: host || null, component: comp, awaMounted: false, entry: null, liveBindings: {} };
+      st.entry = createHostEntry('component', null, comp);
       comp.triggerEvent = function (name, detail) {
         var target = st.host;
         if (target && typeof target.triggerEvent === 'function') {
@@ -1612,21 +2144,32 @@
     config.properties = {};
     propList.forEach(function (prop) {
       var key = lowerFirst(prop.name);
-      config.properties[key] = {
+      var desc = {
         type: null,
         value: undefined,
         observer: function (newVal) {
+          var host = this && typeof this.setData === 'function' ? this : null;
+          var st = stateFor(host || this);
+          if (host) st.host = host;
+          var target = host || (isFactory ? null : st.host);
+          if (isLiveProp(prop)) {
+            if (isLiveToken(newVal)) {
+              var liveChanged = bindLiveProp(host || st.host, st, prop, newVal);
+              if (liveChanged && target) syncPage(target, st.component);
+              return;
+            }
+            if (newVal === undefined || newVal === null) return;
+            clearLiveBindingForProp(st, prop.name);
+          }
           if (newVal !== undefined && newVal !== null) {
-            var host = this && typeof this.setData === 'function' ? this : null;
-            var st = stateFor(host || this);
             st.component[prop.name] = adaptPropValue(newVal, prop.type);
-            var target = host || (isFactory ? null : st.host);
             if (target) syncPage(target, st.component);
           }
         }
       };
+      config.properties[key] = desc;
     });
-    config.data = toViewData(seed);
+    config.data = toViewData(seed, true);
 
     function resolveHost(candidate) {
       if (candidate && typeof candidate.setData === 'function') return candidate;
@@ -1676,8 +2219,26 @@
         var value;
         if (Object.prototype.hasOwnProperty.call(props, key)) value = props[key];
         else if (Object.prototype.hasOwnProperty.call(props, prop.name)) value = props[prop.name];
+        // Live-object token values are resolved against the owner C# instance below.
+        if (isLiveProp(prop) && isLiveToken(value)) return;
         if (value !== undefined && value !== null) {
           comp[prop.name] = adaptPropValue(value, prop.type);
+        }
+      });
+    }
+
+    function applyInitialLiveProps(host, st) {
+      if (!host || !host.properties || typeof host.properties !== 'object') return;
+      var props = host.properties;
+      propList.forEach(function (prop) {
+        if (!isLiveProp(prop)) return;
+        var key = lowerFirst(prop.name);
+        var value;
+        var has = false;
+        if (Object.prototype.hasOwnProperty.call(props, key)) { value = props[key]; has = true; }
+        else if (Object.prototype.hasOwnProperty.call(props, prop.name)) { value = props[prop.name]; has = true; }
+        if (has && isLiveToken(value)) {
+          bindLiveProp(host, st, prop, value);
         }
       });
     }
@@ -1689,7 +2250,9 @@
       st.host = host;
       var comp = st.component;
       comp.__sync = function () { syncPage(host, comp); };
+      activateHostEntry(st.entry, host, comp);
       applyInitialProps(host, st);
+      applyInitialLiveProps(host, st);
       var results = [];
       var load = findLifecycle(comp, 'OnLoad', 'onLoad');
       if (load) results.push(invokeComponent(host, comp, load, [{}]));
@@ -1706,6 +2269,7 @@
       var st = stateFor(host);
       st.host = host;
       var comp = st.component;
+      if (!st.entry.active) activateHostEntry(st.entry, host, comp);
       var results = [];
       if (!st.awaMounted && typeof comp.OnMount === 'function') {
         st.awaMounted = true;
@@ -1728,10 +2292,10 @@
       var unload = findLifecycle(comp, 'OnUnload', 'onUnload');
       if (unload) results.push(invokeComponent(host, comp, unload, []));
       if (typeof comp.OnUnmount === 'function') results.push(invokeComponent(host, comp, comp.OnUnmount, []));
-      if (results.length === 0) {
-        syncPage(host, comp);
-        return undefined;
-      }
+      if (results.length === 0) syncPage(host, comp);
+      clearLiveBindingsForState(st);
+      deactivateHostEntry(st.entry);
+      if (results.length === 0) return undefined;
       return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));
     };
     return config;
@@ -1755,26 +2319,55 @@
   }
 
   function invokeComponent(page, component, fn, args) {
-    var out = fn.apply(component, args);
+    actionDepth++;
+    var out;
+    try {
+      out = fn.apply(component, args);
+    } catch (err) {
+      actionDepth--;
+      try {
+        syncPage(page, component);
+      } finally {
+        flushPending();
+      }
+      throw err;
+    }
+    actionDepth--;
     if (out && typeof out.then === 'function') {
       // Async methods run synchronously up to their first await; flush that state immediately
       // so loading flags and optimistic updates are visible before the promise settles.
       syncPage(page, component);
+      flushPending();
       return out.then(function (value) {
-        syncPage(page, component);
+        actionDepth++;
+        try {
+          syncPage(page, component);
+        } finally {
+          actionDepth--;
+          flushPending();
+        }
         return value;
       }, function (err) {
         if (typeof console !== 'undefined' && console.error) console.error('[awa2wx] async component method failed:', err);
-        syncPage(page, component);
+        actionDepth++;
+        try {
+          syncPage(page, component);
+        } finally {
+          actionDepth--;
+          flushPending();
+        }
         return undefined;
       });
     }
     syncPage(page, component);
+    flushPending();
     return out;
   }
 
   function syncPage(page, component) {
-    var next = toViewData(component);
+    var entry = page ? getHostEntry(page) : null;
+    if (entry) removeItem(pendingHosts, entry);
+    var next = entry && entry.active ? renderWithTracking(entry, component) : toViewData(component);
     var current = page.data || {};
     var patch = {};
     var changed = false;
@@ -1787,6 +2380,9 @@
       }
     });
     if (changed && typeof page.setData === 'function') page.setData(patch);
+    // If this host owns live child props (e.g. a parent replaces its Store instance), push the
+    // new C# reference to children and refresh their views as well.
+    if (entry && entry.active) refreshLiveChildren(entry, component);
   }
 
   // ---------------------------------------------------------------- BCL: DateTime / TimeSpan / StringBuilder / Regex / Convert / Stopwatch

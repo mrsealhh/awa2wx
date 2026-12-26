@@ -484,6 +484,23 @@ public sealed class WxmlEmitter
             {
                 raw = IsBoolType(prop.Type) ? "true" : string.Empty;
             }
+            if (prop.IsLive)
+            {
+                if (ComponentNaming.IsLiveToken(raw))
+                {
+                    parts.Add($"{prop.WxmlName}=\"{EscapeAttr(raw)}\"");
+                    continue;
+                }
+                if (ComponentNaming.TryExtractLivePath(raw, out string livePath))
+                {
+                    parts.Add($"{prop.WxmlName}=\"{EscapeAttr(ComponentNaming.LiveTokenPrefix + livePath)}\"");
+                    continue;
+                }
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    _warnings.Add($"component <{element.Tag}> live object prop '{prop.Name}' at line {element.Line} is bound to '{raw}' (not a simple owner path); falling back to a JSON value copy.");
+                }
+            }
             string value = ContainsInterpolation(raw)
                 ? ConvertInterpolations(raw, element.Line, isAttribute: true)
                 : LiteralComponentAttrValue(raw, prop);

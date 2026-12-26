@@ -46,9 +46,10 @@ internal static class TemplateLowering
         string componentFullName,
         string markupRelativePath,
         IReadOnlyList<CSharpSourceFile> baseSources,
-        IEnumerable<string>? projectUsings = null)
+        IEnumerable<string>? projectUsings = null,
+        IReadOnlyDictionary<string, HashSet<string>>? liveComponentProps = null)
     {
-        var lowerer = new PageLowerer(document, componentFullName, markupRelativePath, baseSources, projectUsings);
+        var lowerer = new PageLowerer(document, componentFullName, markupRelativePath, baseSources, projectUsings, liveComponentProps);
         return lowerer.Run();
     }
 
@@ -67,6 +68,7 @@ internal static class TemplateLowering
         private readonly string _className;
         private readonly List<string> _usings;
         private readonly IReadOnlyList<CSharpSourceFile> _baseSources;
+        private readonly IReadOnlyDictionary<string, HashSet<string>>? _liveComponentProps;
 
         private readonly List<TemplateExpr> _exprs = new();
         private readonly List<LoopScope> _loops = new();
@@ -87,7 +89,8 @@ internal static class TemplateLowering
             string componentFullName,
             string markupRelativePath,
             IReadOnlyList<CSharpSourceFile> baseSources,
-            IEnumerable<string>? projectUsings)
+            IEnumerable<string>? projectUsings,
+            IReadOnlyDictionary<string, HashSet<string>>? liveComponentProps = null)
         {
             _document = document;
             _componentFullName = componentFullName.Trim();
@@ -98,6 +101,7 @@ internal static class TemplateLowering
             _pathDisplay = _markupPath;
             _usings = MarkupCSharpSynthesizer.BuildUsings(document, projectUsings);
             _baseSources = baseSources;
+            _liveComponentProps = liveComponentProps;
         }
 
         public TemplateLoweringResult Run()
@@ -189,6 +193,17 @@ internal static class TemplateLowering
                         if (!attr.HasValue)
                         {
                             attrs.Add(attr);
+                            continue;
+                        }
+                        // Live object props bound to a simple owner path (Store, @Store, @(Store.Sub))
+                        // are passed as a runtime token so the child resolves the real C# instance
+                        // from its owner instead of receiving a JSON copy through WXML data.
+                        if (_liveComponentProps != null
+                            && _liveComponentProps.TryGetValue(element.Tag, out HashSet<string>? liveProps)
+                            && liveProps.Contains(attr.Name)
+                            && ComponentNaming.TryExtractLivePath(attr.Value, out string livePath))
+                        {
+                            attrs.Add(new MarkupAttr(attr.Name, ComponentNaming.LiveTokenPrefix + livePath, true));
                             continue;
                         }
                         string value = RewriteRaw(attr.Value, element.Line, loop, scope);

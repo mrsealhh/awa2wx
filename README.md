@@ -23,7 +23,7 @@
 - **平台能力适配（v0.9）**：`awa2wx.json` 的 `target`/`capabilities` → `capabilities.json` 与编译期 usage（mapped/degraded/rejected）；`Wx.ExportCardPng`（Canvas 2D 纸面卡片→相册/下载）、`Wx.NotifyForeground`、`Wx.RequestSubscribeMessage`、`Wx.ChooseTextFile`、`Awa2Wx.Capabilities.Supports` 编译期折叠裁剪；`Platform.SetFloatingPet/SetTray/NotifyBackground` 在微信目标编译期拒绝；详见 [docs/capabilities.md](docs/capabilities.md)。
 - **语言/组件 v0.10**：用户自定义 `out` 参数、元组/ValueTuple 与解构（`var (a,b)`/交换/`foreach (var (k,v) in dict)`）、`AwAUI.UI.State<T>`/`Reactive.Batch`/`PreferencesStore` 最小兼容层；自定义组件 M3（真实小程序每实例独立状态、`async`/带参组件事件 lambda + detail 类型推断、slot fallback、动态 class CSS 保留）；新增 **`samples/awalens-logic-mini`**：11 个字节级复制且零修改的真实 `AwaLens.Core` MIT 源文件（CSV 解析/数据集画像/洞察/查询透视/时间序列/数学）编译为 JS，并与 .NET `expected.json` 做 32 项视图 × 6 场景 parity 回归（0 diff）。
 - **真实 AwaLens.Core 逻辑示例（v0.10）**：`samples/awalens-logic-mini` 直接编译未修改的 AwaLens.Core（MIT，commit `0744bff`）CSV 解析/画像/洞察/查询/时间序列源码为 JS；`verify.js` 对 6 个交互场景的 32 个视图成员与 .NET 上游运行生成的 `expected.json` 逐字段比对，并测试真实导出类型、`CsvParser` 解析与 `<Chart>` 渲染。
-- **真实 AwaLens 逻辑零改写（v0.13）**：`samples/awalens-store-mini` 字节级复制真实上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，零修改）与 11 个 `AwaLens.Core` 文件，经修复后的编译器直接编译为 JS，并在 Node 中回归 `LoadSample` 重载、筛选、透视、分页、CSV/JSON 导出、视图保存/应用、趋势窗口、导入异常分支与 stub `ImportBytes`；`samples/awalens-logic-mini` 继续提供 6 场景 × 32 视图成员的 .NET parity。
+- **真实 AwaLens 逻辑零改写（v0.13）**：`samples/awalens-store-mini` 字节级复制真实上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，零修改）与 11 个 `AwaLens.Core` 文件，经修复后的编译器直接编译为 JS；`expected.json` 由仓库外 .NET 10 harness 引用真实上游源码生成，`verify.js` 在 Node 中对比 23 个场景（两种 `LoadSample` 重载、筛选、透视、分页、CSV/JSON 导出、视图保存/应用、趋势窗口/粒度/归一化/周期、CSV 导入异常分支、`ImportBytes` stub 异常）并做容差 parity；`samples/awalens-logic-mini` 继续提供 6 场景 × 32 视图成员的 .NET parity。
 - **真实示例**：`samples/awalens-mini`、`samples/todo-mini` 与 `samples/pigdesk-mini` **均无手写 JS behavior**，已在微信开发者工具模拟器验证 0 异常（PigDesk 含会员证 PNG 导出链路）。
 
 ## 快速开始
@@ -95,7 +95,7 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | --- | --- |
 | [`samples/awalens-mini`](samples/awalens-mini/README.md) | **旗舰**：AwaLens 真实界面/数据；`OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs` 编译为 JS，无手写 JS 逻辑文件 |
 | [`samples/awalens-logic-mini`](samples/awalens-logic-mini/README.md) | **真实 AwaLens.Core 逻辑**：字节级复制上游 11 个 MIT 源码（CSV 解析/画像/洞察/透视/时间序列）直接编译为 JS，`expected.json` 由 .NET 上游运行生成并在 `verify.js` 逐字段 parity（6 场景 × 32 视图成员） |
-| [`samples/awalens-store-mini`](samples/awalens-store-mini/README.md) | **真实 LensStore 零改写编译**：字节级复制上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，零修改）与真实 AwaLens.Core 逻辑，Node 回归重载、筛选/透视/分页/导出/视图/趋势/导入异常分支与 Workbook 桩 |
+| [`samples/awalens-store-mini`](samples/awalens-store-mini/README.md) | **真实 LensStore 零改写编译**：字节级复制上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，零修改）与真实 AwaLens.Core 逻辑；`.NET` `expected.json` 23 场景容差 parity（重载/筛选/透视/分页/导出/视图/趋势/导入异常），外加 Workbook 桩与持久化回归 |
 | [`samples/todo-mini`](samples/todo-mini/README.md) | 最小 C# → JS 页面组件（`TodoPage.cs` + `TodoModels.cs`），无手写 JS |
 | [`samples/hello-mini`](samples/hello-mini/README.md) | `awa2wx init` 生成的最小 starter（JS behavior 模式） |
 | `samples/notes-mini` | **纯 `@code` 单文件示例**（`Notes.awaui` 内嵌 C# + 模板表达式/循环包装/lambda 事件）；演示 `[State]`、嵌套 record/class、`Regex`、`int.TryParse(out var)`、`StringBuilder`、`DateTime`、async 事件、`Wx` 存储持久化 |

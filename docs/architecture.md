@@ -54,7 +54,7 @@ src/Awa2Wx.Cli/
 
 schema/awa2wx.schema.json   awa2wx.json JSON Schema（draft 2020-12），编辑器校验/补全
 
-tests/Awa2Wx.Tests/   解析、生成、CSS/表达式（含 v0.12 嵌套 CSS 与 `@media`）、C#→JS（v0.9 语法/BCL 对齐 + v0.10 out/元组/State shim + v0.13 正确性门禁/重载/静态惰性初始化）、模板 lowering（M3 + v0.13 嵌套引号/Store 包装）、BCL/out/JSON/Guid/HashSet/Enum/DateTimeOffset/DateOnly/Sorted*、Chart、组件（M3）、真实 AwaLens.Core 逻辑 parity、原生 WXML 容器标签（PR #12）、动态 class 推导（v0.12）、capabilities、配置 DX、import 与端到端构建测试（188 个）
+tests/Awa2Wx.Tests/   解析、生成、CSS/表达式（含 v0.12 嵌套 CSS 与 `@media`）、C#→JS（v0.9 语法/BCL 对齐 + v0.10 out/元组/State shim + v0.13 正确性门禁/重载/静态惰性初始化）、模板 lowering（M3 + v0.13 嵌套引号/Store 包装）、BCL/out/JSON/Guid/HashSet/Enum/DateTimeOffset/DateOnly/Sorted*、Chart、组件（M3）、真实 AwaLens.Core 逻辑 parity、原生 WXML 容器标签（PR #12）、动态 class 推导（v0.12）、capabilities、配置 DX、import 与端到端构建测试（190 个）
 
 samples/awalens-mini/
   awa2wx.json

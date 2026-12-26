@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.13.0 — 2026-12-26
+
+主题：真实上游 `AwaLens.LensStore`/`LensStore.Trend` 零修改编译 + .NET 23 场景 parity；补齐 C# 正确性门禁（`is` 模式变量、懒静态初始化、多 catch、参数个数重载等）与模板属性嵌套引号/`Store.*` 简单路径包装。
+
+### Added
+
+- **真实 LensStore 零改写编译 + 样本 `samples/awalens-store-mini`**：
+  - 字节级复制上游 `LensStore.cs`、`LensStore.Trend.cs`（MIT，commit `0744bff`，零修改）与真实 `AwaLens.Core` 11 文件；`SampleCatalog` adapter 与 `StubWorkbook.cs`（仅 `ImportBytes` 最小桩）明确标注非上游
+  - `expected.json` 由仓库外 .NET 10 harness 引用真实上游源码 + AwAUI 0.3.8 运行生成；`verify.js` 在 Node 对比 23 个场景（`LoadSample` 两种重载、初始 orders 620×12、筛选/清除、搜索/排序/分页、透视聚合/配置、CSV/JSON 导出确定性、视图保存/应用、趋势粒度/窗口/缩放/聚合/归一化/周期、CSV 导入与空输入异常、`ImportBytes` stub 异常、页面事件、偏好持久化），数值容差 `1e-6 + 1e-9*|expected|`，时间戳/随机 id 归一化
+  - `logic/UPSTREAM.md` 记录全部哈希与 fixture 生成方法；`scripts/verify.ps1` 接入构建与 Node 回归；限制：真实 Workbook/XLSX 解析未实现、UI 仅最小页面、真机/DevTools 未跑
+- **C# 正确性门禁**：
+  - `is` 模式变量声明块级提升 + 匹配条件内赋值（`is { } v`、`is not { } v`、`is int n`、属性模式绑定；短路失败不写入；表达式体/无提升位置明确报错），修复 `is not { } v` 生成未绑定变量的静默误编译
+  - 多 `catch` 子句按异常类型分派（`__cs.error` 携带 `csType`、`__cs.isException` 匹配源码异常继承链与常见 BCL 层次近似，未命中原样重抛；`when` 过滤器仍拒绝）
+  - 静态字段/静态自动属性惰性初始化：所有类声明后再定义 `Object.defineProperty` 访问器 + `__awa2wxInitStatic` 幂等守卫，静态方法/getter/setter 入口 `__cs.ensureStatic`，消除源码文件顺序 TDZ 与跨类型静态调用读到未初始化字段；`const` 直接延后赋值
+  - `object.ReferenceEquals(a,b)`、`x as T` 类型擦除透传、`new List<T>(source) { items }`、非泛型 `Enum.IsDefined(typeof(TEnum), value)`/`Enum.Parse/GetName/GetNames/GetValues(typeof(TEnum), ...)`
+  - **非泛型方法重载**：按参数个数/可选参数范围分派（`Name$N` + `Name(...args)` dispatcher），支持实例/静态及异步重载；参数个数区间重叠（默认参数/`params`）、跨继承重载与仅类型不同的同参数个数重载明确 `CompileException`；`LoadSample(string)`/`LoadSample(string, bool)` 零改写工作
+- **模板修复**：
+  - `AwauiParser` 属性扫描支持 `@Identifier(...)`/`@Obj.Fn(...)` 简写调用内嵌与属性同引号的字符串/字符实参（`class="@PickerClass("col")"`）
+  - C# 模板模式下，顶层简单成员路径含 `Store.`/`LensText.`/`Invariant` 等禁止 token 时不再 `KeepSimple` 原样输出，而是合成 `__tpl_*`/`__tpl_cond_*` 包装属性（WXML 输出 `{{__tpl_N}}`）；普通 JS 兼容子集页面仍按禁止列表报错
+  - 上游 `FilterBar.awaui` 原始 markup + `@code` 在最小桩逻辑下通过模板编译（WXML 无原始 `Store.`/`LensText.`）；真实共享 Store 活对象绑定、`@onwheel/@ondblclick`、AwAUI.Charts 适配仍未做（后续 issue）
+- **测试/文档**：`V013CorrectnessTests.cs`（6 用例）+ `V013TemplateFilterTests.cs`（3 用例）；总计 **190 tests**；刷新 README/AGENTS/llms/roadmap/csharp-subset/supported-subset/import/architecture/CHANGELOG 与 `THIRD-PARTY-NOTICES.md`
+
+### Verification / Release
+
+- `dotnet test`：190 passed；`scripts/verify.ps1` 全绿（9 示例 + Node 回归）
+- Release 资产仅上传安装包（`Awa2Wx.Core.0.13.0.nupkg`、`Awa2Wx.Cli.0.13.0.nupkg`）；不附截图或额外资产
+
 ## 0.12.0 — 2026-12-26
 
 主题：解决 issue #4（CSS 嵌套与 `@media`）与 issue #2（动态 class 自动推导），并补充 DevTools pigdesk 场景。

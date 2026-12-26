@@ -196,11 +196,12 @@ awa2wx: error: C# compile error: Input.cs(3,5): ... [CS...]
 - `tests/Awa2Wx.Tests/V010LanguageTests.cs`：v0.10 用户自定义 `out` 参数（多 out、`out existing`/`out _`/条件与 `&&`、字段目标）、元组（命名/Item 访问、相等性、嵌套、数组/列表、`ValueTuple.Create`、default）、解构（局部/类型声明/交换/丢弃/嵌套/foreach 字典与元组集合）、`State<T>`/`Reactive.Batch`/`PreferencesStore` shim、.NET/JS 一致性，以及 ref/in、构造函数 out、表达式体/表达式 Lambda `out var`、自定义 `Deconstruct`、超长元组的错误用例。
 - `tests/Awa2Wx.Tests/RealLogicSliceTests.cs`：真实 AwaLens.Core 逻辑切片所需的编译器/运行时修复（交错数组 `new T[n][]`、目标类型 `new(...)` BCL 构造与 `Ticks` 边界、`ArgumentNullException.ThrowIfNull`、`Math.Round` 模式/位数重载、元素 `++/--`、`Trim/TrimStart/TrimEnd` 字符集、`DateTime` 值键集合/`List.AsReadOnly`）Node 执行断言与 .NET/JS 一致性。
 - `tests/Awa2Wx.Tests/V013CorrectnessTests.cs`：v0.13 正确性门禁（`is` 模式变量绑定与表达式体拒绝、`ReferenceEquals`/`as`/`List(source)+initializer`/`Enum.IsDefined(typeof(T))`、多 `catch` 类型分派与重抛、按参数个数分派的方法重载与重叠/`params` 拒绝、静态字段惰性初始化跨类型依赖顺序，Node 执行断言）。
-- `samples/awalens-store-mini/verify.js`：编译真实上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，零修改）+ 真实 AwaLens.Core 文件，在 Node 中执行数据加载（两种 `LoadSample` 重载）、筛选、透视、表格分页、CSV/JSON 导出、视图保存/应用、趋势、CSV 导入异常分支与 stub `ImportBytes` 异常匹配等回归。
+- `samples/awalens-store-mini/verify.js`：编译真实上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，零修改）+ 真实 AwaLens.Core 文件，按 23 个场景与仓库外 .NET 10 harness 从真实上游生成的 `expected.json` 做容差 parity（`LoadSample` 两种重载、筛选/透视/分页、CSV/JSON 导出确定性、视图保存/应用、趋势窗口/粒度/归一化/周期、CSV 导入与空输入异常、stub `ImportBytes` 异常、页面事件和偏好持久化）。
 - `samples/awalens-logic-mini/verify.js`：执行 awa2wx 编译的真实未修改 AwaLens.Core 源码生成页面，按 6 个交互场景 × 32 个视图成员与上游 .NET 生成的 `expected.json` 做 `deepStrictEqual` parity，并校验导出类型/真实 `CsvParser`/图表渲染。
 - `samples/todo-mini/verify.js`：生成的页面 JS（`createPage` + `generated/csharp.js`）通过 Page stub 执行完整交互：输入、添加、切换完成、筛选、删除、清除已完成。
 - `tools/devtools-verify/verify.mjs --scenario todo`：在真实微信开发者工具模拟器中验证 C# 编译页面（输入添加、切换、筛选）通过，0 异常。
 - `tools/devtools-verify/verify.mjs --scenario awalens`：真实 AwaLens 页面的 C# 控制器（`OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs`）在开发者工具模拟器通过示例切换、搜索 174 行、主题切换，0 异常。
+- `tests/Awa2Wx.Tests/V013TemplateFilterTests.cs`：v0.13 模板修复（属性值简写调用嵌套引号、`Store.*`/`LensText.*`/`Invariant` 简单路径包装为 `__tpl_*` 且 WXML 不含原始 token、普通 JS 子集仍拒绝禁止 token）3 个用例。
 - 性能回归：175KB 的 `logic/SnapshotData.cs` 编译到 JS 约 1.4s（整个示例构建约 1.9s），见 `CSharpEmitter` 对大型对象/集合初始化器的语法快路径。
 
 ## 7. 与「完整 C# → JS」的距离

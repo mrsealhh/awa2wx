@@ -34,7 +34,7 @@
 - Roadmap: https://github.com/mrsealhh/awa2wx/blob/main/docs/roadmap.md
 
 ## Key commands
-- Verify everything (188 tests + 9 samples + Node regressions): `./scripts/verify.ps1` (Windows) or `sh scripts/verify.sh`
+- Verify everything (190 tests + 9 samples + Node regressions): `./scripts/verify.ps1` (Windows) or `sh scripts/verify.sh`
 - Build sample: `dotnet run --project src/Awa2Wx.Cli -- build samples/notes-mini --out artifacts/notes` (`--strict` rejects config warnings)
 - Analyze markup: `dotnet run --project src/Awa2Wx.Cli -- analyze --json page.awaui`
 - Inspect config: `dotnet run --project src/Awa2Wx.Cli -- inspect samples/awalens-mini --json`
@@ -49,7 +49,7 @@
 - `samples/component-mini` — auto-discovered custom components + slots/children + event lambdas + stateful preview + `usingComponents`.
 - `samples/pigdesk-mini` — full PigDesk port: one C# template-driven page + 46 SVG assets (`assets` config) + full-flow `verify.js`.
 - `samples/awalens-logic-mini` — real copied AwaLens.Core MIT logic (11 unmodified upstream files) compiled to JS, with 32 view members x 6 scenarios `.NET` parity (`expected.json`, 0 diff), pivot/insights/time-series + `<Chart>`.
-- `samples/awalens-store-mini` — real upstream `LensStore.cs` + `LensStore.Trend.cs` (unmodified MIT) + AwaLens.Core files compiled to JS; Node regression covers `LoadSample` overloads, filters, pivot, paging, CSV/JSON export, saved views, trend windows, CSV import catch paths and stubbed Workbook import exception.
+- `samples/awalens-store-mini` — real upstream `LensStore.cs` + `LensStore.Trend.cs` (unmodified MIT) + AwaLens.Core files compiled to JS; 23-scenario `.NET` parity fixture (`expected.json` from external harness, tolerance compare) covers `LoadSample` overloads, filters, pivot, paging, CSV/JSON export, saved views, trend windows/grains/normalize/periods, CSV import catch paths and stubbed Workbook import exception, plus preference persistence.
 - v0.10 language/components: user-defined ``out`` params, tuples/deconstruction (``var (a,b)``/swap/``foreach (var (k,v) in dict)``), ``AwAUI.UI.State<T>``/``Reactive.Batch``/``PreferencesStore`` shims; custom components M3 (per-instance C# state, async/typed event lambdas + inferred detail types, slot fallback, dynamic-class CSS heuristic).
 - `samples/todo-mini` — minimal C# component; `samples/hello-mini` — minimal JS starter.
 

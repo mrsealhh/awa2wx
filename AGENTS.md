@@ -83,7 +83,7 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 | `samples/component-mini/` | 自定义组件 M3 示例：`components/StatBadge.awaui`（`<slot>` fallback、独立 `Taps` 状态）、`FilterChip.awaui`（自动发现）+ `pages/Home.awaui`（slot child、`() => OnPick('stat')`、`(e) => OnPick(e)`、`() => _ = RefreshAsync()`、`async () => { await ... }`）+ `logic/HomePage.cs`（`partial`）；`verify.js` 覆盖静态 WXML、双实例 `createComponent` 隔离运行、事件包装、动态 class CSS 与预览有状态 smoke | `usingComponents`/props/slot+fallback/事件 lambda/多实例隔离/有状态预览回归 |
 | `samples/pigdesk-mini/` | **PigDesk（猪事办）手机版完整移植**：`pages/Desk.awaui` 单页五页签/弹层 + `logic/PigModels.cs`、`logic/PigImport.cs`、`logic/DeskPage.cs` + 46 个 SVG 资源（`assets` 配置）；`verify.js` 回归选餐/记账/账本/计时/睡眠/养成/设置/持久化/导出/旧存档迁移；DevTools `pigdesk` 场景已实测 | 模板 lowering/资产复制/定时刷新/`Guid`/本地时间/能力桥接回归 |
 | `samples/awalens-logic-mini/` | **真实 AwaLens.Core 逻辑示例（v0.10）**：字节级复制上游 `AwaLens.Core`（MIT，commit `0744bff`）11 个纯逻辑源码（`Contracts`/`TimeSeriesContracts`/`CellParsers`/`CsvParser`/`CsvImportImpl`/`LensTextImpl`/`DatasetBuilder`/`InsightsBuilder`/`QueryImpl`/`TimeSeriesImpl`/`TimeSeriesMathImpl`）+ `AwaLensSamples.cs`（替换依赖反射/嵌入资源的 `SampleCatalog`，内嵌与上游逐字节一致的 `orders.csv`/`saas.csv`）+ `logic/LensLogicPage.cs`；`expected.json` 由 .NET 上游项目运行同一页面类生成，`verify.js` 对 6 场景 × 32 视图成员 deepEqual + 导出类型/`CsvParser`/`<Chart>` 渲染断言 | 真实业务逻辑编译 parity/交错数组/目标类型 `new()`/`ThrowIfNull`/`Math.Round` 重载/元素 `++--`/字符串 Trim 字符集/DateTime 值键/`Ticks` 边界 |
-| `samples/awalens-store-mini/` | **真实 LensStore 零改写编译（v0.13）**：字节级复制上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，commit `0744bff`，零修改）+ 11 个 `AwaLens.Core` 文件 + `SampleCatalog` adapter + Workbook 最小桩；`verify.js` 在 Node 回归两种 `LoadSample` 重载、筛选/透视/分页/导出/视图/趋势/导入异常/Workbook 桩异常 | 重载分派/静态惰性初始化/多 catch/`is` 模式变量/真实 Store 冒烟回归 |
+| `samples/awalens-store-mini/` | **真实 LensStore 零改写编译（v0.13）**：字节级复制上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，commit `0744bff`，零修改）+ 11 个 `AwaLens.Core` 文件 + `SampleCatalog` adapter + Workbook 最小桩；`expected.json` 由仓库外 .NET harness 生成，`verify.js` 在 Node 对比 23 个场景（两种 `LoadSample` 重载、筛选/透视/分页/导出/视图/趋势/导入异常/Workbook 桩/偏好持久化） | 重载分派/静态惰性初始化/多 catch/`is` 模式变量/真实 Store parity 回归 |
 | `samples/todo-mini/` | 最小 C# 组件示例（`TodoPage.cs` + `TodoModels.cs`） | C# 子集示例 |
 | `samples/hello-mini/` | 最小 JS starter（无 C#） | `awa2wx init` 产物 |
 | `tools/snapshot-to-cs/snapshot_to_csharp.py` | AwaLens 快照 JS/JSON → 强类型 C# 数据 | 重新生成 `SnapshotData.cs` |
@@ -166,7 +166,7 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 
 ## 7. 验证清单（提交前）
 
-- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（188 tests + 9 samples + Node 回归）
+- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（190 tests + 9 samples + Node 回归）
 - [ ] 新增语言/语法特性有失败用例（验证不支持的报错）与成功用例
 - [ ] 涉及 UI 输出时检查 `artifacts/sample/REPORT.md` 包体变化，保持主包 < 2MB
 - [ ] 涉及模板/CSS/事件时更新对应 docs（`supported-subset.md` / `configuration.md` / `csharp-subset.md`）

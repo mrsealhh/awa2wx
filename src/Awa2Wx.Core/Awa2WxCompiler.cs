@@ -115,6 +115,8 @@ public static class Awa2WxCompiler
         // component, then lower C# template expressions/loops/events for @code pages (and opt-in pages).
         var csharpBaseSources = new List<CSharpSourceFile>(csharpSources);
         var componentTags = new HashSet<string>(components.Keys, StringComparer.Ordinal);
+        var componentTypeNames = components.Values.ToDictionary(c => c.Tag, c => c.FullName, StringComparer.Ordinal);
+        var componentEventDetails = new ComponentEventDetailResolver(csharpBaseSources, componentTypeNames);
         var pageDocs = new Dictionary<string, AwauiDocument>(markupDocs, StringComparer.Ordinal);
         var pageEventCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         var templateResults = new Dictionary<string, TemplateLoweringResult>(StringComparer.Ordinal);
@@ -129,7 +131,9 @@ public static class Awa2WxCompiler
                 csharpBaseSources,
                 projectUsings,
                 componentTags,
-                isCSharpPage);
+                isCSharpPage,
+                componentTypeNames,
+                componentEventDetails);
             AwauiDocument effectiveDoc = doc;
             if (!string.IsNullOrWhiteSpace(eventLowered.GeneratedSource))
             {
@@ -161,7 +165,9 @@ public static class Awa2WxCompiler
                 csharpBaseSources,
                 projectUsings,
                 componentTags,
-                hasCSharpComponent: true);
+                hasCSharpComponent: true,
+                componentTypeNames,
+                componentEventDetails);
             AwauiDocument effectiveDoc = comp.Doc;
             if (!string.IsNullOrWhiteSpace(eventLowered.GeneratedSource))
             {
@@ -373,6 +379,7 @@ public static class Awa2WxCompiler
             {
                 string styleSheetPath = ResolveExisting(projectDir, comp.StyleSheet!, $"component '{comp.Tag}' styleSheet");
                 string appCss = File.ReadAllText(styleSheetPath, Encoding.UTF8);
+                CollectComponentDynamicClasses(csharpBaseSources, comp, compStats.UsedClasses);
                 compCss = CssTools.Analyze(appCss, compStats.UsedClasses);
                 if (globalTokensCss == null)
                 {
@@ -659,7 +666,58 @@ public static class Awa2WxCompiler
         string typesRequire = ComputeRequirePath(rel, csharpModuleRel);
         return "const __rt = require(" + JsonSerializer.Serialize(runtimeRequire) + ");\n" +
             "const __types = require(" + JsonSerializer.Serialize(typesRequire) + ");\n" +
-            "Component(__rt.createComponent(new __types[" + JsonSerializer.Serialize(comp.FullName) + "]()));\n";
+            "Component(__rt.createComponent(() => new __types[" + JsonSerializer.Serialize(comp.FullName) + "]()));\n";
+    }
+
+    /// <summary>
+    /// Heuristically adds class-like tokens from string literals in a component's C# source to
+    /// its UsedClasses so dynamically computed class names (e.g. @BadgeClass => "stat-badge-hot")
+    /// keep their CSS rules in the component WXSS.
+    /// </summary>
+    private static void CollectComponentDynamicClasses(
+        IReadOnlyList<CSharpSourceFile> sources,
+        ComponentWorkspace comp,
+        HashSet<string> usedClasses)
+    {
+        var parseOptions = CSharpTranspiler.ParseOptions;
+        string className = comp.FullName.Split('.').Last();
+        foreach (CSharpSourceFile source in sources)
+        {
+            bool isMarkupSource = string.Equals(source.Path, comp.MarkupRel + ".g.cs", StringComparison.Ordinal)
+                || string.Equals(source.Path, comp.MarkupRel + ".state.g.cs", StringComparison.Ordinal);
+            if (!isMarkupSource && !source.Text.Contains(className, StringComparison.Ordinal)) continue;
+            var root = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source.Text, parseOptions).GetRoot();
+            foreach (var typeDecl in root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax>())
+            {
+                if (!isMarkupSource && !string.Equals(FullTypeNameOf(typeDecl), comp.FullName, StringComparison.Ordinal)) continue;
+                foreach (var literal in typeDecl.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax>())
+                {
+                    if (literal.RawKind != (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.StringLiteralExpression) continue;
+                    string value = literal.Token.ValueText;
+                    foreach (Match match in Regex.Matches(value, @"[A-Za-z_][A-Za-z0-9_-]*"))
+                    {
+                        usedClasses.Add(match.Value);
+                    }
+                }
+            }
+        }
+    }
+
+    private static string FullTypeNameOf(Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax decl)
+    {
+        var parts = new List<string>();
+        for (Microsoft.CodeAnalysis.SyntaxNode? current = decl; current != null; current = current.Parent)
+        {
+            if (current is Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax typeDecl)
+            {
+                parts.Insert(0, typeDecl.Identifier.ValueText);
+            }
+            else if (current is Microsoft.CodeAnalysis.CSharp.Syntax.BaseNamespaceDeclarationSyntax ns)
+            {
+                parts.Insert(0, ns.Name.ToString());
+            }
+        }
+        return string.Join(".", parts);
     }
 
     private static Dictionary<string, ComponentWorkspace> DiscoverComponents(

@@ -284,24 +284,57 @@ public sealed class WxmlEmitter
             }
             name = slotName;
         }
-        foreach (MarkupNode child in element.Children)
+        List<MarkupNode> fallback = EffectiveChildren(element.Children);
+        if (fallback.Count > 0 && ContainsNestedSlot(fallback))
         {
-            bool blankText = child is MarkupText text && string.IsNullOrWhiteSpace(text.Raw);
-            if (!blankText)
-            {
-                throw new CompileException($"<slot> fallback content is not supported yet at line {element.Line}. Wrap default markup in the component or pass content from the parent.");
-            }
+            throw new CompileException($"Nested <slot> inside <slot> fallback content is not supported at line {element.Line}.");
         }
         _stats.Slots++;
-        if (name == null)
+        string open = name == null ? "<slot>" : "<slot name=\"" + name + "\">";
+        if (name != null) _stats.NamedSlots.Add(name);
+        if (fallback.Count == 0)
         {
-            _sb.Append(' ', indent * 2).Append("<slot></slot>\n");
+            _sb.Append(' ', indent * 2).Append(open).Append("</slot>\n");
+            return;
         }
-        else
+        _sb.Append(' ', indent * 2).Append(open).Append('\n');
+        EmitNodes(element.Children, indent + 1);
+        _sb.Append(' ', indent * 2).Append("</slot>\n");
+    }
+
+    private static bool ContainsNestedSlot(List<MarkupNode> nodes)
+    {
+        foreach (MarkupNode node in nodes)
         {
-            _stats.NamedSlots.Add(name);
-            _sb.Append(' ', indent * 2).Append("<slot name=\"").Append(name).Append("\"></slot>\n");
+            switch (node)
+            {
+                case MarkupElement el:
+                    if (el.Tag == "slot" || ContainsNestedSlot(el.Children)) return true;
+                    break;
+                case MarkupIf ifNode:
+                    foreach (MarkupBranch branch in ifNode.Branches)
+                    {
+                        if (ContainsNestedSlot(branch.Children)) return true;
+                    }
+                    break;
+                case MarkupForEach forEach:
+                    if (ContainsNestedSlot(forEach.Children)) return true;
+                    break;
+                case MarkupFor forNode:
+                    if (ContainsNestedSlot(forNode.Children)) return true;
+                    break;
+                case MarkupWhile whileNode:
+                    if (ContainsNestedSlot(whileNode.Children)) return true;
+                    break;
+                case MarkupSwitch switchNode:
+                    foreach (MarkupSwitchSection section in switchNode.Sections)
+                    {
+                        if (ContainsNestedSlot(section.Children)) return true;
+                    }
+                    break;
+            }
         }
+        return false;
     }
 
     private void EmitAppIcon(MarkupElement element, int indent)

@@ -229,9 +229,9 @@ public sealed class ComponentBuildTests : IDisposable
         Assert.StartsWith("// AUTO-GENERATED", badgeJs);
         Assert.Contains("require(\"../../runtime/awa2wx-runtime.js\")", badgeJs);
         Assert.Contains("require(\"../../generated/csharp.js\")", badgeJs);
-        Assert.Contains("Component(__rt.createComponent(new __types[\"Demo.Components.StatBadge\"]()))", badgeJs);
+        Assert.Contains("Component(__rt.createComponent(() => new __types[\"Demo.Components.StatBadge\"]()))", badgeJs);
         string chipJs = File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "components", "chip", "chip.js"));
-        Assert.Contains("Component(__rt.createComponent(new __types[\"Demo.Components.Chip\"]()))", chipJs);
+        Assert.Contains("Component(__rt.createComponent(() => new __types[\"Demo.Components.Chip\"]()))", chipJs);
 
         string badgeJson = File.ReadAllText(Path.Combine(result.MiniProgramDirectory, "components", "stat-badge", "stat-badge.json"));
         using (JsonDocument doc = JsonDocument.Parse(badgeJson))
@@ -357,7 +357,7 @@ public sealed class ComponentBuildTests : IDisposable
             assert.strictEqual(inst.data.Text, 'Pear:7');
             assert.strictEqual(inst.data[tplKey], 'hot');
 
-            compConfig.methods.OnBadgeInput({ detail: { value: 'zzz' } });
+            compConfig.methods.OnBadgeInput.call(inst, { detail: { value: 'zzz' } });
             assert.strictEqual(inst.data.LabelEcho, 'zzz', 'InputEvent param adaptation inside component');
 
             inst.Tap({});
@@ -519,7 +519,7 @@ public sealed class ComponentBuildTests : IDisposable
             assert.strictEqual(inst.data.Log, 'LSM', 'ready maps OnMount once');
             compConfig.lifetimes.ready.call(inst);
             assert.strictEqual(inst.data.Log, 'LSM', 'OnMount does not repeat');
-            compConfig.methods.Forward({ detail: 'Hi' });
+            compConfig.methods.Forward.call(inst, { detail: 'Hi' });
             assert.deepStrictEqual(events[0], ['ping', 'Hi']);
             assert.strictEqual(page.data.Picked, 'Hi');
             compConfig.lifetimes.detached.call(inst);
@@ -538,7 +538,7 @@ public sealed class ComponentBuildTests : IDisposable
             Object.assign(inner, compConfig.methods);
             compConfig.lifetimes.attached.call(inner);
             compConfig.lifetimes.ready.call(inner);
-            inner.Ping({});
+            inner.Ping.call(inner, {});
             assert.deepStrictEqual(innerEvents[0], ['ping', 'Hi']);
             console.log('ok');
             """;
@@ -567,7 +567,7 @@ public sealed class ComponentBuildTests : IDisposable
         string root = result.MiniProgramDirectory;
         Assert.Contains("Demo.Case.statbadge", result.CSharp!.TypeNames);
         string compJs = File.ReadAllText(Path.Combine(root, "components", "stat-badge", "stat-badge.js"));
-        Assert.Contains("Component(__rt.createComponent(new __types[\"Demo.Case.statbadge\"]()))", compJs);
+        Assert.Contains("Component(__rt.createComponent(() => new __types[\"Demo.Case.statbadge\"]()))", compJs);
         string pageJson = File.ReadAllText(Path.Combine(root, "pages", "home", "home.json"));
         Assert.Contains("\"stat-badge\": \"../../components/stat-badge/stat-badge\"", pageJson);
         string pageWxml = File.ReadAllText(Path.Combine(root, "pages", "home", "home.wxml"));
@@ -637,7 +637,7 @@ public sealed class ComponentBuildTests : IDisposable
         Assert.Contains("line 2", badProp.Message);
         Assert.Contains("Label, Count", badProp.Message);
 
-        // Parameterized component event lambdas are rejected with a clear line-mapped error.
+        // Parameterized component event lambdas whose event has no TriggerEvent payload are rejected with a clear line-mapped error.
         const string lambdaPage = """
             @namespace Demo
             <div>
@@ -661,7 +661,7 @@ public sealed class ComponentBuildTests : IDisposable
             ["components/StatBadge.awaui"] = badgeMarkup,
         });
         var lambda = Assert.Throws<CompileException>(() => Awa2WxCompiler.Build(project, BuildOutDir("err5")));
-        Assert.Contains("parameter 'e' is not supported", lambda.Message);
+        Assert.Contains("Cannot infer the event detail type", lambda.Message);
         Assert.Contains("pages/Home.awaui:3", lambda.Message);
 
         project = WritePageCase("<div>\n  <StatBadge Label=\"x\" @onpick=\"1 + 2\" />\n</div>");

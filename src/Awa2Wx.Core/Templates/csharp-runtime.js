@@ -1372,21 +1372,56 @@
   // Builds a WeChat Component({...}) configuration for a transpiled C# component class.
   // Public settable members become mini-program properties (lowerCamelCase keys) mapped onto
   // the C# instance; public methods become event handlers; lifetimes map to AwAUI hooks.
-  function createComponent(component, options) {
-    var cls = component.constructor;
+  // `source` is either a factory `() => new CSharpClass()` (one isolated C# instance per
+  // WeChat component instance) or a component object (legacy shared-instance mode).
+  function createComponent(source, options) {
+    var isFactory = typeof source === 'function';
+    var seed = isFactory ? source() : source;
+    var cls = seed && seed.constructor;
     var propList = (cls && cls.__props) || [];
     var methods = (cls && cls.__methods) || {};
     var bindings = (cls && cls.__bindings) || {};
-    var hostInstance = null;
+    var sharedState = null;
+    var anonState = null;
+    var hostStates = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+    var hostStateList = [];
 
-    component.triggerEvent = function (name, detail) {
-      if (hostInstance && typeof hostInstance.triggerEvent === 'function') {
-        return hostInstance.triggerEvent(name, detail);
+    function createState(host) {
+      var comp = isFactory ? source() : seed;
+      var st = { host: host || null, component: comp, awaMounted: false };
+      comp.triggerEvent = function (name, detail) {
+        var target = st.host;
+        if (target && typeof target.triggerEvent === 'function') {
+          return target.triggerEvent(name, detail);
+        }
+        return undefined;
+      };
+      return st;
+    }
+
+    if (!isFactory) sharedState = createState(null);
+
+    function stateFor(host) {
+      if (!isFactory) {
+        if (host) sharedState.host = host;
+        return sharedState;
       }
-      return undefined;
-    };
-    function setHost(host) {
-      if (host) hostInstance = host;
+      if (!host || typeof host !== 'object') {
+        if (!anonState) anonState = createState(null);
+        return anonState;
+      }
+      var found = hostStates ? hostStates.get(host) : null;
+      if (!found) {
+        for (var i = 0; i < hostStateList.length; i++) {
+          if (hostStateList[i].host === host) { found = hostStateList[i]; break; }
+        }
+      }
+      if (!found) {
+        found = createState(host);
+        if (hostStates) hostStates.set(host, found);
+        else hostStateList.push(found);
+      }
+      return found;
     }
 
     var config = {};
@@ -1398,50 +1433,56 @@
         value: undefined,
         observer: function (newVal) {
           if (newVal !== undefined && newVal !== null) {
-            component[prop.name] = adaptPropValue(newVal, prop.type);
-            var host = this && typeof this.setData === 'function' ? this : hostInstance;
-            if (host) syncPage(host, component);
+            var host = this && typeof this.setData === 'function' ? this : null;
+            var st = stateFor(host || this);
+            st.component[prop.name] = adaptPropValue(newVal, prop.type);
+            var target = host || (isFactory ? null : st.host);
+            if (target) syncPage(target, st.component);
           }
         }
       };
     });
-    config.data = toViewData(component);
+    config.data = toViewData(seed);
 
     function resolveHost(candidate) {
       if (candidate && typeof candidate.setData === 'function') return candidate;
-      return hostInstance || candidate;
+      if (!isFactory) return sharedState.host || candidate;
+      return candidate;
     }
 
-    function makeHandler(name, params) {
+    function makeHandler(name) {
       return function (e) {
         var host = resolveHost(this);
-        setHost(host);
-        var fn = component[name];
+        var st = stateFor(host);
+        if (host) st.host = host;
+        var comp = st.component;
+        var fn = comp[name];
         if (typeof fn !== 'function') return undefined;
+        var params = methods[name] !== undefined ? methods[name] : bindings[name];
         var args = adaptEventArgs(e, params || []);
-        return invokeComponent(host, component, fn, args);
+        return invokeComponent(host, comp, fn, args);
       };
     }
 
     config.methods = {};
     Object.keys(methods).forEach(function (name) {
       if (isComponentLifecycle(name)) return;
-      config.methods[name] = makeHandler(name, methods[name]);
+      config.methods[name] = makeHandler(name);
     });
     Object.keys(bindings).forEach(function (name) {
       if (isComponentLifecycle(name)) return;
-      config.methods[name] = makeHandler(name, bindings[name]);
+      config.methods[name] = makeHandler(name);
     });
     config.methods.__event = function (e) {
       var host = resolveHost(this);
-      setHost(host);
-      return dispatchDatasetEvent(host, component, methods, bindings, e);
+      var st = stateFor(host);
+      if (host) st.host = host;
+      return dispatchDatasetEvent(host, st.component, methods, bindings, e);
     };
 
-    var awaMounted = false;
-
-    function applyInitialProps(host) {
+    function applyInitialProps(host, st) {
       if (!host || !host.properties || typeof host.properties !== 'object') return;
+      var comp = st.component;
       var props = host.properties;
       propList.forEach(function (prop) {
         var key = lowerFirst(prop.name);
@@ -1449,50 +1490,58 @@
         if (Object.prototype.hasOwnProperty.call(props, key)) value = props[key];
         else if (Object.prototype.hasOwnProperty.call(props, prop.name)) value = props[prop.name];
         if (value !== undefined && value !== null) {
-          component[prop.name] = adaptPropValue(value, prop.type);
+          comp[prop.name] = adaptPropValue(value, prop.type);
         }
       });
     }
 
     config.lifetimes = {};
     config.lifetimes.attached = function () {
-      setHost(this);
-      component.__sync = function () { syncPage(hostInstance, component); };
-      applyInitialProps(this);
+      var host = this;
+      var st = stateFor(host);
+      st.host = host;
+      var comp = st.component;
+      comp.__sync = function () { syncPage(host, comp); };
+      applyInitialProps(host, st);
       var results = [];
-      var load = findLifecycle(component, 'OnLoad', 'onLoad');
-      if (load) results.push(invokeComponent(this, component, load, [{}]));
-      var show = findLifecycle(component, 'OnShow', 'onShow');
-      if (show) results.push(invokeComponent(this, component, show, [{}]));
+      var load = findLifecycle(comp, 'OnLoad', 'onLoad');
+      if (load) results.push(invokeComponent(host, comp, load, [{}]));
+      var show = findLifecycle(comp, 'OnShow', 'onShow');
+      if (show) results.push(invokeComponent(host, comp, show, [{}]));
       if (results.length === 0) {
-        syncPage(this, component);
+        syncPage(host, comp);
         return undefined;
       }
       return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));
     };
     config.lifetimes.ready = function () {
-      setHost(this);
+      var host = this;
+      var st = stateFor(host);
+      st.host = host;
+      var comp = st.component;
       var results = [];
-      if (!awaMounted && typeof component.OnMount === 'function') {
-        awaMounted = true;
-        results.push(invokeComponent(this, component, component.OnMount, []));
+      if (!st.awaMounted && typeof comp.OnMount === 'function') {
+        st.awaMounted = true;
+        results.push(invokeComponent(host, comp, comp.OnMount, []));
       }
-      var ready = findLifecycle(component, 'OnReady', 'onReady');
-      if (ready) results.push(invokeComponent(this, component, ready, []));
+      var ready = findLifecycle(comp, 'OnReady', 'onReady');
+      if (ready) results.push(invokeComponent(host, comp, ready, []));
       if (results.length === 0) {
-        syncPage(this, component);
+        syncPage(host, comp);
         return undefined;
       }
       return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));
     };
     config.lifetimes.detached = function () {
-      setHost(this);
+      var host = this;
+      var st = stateFor(host);
+      var comp = st.component;
       var results = [];
-      var unload = findLifecycle(component, 'OnUnload', 'onUnload');
-      if (unload) results.push(invokeComponent(this, component, unload, []));
-      if (typeof component.OnUnmount === 'function') results.push(invokeComponent(this, component, component.OnUnmount, []));
+      var unload = findLifecycle(comp, 'OnUnload', 'onUnload');
+      if (unload) results.push(invokeComponent(host, comp, unload, []));
+      if (typeof comp.OnUnmount === 'function') results.push(invokeComponent(host, comp, comp.OnUnmount, []));
       if (results.length === 0) {
-        syncPage(this, component);
+        syncPage(host, comp);
         return undefined;
       }
       return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));

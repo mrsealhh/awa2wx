@@ -1,6 +1,6 @@
 <div class="root">
     <div class="hero">
-        <text class="eyebrow">awa2wx v0.7 · 自定义组件 M2</text>
+        <text class="eyebrow">awa2wx v0.10 · 自定义组件 M3</text>
         <div class="title">@Summary</div>
         <text class="summary">Picked: @Picked · Refreshes: @Refreshes</text>
     </div>
@@ -9,13 +9,14 @@
         <StatBadge Label="Apple" Count="@Apples" @onpick="() => OnPick('stat')">
             <text class="badge-note">slot child · @Picked</text>
         </StatBadge>
-        <StatBadge Label="Pear" Count="5" @onpick="OnPick" />
+        <StatBadge Label="Pear" Count="5" @onpick="(e) => OnPick(e)" />
     </div>
 
     <div class="row">
         <FilterChip Label="All" Selected="true" @onselect="OnChip" />
         <FilterChip Label="Fresh" Selected="false" @onselect="OnChip" />
         <FilterChip Label="Refresh" Selected="false" @onselect="() => _ = RefreshAsync()" />
+        <FilterChip Label="Refresh2" Selected="false" @onselect="async () => { await Task.Delay(1); await RefreshAsync(); }" />
     </div>
 
     <div class="btn btn-primary" @onclick="Increment">

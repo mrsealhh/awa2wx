@@ -264,7 +264,7 @@ public sealed class ComponentM2Tests : IDisposable
         }), BuildOutDir("err-slotattr")));
         Assert.Contains("Unsupported <slot> attribute 'extra'", badAttr.Message);
 
-        string fallbackSlot = "@namespace Demo.Components\n<div class=\"card\"><slot>fallback</slot></div>\n@code { }\n";
+        string fallbackSlot = "@namespace Demo.Components\n<div class=\"card\"><slot>fallback <slot></slot></slot></div>\n@code { }\n";
         var fallback = Assert.Throws<CompileException>(() => Awa2WxCompiler.Build(WriteProject(new Dictionary<string, string>
         {
             ["awa2wx.json"] = config,
@@ -272,7 +272,7 @@ public sealed class ComponentM2Tests : IDisposable
             ["pages/Home.awaui"] = "<div><StatBadge /></div>",
             ["components/StatBadge.awaui"] = fallbackSlot,
         }), BuildOutDir("err-fallback")));
-        Assert.Contains("fallback content is not supported", fallback.Message);
+        Assert.Contains("Nested <slot> inside <slot> fallback content is not supported", fallback.Message);
 
         string dynamicSlotName = "@namespace Demo.Components\n<div class=\"card\"><slot name=\"@Name\"></slot></div>\n@code { }\n";
         var dynName = Assert.Throws<CompileException>(() => Awa2WxCompiler.Build(WriteProject(new Dictionary<string, string>
@@ -481,17 +481,18 @@ public sealed class ComponentM2Tests : IDisposable
         Assert.Contains("pages/Home.awaui:2", nonPartial);
 
         string paramLambda = BuildError(
-            "namespace Demo;\npublic partial class Home { public void OnPick(string s) { } }\n",
-            "<div>\n  <StatBadge Label=\"x\" @onpick=\"(e) => OnPick(e.detail)\" />\n</div>",
+            "namespace Demo;\npublic partial class Home { public void OnPick(int n) { } }\n",
+            "<div>\n  <StatBadge Label=\"x\" @onpick=\"(int e) => OnPick(e)\" />\n</div>",
             "err-param");
-        Assert.Contains("parameter 'e' is not supported", paramLambda);
+        Assert.Contains("does not match the inferred detail type 'string'", paramLambda);
         Assert.Contains("pages/Home.awaui:2", paramLambda);
 
-        string asyncLambda = BuildError(
-            "namespace Demo;\npublic partial class Home { public void OnPick(string s) { } }\n",
-            "<div>\n  <StatBadge Label=\"x\" @onpick=\"async () => await System.Threading.Tasks.Task.Delay(1)\" />\n</div>",
-            "err-async");
-        Assert.Contains("Async component event lambdas are not supported", asyncLambda);
+        string unknownEventParam = BuildError(
+            "namespace Demo;\npublic partial class Home { public void OnPick(object s) { } }\n",
+            "<div>\n  <StatBadge Label=\"x\" @onmystery=\"(e) => OnPick(e)\" />\n</div>",
+            "err-unknown-event");
+        Assert.Contains("Cannot infer the event detail type", unknownEventParam);
+        Assert.Contains("pages/Home.awaui:2", unknownEventParam);
 
         string loopCapture = BuildError(
             "namespace Demo;\nusing System.Collections.Generic;\npublic partial class Home { public List<string> Items { get; set; } = new List<string>(); public void OnPick(string s) { } }\n",

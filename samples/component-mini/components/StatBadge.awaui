@@ -4,18 +4,21 @@
     <text class="stat-label">@Label</text>
     <text class="stat-count">@Count</text>
     <text class="stat-text">@Text</text>
-    <slot></slot>
+    <slot><text class="stat-empty">暂无备注</text></slot>
     <text class="stat-hint">@(Count >= 5 ? "热门" : "普通")</text>
+    <text class="stat-taps">@Taps</text>
 </div>
 
 @code {
     public string Label { get; set; } = string.Empty;
     public int Count { get; set; }
+    public int Taps { get; private set; }
     public string BadgeClass => Count >= 5 ? "stat-badge-hot" : "stat-badge-calm";
     public string Text => Label + " × " + Count;
 
     void Tap()
     {
+        Taps = Taps + 1;
         TriggerEvent("pick", Label);
     }
 }

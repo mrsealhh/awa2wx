@@ -1,5 +1,18 @@
 # 路线图
 
+## v0.10.0 — 自定义组件 M3（当前切片，基于 v0.9.0）
+
+主题：让自定义组件在真实小程序里具备独立实例状态、可用的异步/带参数事件 lambda、slot fallback 与动态 class 样式保留。
+
+### 自定义组件 M3
+- [x] **真实小程序每实例 C# 状态隔离**：组件 JS 改为 `Component(__rt.createComponent(() => new __types["Ns.Component"]()))`；`createComponent` 接受工厂函数并按微信组件实例 `this`（`WeakMap`/列表映射）懒创建独立 C# 对象（props/data/observer/事件方法/`OnMount` 一次性标记/`triggerEvent` 全部按实例隔离）；仍兼容旧的 `createComponent(componentObject)` 共享对象形式
+- [x] **`async` 组件事件 lambda**：支持 `async () => { await ...; ... }`、`async () => await ...`、`async () => Method()`（表达式体按语句包装）与无 await 的 async 块；生成 `async Task __evt_cN()` 包装并返回 Promise；`() => { await ...; }` 与既有零参/`Task` lambda 行为保持
+- [x] **带参数组件事件 lambda + detail 类型推断**：`(e) => Handler(e)`、`e => ...`、`(e) => { ... }`、`async (e) => { ... }`、`(e) => _ = TaskCall(e)`；`ComponentEventDetailResolver` 扫描子组件 C# 类 `TriggerEvent("event", payload)` 调用并用 Roslyn 解析 payload 类型（string/数值/bool/char/object/枚举/源码 class/struct/record；无 payload 事件推断为 `object`），生成带类型参数的 `__evt_cN(type e)` 包装并在 `__bindings` 写入参数类型元数据；未知事件/动态事件名/多类型冲突/无 payload 混用/不支持类型/显式类型不匹配均带 `.awaui:行号` 报错
+- [x] **slot fallback content**：组件 `<slot>fallback</slot>` / `<slot name="x">fallback</slot>` 允许子标记（走模板 lowering 与组件作用域、class 参与 WXSS 抽取），WXML 输出 `<slot>fallback</slot>`；禁止 fallback 内嵌套 `<slot>`；浏览器预览 shim 在父级未传对应 slot 时渲染 fallback（真实微信 WXML 对 `<slot>` 子节点是否作 fallback 取决于基础库，已文档化说明）
+- [x] **组件 CSS 动态 class 字面量保留**：组件 WXSS 抽取前扫描组件 C# 类（`@code` 合成源/外部组件类）字符串字面量 token 加入 `UsedClasses`，保留 `.stat-badge-hot`/`.stat-badge-calm`/`.chip-on`/`.chip-off` 等运行期 class 规则（启发式，已文档化）
+- [x] **测试/示例/文档**：`tests/Awa2Wx.Tests/ComponentM3Tests.cs`（6 个用例：双实例独立状态 Node 验证、async lambda、参数化 lambda 推断与类型适配、错误与行号、slot fallback WXML+预览、动态 class CSS）；`samples/component-mini` 升级（两 StatBadge 独立 Taps 状态、参数化/异步块 lambda、slot fallback、动态 class 断言、Node+预览 smoke）；`docs/components.md`/`supported-subset.md`/`roadmap.md`/README/AGENTS 刷新
+- [ ] 仍未做：捕获 `@foreach` 变量的组件事件 lambda（保持明确报错）、多参数组件事件 lambda、`ref/out` 属性与活对象 prop、外部 JS `Component` behavior、真机/DevTools 多实例与 slot fallback 验证
+
 ## v0.9.0 — 语言语法 + comparer/BCL 对齐 + 平台能力适配（当前版本）
 
 主题：补齐 AwaLens.Core 等真实业务代码依赖的 C# 语法与 BCL 缺口，并保持不支持项显式报错。
@@ -73,7 +86,7 @@
 - [x] **有状态浏览器预览**：预览打包组件 WXML/JS/WXSS（`__AWUI_COMPONENT_DEFS`、组件 modules、`__previewRequireFresh`）；`wxml-shim.js` 实现 `Component()` 实例表（按节点路径持久化）、props observer、生命周期、内部事件、`triggerEvent` 派发、slot/命名 slot、嵌套组件、移除 detach；无预览定义时保留占位回退
 - [x] **外部组件 `csharpTemplates`**：`ComponentConfig.CSharpTemplates` 支持为无 `@code` 的外部 partial 组件类开启模板 lowering
 - [x] **示例/测试/文档**：`samples/component-mini`（slot child + `() => OnPick('stat')` + async lambda + 预览 smoke）、`tests/Awa2Wx.Tests/ComponentM2Tests.cs`（7 个用例）、`docs/components.md`/`supported-subset.md`/`roadmap.md` 刷新
-- [ ] 组件 M2 后续：带参/async lambda、slot fallback content、ref/out 属性与活对象 prop、组件 CSS 动态 class 自动推导、真实小程序多实例独立状态（模块级 C# 实例隔离）、真实 DevTools/真机验证
+- [x] 组件 M2 后续中的带参/async lambda、slot fallback content、组件 CSS 动态 class 推导、真实小程序多实例独立状态已在 v0.10 组件 M3 完成；ref/out 属性、活对象 prop、真实 DevTools/真机验证仍待后续
 
 ## v0.6.0 — 导入、`@code`/模板表达式、BCL、Chart、自定义组件
 

@@ -185,6 +185,45 @@ public sealed class AwauiParser
         return -1;
     }
 
+    /// <summary>Skips a shorthand template expression such as <c>@PickerClass("col")</c> or <c>@Foo.Bar('x')</c>.</summary>
+    private static int SkipShorthandExpression(string source, int identifierStart, string attrName, string tag, int line)
+    {
+        int j = identifierStart;
+        ConsumeIdentifier(source, ref j);
+        while (j < source.Length)
+        {
+            if (source[j] == '.' && j + 1 < source.Length && (char.IsLetter(source[j + 1]) || source[j + 1] == '_'))
+            {
+                j++;
+                ConsumeIdentifier(source, ref j);
+                continue;
+            }
+            if (source[j] == '?' && j + 2 < source.Length && source[j + 1] == '.' && (char.IsLetter(source[j + 2]) || source[j + 2] == '_'))
+            {
+                j += 2;
+                ConsumeIdentifier(source, ref j);
+                continue;
+            }
+            if (source[j] == '(')
+            {
+                int closeParen = FindMatchingParenSimple(source, j);
+                if (closeParen < 0)
+                {
+                    throw new CompileException($"Unterminated method call in template expression in attribute {attrName} on <{tag}> (line {line}).");
+                }
+                j = closeParen + 1;
+                continue;
+            }
+            break;
+        }
+        return j;
+    }
+
+    private static void ConsumeIdentifier(string source, ref int index)
+    {
+        while (index < source.Length && (char.IsLetterOrDigit(source[index]) || source[index] == '_')) index++;
+    }
+
     private static int FindMatchingParenSimple(string source, int openIndex)
     {
         int depth = 0;
@@ -538,6 +577,12 @@ public sealed class AwauiParser
                             throw new CompileException($"Unterminated '@(' expression in attribute {attrName} on <{tag}> (line {line}).");
                         }
                         _pos = closeParen + 1;
+                        continue;
+                    }
+                    // Shorthand @Identifier / @Identifier(...) calls can also contain C# string literals using the attribute quote.
+                    if (_source[_pos] == '@' && _pos + 1 < _source.Length && (char.IsLetter(_source[_pos + 1]) || _source[_pos + 1] == '_'))
+                    {
+                        _pos = SkipShorthandExpression(_source, _pos + 1, attrName, tag, line);
                         continue;
                     }
                     _pos++;

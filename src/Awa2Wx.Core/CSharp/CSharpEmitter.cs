@@ -23,6 +23,8 @@ internal sealed class CSharpEmitter
     private string? _bindingReceiver;
     private int _tempCounter;
     private readonly HashSet<DeclarationExpressionSyntax> _hoistedOutNodes = new();
+    // Synthetic expression nodes (e.g. omitted optional arguments) mapped to pre-rendered JS.
+    private readonly Dictionary<SyntaxNode, string> _syntheticExprs = new(ReferenceEqualityComparer.Instance);
 
     public CSharpEmitter(TranspileContext ctx, List<CSharpTypeMetadata> metadata)
     {
@@ -395,6 +397,11 @@ internal sealed class CSharpEmitter
         List<INamedTypeSymbol> baseChain = GetBaseChain(type);
         INamedTypeSymbol? baseType = type.BaseType != null && _ctx.SourceTypes.Contains(type.BaseType, SymbolEqualityComparer.Default) ? type.BaseType : null;
         string? baseJs = baseType != null ? _ctx.JsName(baseType) : null;
+        if (baseJs == null && type.BaseType != null && IsExceptionType(type.BaseType))
+        {
+            // User-defined exception classes extend the JS Error base so throw/catch works naturally.
+            baseJs = "Error";
+        }
 
         var declarations = type.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<TypeDeclarationSyntax>().ToList();
         if (declarations.Count == 0) throw new CompileException($"Cannot find syntax for type '{type.Name}'.");
@@ -571,7 +578,8 @@ internal sealed class CSharpEmitter
             if (initializer.Kind() == SyntaxKind.BaseConstructorInitializer)
             {
                 if (baseJs == null) throw Unsupported(initializer, "base(...) constructor initializer requires a base class defined in the compiled C# sources.");
-                Line($"super({EmitArguments(initializer.ArgumentList)});");
+                string baseArgs = EmitArguments(initializer.ArgumentList, model.GetSymbolInfo(initializer).Symbol as IMethodSymbol, initializer);
+                Line($"super({baseArgs});");
             }
             else
             {
@@ -1069,6 +1077,7 @@ internal sealed class CSharpEmitter
 
     private string EmitExpression(ExpressionSyntax expr)
     {
+        if (_syntheticExprs.TryGetValue(expr, out string? synthetic)) return synthetic;
         switch (expr)
         {
             case ParenthesizedExpressionSyntax paren:
@@ -1112,7 +1121,7 @@ internal sealed class CSharpEmitter
             case ParenthesizedLambdaExpressionSyntax parenLambda:
                 return EmitLambda(parenLambda);
             case ObjectCreationExpressionSyntax created:
-                return EmitObjectCreation(created.Type, created.ArgumentList, created.Initializer);
+                return EmitObjectCreation(created.Type, created.ArgumentList, created.Initializer, created);
             case ImplicitObjectCreationExpressionSyntax implicitCreated:
                 return EmitObjectCreation(null, implicitCreated.ArgumentList, implicitCreated.Initializer, implicitCreated);
             case ArrayCreationExpressionSyntax array:
@@ -1139,11 +1148,14 @@ internal sealed class CSharpEmitter
             case SizeOfExpressionSyntax:
                 throw Unsupported(expr, "sizeof is not supported yet.");
             case RangeExpressionSyntax:
-                throw Unsupported(expr, "Range expressions (..) are not supported yet.");
+                throw Unsupported(expr, "Range expressions (..) are only supported as element access bounds (e.g. items[1..^1]).");
+            case CollectionExpressionSyntax collection:
+                return EmitCollectionExpression(collection);
             case WithExpressionSyntax withExpr:
                 return EmitWithExpression(withExpr);
-            case ThrowExpressionSyntax:
-                throw Unsupported(expr, "throw expressions are not supported yet.");
+            case ThrowExpressionSyntax throwExpr:
+                // Expression-position throw: evaluate in an immediately-invoked arrow.
+                return $"(() => {{ throw {EmitExpression(throwExpr.Expression)}; }})()";
             case DeclarationExpressionSyntax:
                 throw Unsupported(expr, "out var declarations are only supported as arguments to the supported TryParse/TryGetValue calls.");
             case RefExpressionSyntax:
@@ -1396,6 +1408,10 @@ internal sealed class CSharpEmitter
         if (full == "System.Guid" && name == "Empty") return "__cs.Guid.Empty";
         if (full == "System.Text.Encoding" && name == "UTF8") return "__cs.Encoding.UTF8";
         if (full == "System.Text.Json.JsonNamingPolicy" && name == "CamelCase") return "\"camel\"";
+        if (full == "System.StringComparer" && name is "Ordinal" or "OrdinalIgnoreCase" or "InvariantCulture" or "InvariantCultureIgnoreCase" or "CurrentCulture" or "CurrentCultureIgnoreCase")
+        {
+            return "__cs.StringComparer." + name;
+        }
         return null;
     }
 
@@ -1426,9 +1442,77 @@ internal sealed class CSharpEmitter
             throw Unsupported(element, "Multi-dimensional indexers are not supported yet.");
         }
         ArgumentSyntax arg = element.ArgumentList.Arguments[0];
-        if (arg.NameColon != null) throw Unsupported(arg, "Named arguments are not supported yet.");
+        if (arg.NameColon != null) throw Unsupported(arg, "Named arguments are not supported for indexers.");
         string receiver = EmitExpression(element.Expression);
-        return $"__cs.get({receiver}, {EmitExpression(arg.Expression)})";
+        ExpressionSyntax indexExpr = arg.Expression;
+        if (indexExpr is PrefixUnaryExpressionSyntax prefix && prefix.IsKind(SyntaxKind.IndexExpression))
+        {
+            ITypeSymbol? recvType = _ctx.Model(element.Expression).GetTypeInfo(element.Expression).Type;
+            EnsureIndexableRangeReceiver(recvType, element, "Index-from-end (^)");
+            return $"__cs.atIndex({receiver}, {EmitExpression(prefix.Operand)})";
+        }
+        if (indexExpr is RangeExpressionSyntax range)
+        {
+            return EmitRangeElementAccess(element, range, receiver);
+        }
+        return $"__cs.get({receiver}, {EmitExpression(indexExpr)})";
+    }
+
+    private static void EnsureIndexableRangeReceiver(ITypeSymbol? type, SyntaxNode node, string feature)
+    {
+        if (type == null) return;
+        if (type is IArrayTypeSymbol) return;
+        if (type.SpecialType == SpecialType.System_String) return;
+        if (type.Name is "List" or "IList" or "IReadOnlyList" or "ICollection" or "IReadOnlyCollection" or "IEnumerable")
+        {
+            return;
+        }
+        throw new CompileException($"{feature} is not supported for receiver type '{type.ToDisplayString()}' at {Where(node)}.");
+    }
+
+    private string EmitRangeElementAccess(ElementAccessExpressionSyntax element, RangeExpressionSyntax range, string receiver)
+    {
+        ITypeSymbol? recvType = _ctx.Model(element.Expression).GetTypeInfo(element.Expression).Type;
+        if (recvType != null)
+        {
+            bool supported = recvType is IArrayTypeSymbol
+                || recvType.SpecialType == SpecialType.System_String
+                || (recvType is INamedTypeSymbol recvNamed
+                    && (recvNamed.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.List<T>" || recvNamed.Name == "List"));
+            if (!supported)
+            {
+                throw new CompileException($"Range indexer (a[start..end]) is not supported for receiver type '{recvType.ToDisplayString()}' at {Where(element)}. Supported: arrays, string, List<T>.");
+            }
+        }
+        string startJs = "0";
+        string startFromEnd = "false";
+        if (range.LeftOperand != null)
+        {
+            if (range.LeftOperand is PrefixUnaryExpressionSyntax lp && lp.IsKind(SyntaxKind.IndexExpression))
+            {
+                startJs = EmitExpression(lp.Operand);
+                startFromEnd = "true";
+            }
+            else
+            {
+                startJs = EmitExpression(range.LeftOperand);
+            }
+        }
+        string endJs = "undefined";
+        string endFromEnd = "false";
+        if (range.RightOperand != null)
+        {
+            if (range.RightOperand is PrefixUnaryExpressionSyntax rp && rp.IsKind(SyntaxKind.IndexExpression))
+            {
+                endJs = EmitExpression(rp.Operand);
+                endFromEnd = "true";
+            }
+            else
+            {
+                endJs = EmitExpression(range.RightOperand);
+            }
+        }
+        return $"__cs.rangeSlice({receiver}, {startJs}, {startFromEnd}, {endJs}, {endFromEnd})";
     }
 
     private static readonly HashSet<string> SupportedConvertMethods = new(StringComparer.Ordinal)
@@ -1529,8 +1613,6 @@ internal sealed class CSharpEmitter
             if (constant.HasValue) return JsonSerializer.Serialize(constant.Value as string ?? string.Empty);
             return JsonSerializer.Serialize(invocation.ArgumentList.Arguments.FirstOrDefault()?.ToString() ?? string.Empty);
         }
-        if (invocation.ArgumentList.Arguments.Any(a => a.NameColon != null)) throw Unsupported(invocation, "Named arguments are not supported yet.");
-
         IMethodSymbol? method = model.GetSymbolInfo(invocation).Symbol as IMethodSymbol;
         if (method == null)
         {
@@ -1542,7 +1624,7 @@ internal sealed class CSharpEmitter
         }
 
         ITypeSymbol? containing = method.ContainingType;
-        List<ExpressionSyntax> args = SplitArguments(invocation.ArgumentList);
+        List<ExpressionSyntax> args = OrderArguments(invocation.ArgumentList, method, invocation);
         string? argsTextCache = null;
         string ArgsText()
         {
@@ -1589,6 +1671,10 @@ internal sealed class CSharpEmitter
         }
         if (containingFull == "System.Text.Json.JsonSerializer") return EmitJsonSerializerInvocation(invocation, method, args);
         if (containingFull == "System.Enum" && method.IsStatic) return EmitEnumStaticInvocation(invocation, method, args);
+        if (method.IsStatic && containingFull == "System.Array") return EmitArrayStatic(invocation, method, args);
+        if (method.IsStatic && containingFull == "System.Linq.Enumerable") return EmitEnumerableStatic(invocation, method, args);
+        if (method.IsStatic && containing?.SpecialType is SpecialType.System_Double or SpecialType.System_Single) return EmitFloatingStatic(invocation, method, args);
+        if (method.IsStatic && containing?.SpecialType == SpecialType.System_Char) return EmitCharStatic(invocation, method, args);
         if (method.IsGenericMethod && method.TypeArguments.Length > 0 && method.MethodKind != MethodKind.ReducedExtension)
         {
             // Explicit generic method calls are uncommon in the subset; keep a clear error.
@@ -1611,7 +1697,7 @@ internal sealed class CSharpEmitter
                 && invocation.Expression is MemberAccessExpressionSyntax collectionAccess)
             {
                 string receiver = EmitExpression(collectionAccess.Expression);
-                List<ExpressionSyntax> getArgs = SplitArguments(invocation.ArgumentList);
+                List<ExpressionSyntax> getArgs = OrderArguments(invocation.ArgumentList, method, invocation);
                 if (getArgs.Count == 0) throw Unsupported(invocation, "GetValueOrDefault requires a key.");
                 string defaultValue = getArgs.Count >= 2 ? EmitExpression(getArgs[1]) : DefaultForType(method.ReturnType);
                 return $"{receiver}.GetValueOrDefault({EmitExpression(getArgs[0])}, {defaultValue})";
@@ -1623,10 +1709,11 @@ internal sealed class CSharpEmitter
                     throw Unsupported(invocation, "Unexpected MemoryExtensions invocation form.");
                 }
                 string spanSource = EmitExpression(spanAccess.Expression);
-                List<ExpressionSyntax> spanArgs = SplitArguments(invocation.ArgumentList);
+                List<ExpressionSyntax> spanArgs = OrderArguments(invocation.ArgumentList, method, invocation);
                 if (method.Name == "Contains" && spanArgs.Count >= 1)
                 {
-                    return $"__cs.linq.contains({spanSource}, {EmitExpression(spanArgs[0])})";
+                    string spanCmp = spanArgs.Count >= 2 ? EmitExpression(spanArgs[1]) : "undefined";
+                    return $"__cs.linq.contains({spanSource}, {EmitExpression(spanArgs[0])}, {spanCmp})";
                 }
                 if (method.Name == "Reverse")
                 {
@@ -1651,6 +1738,18 @@ internal sealed class CSharpEmitter
                 if (method.Name is "IsNullOrEmpty" or "IsNullOrWhiteSpace" or "Join" or "Concat")
                 {
                     return $"__cs.String.{method.Name}({ArgsText()})";
+                }
+                if (method.Name == "Compare") return EmitStringCompare(invocation, method, args);
+                if (method.Name == "CompareOrdinal")
+                {
+                    if (args.Count != 2) throw new CompileException($"Unsupported overload 'string.CompareOrdinal' with {args.Count} arguments at line {GetLine(invocation)}; only (string, string) is supported.");
+                    return $"__cs.String.CompareOrdinal({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+                }
+                if (method.Name == "Equals")
+                {
+                    if (args.Count < 2) throw new CompileException($"Unsupported overload 'string.Equals' at line {GetLine(invocation)}.");
+                    string eqCmp = args.Count >= 3 ? ", " + EmitExpression(args[2]) : string.Empty;
+                    return $"__cs.String.Equals({EmitExpression(args[0])}, {EmitExpression(args[1])}{eqCmp})";
                 }
                 throw new CompileException($"Unsupported static string method 'string.{method.Name}' at line {GetLine(invocation)}.");
             }
@@ -1699,6 +1798,14 @@ internal sealed class CSharpEmitter
                 if (method.Name == "StartNew") return "__cs.Stopwatch.StartNew()";
                 throw new CompileException($"Unsupported BCL static member 'System.Diagnostics.Stopwatch.{method.Name}' at line {GetLine(invocation)}.");
             }
+            if (containingFull == "System.Uri")
+            {
+                if (method.Name is "EscapeDataString" or "UnescapeDataString" && args.Count == 1)
+                {
+                    return $"__cs.Uri.{method.Name}({EmitExpression(args[0])})";
+                }
+                throw new CompileException($"Unsupported BCL static member 'System.Uri.{method.Name}' at line {GetLine(invocation)}. Supported: EscapeDataString(string), UnescapeDataString(string).");
+            }
             if (containing != null && _ctx.IsSourceType(containing))
             {
                 return $"{_ctx.JsName((INamedTypeSymbol)containing)}.{JsNames.Identifier(method.Name)}({ArgsText()})";
@@ -1707,6 +1814,13 @@ internal sealed class CSharpEmitter
         }
 
         string? invokedReceiver = EmitInvocationReceiver(invocation);
+
+        // Primitive CompareTo (<, ==, > ordering) maps to runtime comparator.
+        if (method.Name == "CompareTo" && args.Count == 1 && invokedReceiver != null && containing != null
+            && (containing.SpecialType == SpecialType.System_Boolean || IsIntegral(containing) || IsFloating(containing)))
+        {
+            return $"__cs.compare({invokedReceiver}, {EmitExpression(args[0])})";
+        }
 
         // Enum ToString() -> enum member name (emitted enums are plain JS objects).
         if (method.Name == "ToString" && args.Count == 0 && invocation.Expression is MemberAccessExpressionSyntax enumAccess
@@ -1854,6 +1968,167 @@ internal sealed class CSharpEmitter
         return $"{target}({ArgsText()})";
     }
 
+    private string EmitArrayStatic(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        string A(int i) => EmitExpression(args[i]);
+        switch (method.Name)
+        {
+            case "Empty":
+                return "[]";
+            case "Sort":
+                if (args.Count == 1) return $"__cs.arraySort({A(0)})";
+                if (args.Count == 2)
+                {
+                    if (method.Parameters.Length >= 2 && method.Parameters[1].Type is IArrayTypeSymbol)
+                    {
+                        return $"__cs.arraySortPairs({A(0)}, {A(1)})";
+                    }
+                    return $"__cs.arraySort({A(0)}, {A(1)})";
+                }
+                if (args.Count == 3)
+                {
+                    if (method.Parameters.Length >= 2 && method.Parameters[1].Type is IArrayTypeSymbol)
+                    {
+                        return $"__cs.arraySortPairs({A(0)}, {A(1)}, {A(2)})";
+                    }
+                    return $"__cs.arraySortRange({A(0)}, {A(1)}, {A(2)})";
+                }
+                if (args.Count == 4)
+                {
+                    if (method.Parameters.Length >= 2 && method.Parameters[1].Type is IArrayTypeSymbol)
+                    {
+                        return $"__cs.arraySortPairsRange({A(0)}, {A(1)}, {A(2)}, {A(3)})";
+                    }
+                    return $"__cs.arraySortRange({A(0)}, {A(1)}, {A(2)}, {A(3)})";
+                }
+                throw new CompileException($"Unsupported overload 'System.Array.Sort' with {args.Count} arguments at line {GetLine(invocation)}.");
+            case "IndexOf":
+                if (args.Count < 2) throw new CompileException($"Unsupported overload 'System.Array.IndexOf' at line {GetLine(invocation)}.");
+                return args.Count switch
+                {
+                    2 => $"__cs.arrayIndexOf({A(0)}, {A(1)})",
+                    3 => $"__cs.arrayIndexOf({A(0)}, {A(1)}, {A(2)})",
+                    4 => $"__cs.arrayIndexOf({A(0)}, {A(1)}, {A(2)}, {A(3)})",
+                    _ => throw new CompileException($"Unsupported overload 'System.Array.IndexOf' with {args.Count} arguments at line {GetLine(invocation)}."),
+                };
+            case "Exists":
+                if (args.Count != 2) throw new CompileException($"Unsupported overload 'System.Array.Exists' at line {GetLine(invocation)}.");
+                return $"__cs.arrayExists({A(0)}, {A(1)})";
+            case "Find":
+                if (args.Count != 2) throw new CompileException($"Unsupported overload 'System.Array.Find' at line {GetLine(invocation)}.");
+                return $"__cs.linq.firstOrDefault({A(0)}, {A(1)})";
+            case "FindIndex":
+                if (args.Count != 2) throw new CompileException($"Unsupported overload 'System.Array.FindIndex' at line {GetLine(invocation)}.");
+                return $"__cs.arrayFindIndex({A(0)}, {A(1)})";
+            default:
+                throw new CompileException($"Unsupported BCL static member 'System.Array.{method.Name}' at line {GetLine(invocation)}.");
+        }
+    }
+
+    private string EmitEnumerableStatic(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        switch (method.Name)
+        {
+            case "Range":
+                if (args.Count != 2) throw new CompileException($"Unsupported overload 'System.Linq.Enumerable.Range' at line {GetLine(invocation)}.");
+                return $"__cs.linq.range({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+            case "Repeat":
+                if (args.Count != 2) throw new CompileException($"Unsupported overload 'System.Linq.Enumerable.Repeat' at line {GetLine(invocation)}.");
+                return $"__cs.linq.repeat({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+            case "Empty":
+                return "[]";
+            default:
+                throw new CompileException($"Unsupported BCL static member 'System.Linq.Enumerable.{method.Name}' at line {GetLine(invocation)}.");
+        }
+    }
+
+    private string EmitFloatingStatic(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        if (args.Count != 1)
+        {
+            throw new CompileException($"Unsupported overload '{method.ContainingType?.ToDisplayString()}.{method.Name}' at line {GetLine(invocation)}.");
+        }
+        string x = EmitExpression(args[0]);
+        return method.Name switch
+        {
+            "IsNaN" => $"Number.isNaN({x})",
+            "IsInfinity" => $"__cs.isInfinity({x})",
+            "IsPositiveInfinity" => $"({x} === Infinity)",
+            "IsNegativeInfinity" => $"({x} === -Infinity)",
+            "IsFinite" => $"Number.isFinite({x})",
+            "IsNegative" => $"({x} < 0)",
+            "IsPositive" => $"({x} > 0)",
+            _ => throw new CompileException($"Unsupported BCL static member '{method.ContainingType?.ToDisplayString()}.{method.Name}' at line {GetLine(invocation)}."),
+        };
+    }
+
+    private string EmitCharStatic(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        string Arg()
+        {
+            if (args.Count == 1) return EmitExpression(args[0]);
+            if (args.Count == 2)
+            {
+                // char.IsX(string, index) overload
+                ITypeSymbol? firstType = _ctx.Model(args[0]).GetTypeInfo(args[0]).Type;
+                if (firstType?.SpecialType == SpecialType.System_String)
+                {
+                    return $"__cs.get({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+                }
+                return EmitExpression(args[0]);
+            }
+            throw new CompileException($"Unsupported overload 'System.Char.{method.Name}' with {args.Count} arguments at line {GetLine(invocation)}.");
+        }
+        switch (method.Name)
+        {
+            case "IsAsciiDigit":
+            case "IsAsciiLetter":
+            case "IsAsciiLetterOrDigit":
+            case "IsAsciiHexDigit":
+            case "IsDigit":
+            case "IsLetter":
+            case "IsLetterOrDigit":
+            case "IsWhiteSpace":
+            case "IsUpper":
+            case "IsLower":
+            case "IsControl":
+            case "IsPunctuation":
+            case "IsSymbol":
+            case "IsNumber":
+            case "IsSeparator":
+            case "ToLowerInvariant":
+            case "ToUpperInvariant":
+                return $"__cs.char.{method.Name}({Arg()})";
+            case "ToLower":
+            case "ToUpper":
+                return $"__cs.char.{method.Name}({Arg()})";
+            default:
+                throw new CompileException($"Unsupported BCL static member 'System.Char.{method.Name}' at line {GetLine(invocation)}.");
+        }
+    }
+
+    private string EmitStringCompare(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        if (args.Count < 2)
+        {
+            throw new CompileException($"Unsupported overload 'string.Compare' at line {GetLine(invocation)}.");
+        }
+        string cmp = "4"; // Ordinal fallback
+        if (args.Count >= 3 && method.Parameters.Length >= 3)
+        {
+            ITypeSymbol? cmpType = method.Parameters[2].Type;
+            if (cmpType.SpecialType == SpecialType.System_Boolean)
+            {
+                cmp = EmitExpression(args[2]); // boolean ignoreCase supported by runtime
+            }
+            else if (cmpType.TypeKind == TypeKind.Enum)
+            {
+                cmp = EmitExpression(args[2]); // StringComparison numeric value
+            }
+        }
+        return $"__cs.String.Compare({EmitExpression(args[0])}, {EmitExpression(args[1])}, {cmp})";
+    }
+
     private string EmitDateTimeStatic(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
     {
         switch (method.Name)
@@ -1996,6 +2271,46 @@ internal sealed class CSharpEmitter
         }
     }
 
+    private ArgumentSyntax?[] BuildArgumentSlots(ArgumentListSyntax list, IMethodSymbol method, SyntaxNode context)
+    {
+        int n = method.Parameters.Length;
+        var slots = new ArgumentSyntax?[n];
+        int pos = 0;
+        foreach (ArgumentSyntax arg in list.Arguments)
+        {
+            int index;
+            if (arg.NameColon != null)
+            {
+                string name = arg.NameColon.Name.Identifier.ValueText;
+                index = -1;
+                for (int i = 0; i < n; i++)
+                {
+                    if (method.Parameters[i].Name == name) { index = i; break; }
+                }
+                if (index < 0)
+                {
+                    throw new CompileException($"Unknown named argument '{name}' for '{method.ContainingType?.Name}.{method.Name}' at {Where(arg)}.");
+                }
+            }
+            else
+            {
+                while (pos < n && slots[pos] != null) pos++;
+                if (pos >= n)
+                {
+                    throw new CompileException($"Too many arguments for '{method.ContainingType?.Name}.{method.Name}' at {Where(arg)}.");
+                }
+                index = pos;
+            }
+            if (slots[index] != null)
+            {
+                throw new CompileException($"Duplicate argument for parameter '{method.Parameters[index].Name}' at {Where(arg)}.");
+            }
+            slots[index] = arg;
+            if (arg.NameColon == null) pos = index + 1;
+        }
+        return slots;
+    }
+
     private string EmitRefOutInvocation(InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel model)
     {
         string owner = method.ContainingType?.ToDisplayString() ?? "?";
@@ -2006,26 +2321,66 @@ internal sealed class CSharpEmitter
                 throw new CompileException($"Unsupported ref/in argument for '{owner}.{method.Name}' at line {GetLine(invocation)}; only TryParse/TryGetValue out arguments are supported.");
             }
         }
+        ArgumentSyntax?[] slots = BuildArgumentSlots(invocation.ArgumentList, method, invocation);
         int outIndex = -1;
         for (int i = 0; i < method.Parameters.Length; i++)
         {
             if (method.Parameters[i].RefKind == RefKind.Out) { outIndex = i; break; }
         }
-        List<ArgumentSyntax> argNodes = invocation.ArgumentList.Arguments.ToList();
-        if (outIndex < 0 || outIndex >= argNodes.Count || !argNodes[outIndex].RefKindKeyword.IsKind(SyntaxKind.OutKeyword))
+        if (outIndex < 0 || outIndex >= slots.Length || slots[outIndex] == null || !slots[outIndex]!.RefKindKeyword.IsKind(SyntaxKind.OutKeyword))
         {
             throw new CompileException($"Unsupported out argument usage for '{owner}.{method.Name}' at line {GetLine(invocation)}.");
         }
-        (string setter, string defaultExpr) = BuildOutSlot(argNodes[outIndex].Expression, model, invocation, method);
-        string input;
-        if (outIndex == 0)
+        ArgumentSyntax outArg = slots[outIndex]!;
+        (string setter, string defaultExpr) = BuildOutSlot(outArg.Expression, model, invocation, method);
+
+        ArgumentSyntax? FindParam(params string[] names)
         {
-            if (argNodes.Count < 2) throw new CompileException($"Unsupported out argument usage for '{owner}.{method.Name}' at line {GetLine(invocation)}.");
-            input = EmitExpression(argNodes[1].Expression);
+            for (int i = 0; i < method.Parameters.Length && i < slots.Length; i++)
+            {
+                if (i == outIndex || slots[i] == null) continue;
+                foreach (string name in names)
+                {
+                    if (method.Parameters[i].Name == name) return slots[i];
+                }
+            }
+            return null;
         }
-        else
+        ArgumentSyntax? inputArg = FindParam("s", "value", "input", "text", "key", "propertyName", "name");
+        if (inputArg == null)
         {
-            input = EmitExpression(argNodes[0].Expression);
+            for (int i = 0; i < slots.Length; i++)
+            {
+                if (i == outIndex || slots[i] == null) continue;
+                ITypeSymbol? pt = method.Parameters[i].Type;
+                string fullType = pt.ToDisplayString();
+                if (fullType is "System.IFormatProvider" or "System.Globalization.NumberStyles" or "System.Globalization.DateTimeStyles" or "System.Globalization.CultureInfo") continue;
+                inputArg = slots[i];
+                break;
+            }
+        }
+        if (inputArg == null)
+        {
+            throw new CompileException($"Unsupported out argument usage for '{owner}.{method.Name}' at line {GetLine(invocation)}.");
+        }
+        string input = EmitExpression(inputArg.Expression);
+        string? FormatArg()
+        {
+            ArgumentSyntax? fa = FindParam("format", "formats");
+            return fa != null ? EmitExpression(fa.Expression) : null;
+        }
+        string StyleArg()
+        {
+            ArgumentSyntax? sa = FindParam("style");
+            if (sa == null)
+            {
+                for (int i = 0; i < method.Parameters.Length && i < slots.Length; i++)
+                {
+                    if (i == outIndex || slots[i] == null) continue;
+                    if (method.Parameters[i].Type.ToDisplayString() == "System.Globalization.NumberStyles") { sa = slots[i]; break; }
+                }
+            }
+            return sa != null ? EmitExpression(sa.Expression) : "0";
         }
 
         if (method.IsStatic && owner == "System.DateTime" && method.Name == "TryParse")
@@ -2034,11 +2389,8 @@ internal sealed class CSharpEmitter
         }
         if (method.IsStatic && owner == "System.DateTime" && method.Name == "TryParseExact")
         {
-            if (argNodes.Count < 3)
-            {
-                throw new CompileException($"Unsupported DateTime.TryParseExact overload at line {GetLine(invocation)}.");
-            }
-            string format = EmitExpression(argNodes[1].Expression);
+            string? format = FormatArg();
+            if (format == null) throw new CompileException($"Unsupported DateTime.TryParseExact overload at line {GetLine(invocation)}.");
             return $"__cs.DateTime.TryParseExact({input}, {format}, {setter}, {defaultExpr})";
         }
         if (method.IsStatic && owner == "System.DateTimeOffset" && method.Name == "TryParse")
@@ -2047,8 +2399,8 @@ internal sealed class CSharpEmitter
         }
         if (method.IsStatic && owner == "System.DateTimeOffset" && method.Name == "TryParseExact")
         {
-            if (argNodes.Count < 3) throw new CompileException($"Unsupported DateTimeOffset.TryParseExact overload at line {GetLine(invocation)}.");
-            string format = EmitExpression(argNodes[1].Expression);
+            string? format = FormatArg();
+            if (format == null) throw new CompileException($"Unsupported DateTimeOffset.TryParseExact overload at line {GetLine(invocation)}.");
             return $"__cs.DateTimeOffset.TryParseExact({input}, {format}, {setter}, {defaultExpr})";
         }
         if (method.IsStatic && owner == "System.DateOnly" && method.Name == "TryParse")
@@ -2057,8 +2409,8 @@ internal sealed class CSharpEmitter
         }
         if (method.IsStatic && owner == "System.DateOnly" && method.Name == "TryParseExact")
         {
-            if (argNodes.Count < 3) throw new CompileException($"Unsupported DateOnly.TryParseExact overload at line {GetLine(invocation)}.");
-            string format = EmitExpression(argNodes[1].Expression);
+            string? format = FormatArg();
+            if (format == null) throw new CompileException($"Unsupported DateOnly.TryParseExact overload at line {GetLine(invocation)}.");
             return $"__cs.DateOnly.TryParseExact({input}, {format}, {setter}, {defaultExpr})";
         }
         if (method.IsStatic && owner == "System.TimeOnly" && method.Name == "TryParse")
@@ -2071,8 +2423,8 @@ internal sealed class CSharpEmitter
         }
         if (method.IsStatic && owner == "System.TimeSpan" && method.Name == "TryParseExact")
         {
-            if (argNodes.Count < 3) throw new CompileException($"Unsupported TimeSpan.TryParseExact overload at line {GetLine(invocation)}.");
-            string format = EmitExpression(argNodes[1].Expression);
+            string? format = FormatArg();
+            if (format == null) throw new CompileException($"Unsupported TimeSpan.TryParseExact overload at line {GetLine(invocation)}.");
             return $"__cs.TimeSpan.TryParseExact({input}, {format}, {setter}, {defaultExpr})";
         }
         if (method.IsStatic && owner == "System.Guid" && method.Name == "TryParse")
@@ -2085,14 +2437,8 @@ internal sealed class CSharpEmitter
             {
                 throw new CompileException($"Unsupported Enum.TryParse target type at line {GetLine(invocation)}; only enums declared in the compiled sources are supported.");
             }
-            string ignoreCase = "false";
-            for (int i = 0; i < argNodes.Count; i++)
-            {
-                if (i == outIndex || i == 0) continue;
-                if (argNodes[i].RefKindKeyword != default) continue;
-                ignoreCase = EmitExpression(argNodes[i].Expression);
-                break;
-            }
+            ArgumentSyntax? ignoreArg = FindParam("ignoreCase");
+            string ignoreCase = ignoreArg != null && ignoreArg != inputArg ? EmitExpression(ignoreArg.Expression) : "false";
             return $"__cs.enumTryParse({_ctx.JsName(enumType)}, {input}, {ignoreCase}, {setter}, {defaultExpr})";
         }
         if (!method.IsStatic && owner == "System.Text.Json.JsonElement" && method.Name == "TryGetProperty"
@@ -2107,11 +2453,11 @@ internal sealed class CSharpEmitter
             if (special is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Int16 or SpecialType.System_Byte
                 or SpecialType.System_SByte or SpecialType.System_UInt16 or SpecialType.System_UInt32 or SpecialType.System_UInt64)
             {
-                return $"__cs.tryParseInt({input}, {setter}, {defaultExpr})";
+                return $"__cs.tryParseInt({input}, {setter}, {defaultExpr}, {StyleArg()})";
             }
             if (special is SpecialType.System_Double or SpecialType.System_Single or SpecialType.System_Decimal)
             {
-                return $"__cs.tryParseNumber({input}, {setter}, {defaultExpr})";
+                return $"__cs.tryParseNumber({input}, {setter}, {defaultExpr}, {StyleArg()})";
             }
             if (special == SpecialType.System_Boolean)
             {
@@ -2235,17 +2581,123 @@ internal sealed class CSharpEmitter
         return list.Arguments.Select(a => a.Expression).ToList();
     }
 
+    private static bool HasNamedArguments(ArgumentListSyntax list)
+    {
+        foreach (ArgumentSyntax a in list.Arguments)
+        {
+            if (a.NameColon != null) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Resolves C# argument list (positional + named + optional defaults + params) into parameter declaration order.
+    /// ExpressionSyntax entries may be synthetic placeholder nodes used to carry pre-rendered optional defaults.
+    /// </summary>
+    private List<ExpressionSyntax> OrderArguments(ArgumentListSyntax list, IMethodSymbol method, SyntaxNode context)
+    {
+        if (!HasNamedArguments(list))
+        {
+            return list.Arguments.Select(a => a.Expression).ToList();
+        }
+        int paramCount = method.Parameters.Length;
+        if (paramCount == 0)
+        {
+            throw new CompileException($"Named arguments are not valid for '{method.ContainingType?.Name}.{method.Name}' at {Where(context)}.");
+        }
+        int paramsIndex = method.Parameters[^1].IsParams ? paramCount - 1 : -1;
+        var perParam = new List<ArgumentSyntax>?[paramCount];
+        int pos = 0;
+        foreach (ArgumentSyntax arg in list.Arguments)
+        {
+            int index;
+            if (arg.NameColon != null)
+            {
+                string name = arg.NameColon.Name.Identifier.ValueText;
+                index = -1;
+                for (int i = 0; i < paramCount; i++)
+                {
+                    if (method.Parameters[i].Name == name) { index = i; break; }
+                }
+                if (index < 0)
+                {
+                    throw new CompileException($"Unknown named argument '{name}' for '{method.ContainingType?.Name}.{method.Name}' at {Where(arg)}.");
+                }
+            }
+            else if (paramsIndex >= 0 && pos >= paramsIndex)
+            {
+                index = paramsIndex;
+            }
+            else
+            {
+                while (pos < paramCount && perParam[pos] != null) pos++;
+                if (pos >= paramCount)
+                {
+                    throw new CompileException($"Too many arguments for '{method.ContainingType?.Name}.{method.Name}' at {Where(arg)}.");
+                }
+                index = pos;
+            }
+            (perParam[index] ??= new List<ArgumentSyntax>()).Add(arg);
+        }
+        var result = new List<ExpressionSyntax>();
+        for (int i = 0; i < paramCount; i++)
+        {
+            IParameterSymbol param = method.Parameters[i];
+            List<ArgumentSyntax>? assigned = perParam[i];
+            if (paramsIndex == i)
+            {
+                if (assigned != null)
+                {
+                    foreach (ArgumentSyntax a in assigned) result.Add(a.Expression);
+                }
+                continue;
+            }
+            if (assigned == null || assigned.Count == 0)
+            {
+                if (param.IsOptional)
+                {
+                    IdentifierNameSyntax synth = SyntaxFactory.IdentifierName("__optional");
+                    _syntheticExprs[synth] = OptionalParameterDefaultJs(param);
+                    result.Add(synth);
+                    continue;
+                }
+                throw new CompileException($"Missing argument for parameter '{param.Name}' of '{method.ContainingType?.Name}.{method.Name}' at {Where(context)}.");
+            }
+            if (assigned.Count > 1)
+            {
+                throw new CompileException($"Duplicate argument for parameter '{param.Name}' at {Where(context)}.");
+            }
+            result.Add(assigned[0].Expression);
+        }
+        return result;
+    }
+
+    private string OptionalParameterDefaultJs(IParameterSymbol param)
+    {
+        if (!param.HasExplicitDefaultValue) return DefaultForType(param.Type);
+        object? value = param.ExplicitDefaultValue;
+        if (value == null) return DefaultForType(param.Type);
+        return ConstantLiteral(value, param.Type);
+    }
+
     private string EmitCallArguments(IMethodSymbol method, List<ExpressionSyntax> args)
     {
         // C# params array passed as a single array/List argument: spread it for JS rest parameters.
-        if (method.Parameters.Length > 0 && method.Parameters[^1].IsParams && args.Count == 1)
+        if (method.Parameters.Length > 0 && method.Parameters[^1].IsParams && args.Count >= 1)
         {
-            ITypeSymbol? argType = _ctx.Model(args[0]).GetTypeInfo(args[0]).Type;
-            bool isCollection = argType is IArrayTypeSymbol
-                || (argType is INamedTypeSymbol nt && (nt.OriginalDefinition.ToDisplayString() is "System.Collections.Generic.List<T>" or "System.Collections.Generic.IEnumerable<T>" || nt.Name is "List" or "IEnumerable"));
-            if (isCollection)
+            ExpressionSyntax last = args[^1];
+            if (!_syntheticExprs.ContainsKey(last))
             {
-                return "..." + EmitExpression(args[0]);
+                ITypeSymbol? argType = _ctx.Model(last).GetTypeInfo(last).Type;
+                bool isCollection = argType is IArrayTypeSymbol
+                    || (argType is INamedTypeSymbol nt && (nt.OriginalDefinition.ToDisplayString() is "System.Collections.Generic.List<T>" or "System.Collections.Generic.IEnumerable<T>" || nt.Name is "List" or "IEnumerable"));
+                // Source methods/constructors use JS rest parameters; runtime helpers such as string.Join consume the collection directly.
+                if (isCollection && (args.Count == 1 || _ctx.IsSourceType(method.ContainingType)))
+                {
+                    string spread = "..." + EmitExpression(last);
+                    if (args.Count == 1) return spread;
+                    return string.Join(", ", args.Take(args.Count - 1).Select(EmitExpression)) + ", " + spread;
+                }
             }
         }
         return string.Join(", ", args.Select(EmitExpression));
@@ -2266,10 +2718,30 @@ internal sealed class CSharpEmitter
         {
             throw Unsupported(invocation, "Unexpected LINQ invocation form.");
         }
-        List<ExpressionSyntax> args = SplitArguments(invocation.ArgumentList);
-        if (method.Parameters.Any(p => p.Name == "comparer"))
+        List<ExpressionSyntax> args = OrderArguments(invocation.ArgumentList, method, invocation);
+        string Arg(int i) => i >= 0 && i < args.Count ? EmitExpression(args[i]) : "undefined";
+        int ParamIndex(string name)
         {
-            throw new CompileException($"Unsupported LINQ method 'Enumerable.{method.Name}' with custom comparer at line {GetLine(invocation)}.");
+            for (int i = 0; i < method.Parameters.Length; i++)
+            {
+                if (method.Parameters[i].Name == name) return i;
+            }
+            return -1;
+        }
+        string Param(string name) => Arg(ParamIndex(name));
+        string ComparerArg()
+        {
+            int idx = ParamIndex("comparer");
+            if (idx < 0 || idx >= args.Count) return "undefined";
+            ExpressionSyntax argExpr = args[idx];
+            ITypeSymbol? argType = _syntheticExprs.ContainsKey(argExpr)
+                ? null
+                : _ctx.Model(argExpr).GetTypeInfo(argExpr).Type ?? _ctx.Model(argExpr).GetTypeInfo(argExpr).ConvertedType;
+            if (!IsStringComparerType(argType))
+            {
+                throw new CompileException($"Unsupported LINQ comparer argument for 'Enumerable.{method.Name}' at line {GetLine(invocation)}: '{argType?.ToDisplayString() ?? "unknown"}'. Only StringComparer.* values are supported (custom comparers are not supported yet).");
+            }
+            return EmitExpression(argExpr);
         }
         string Extra() => args.Count > 0 ? ", " + string.Join(", ", args.Select(EmitExpression)) : string.Empty;
         switch (method.Name)
@@ -2292,34 +2764,47 @@ internal sealed class CSharpEmitter
             case "Average":
             case "ToList":
             case "ToArray":
-            case "Distinct":
-            case "ToDictionary":
             case "Single":
             case "ElementAt":
             case "ElementAtOrDefault":
-            case "Contains":
             case "Reverse":
             case "Concat":
             case "DefaultIfEmpty":
             case "Cast":
                 return $"__cs.linq.{char.ToLowerInvariant(method.Name[0])}{method.Name[1..]}({source}{Extra()})";
+            case "Distinct":
+                return $"__cs.linq.distinct({source}, {ComparerArg()})";
+            case "Contains":
+                return $"__cs.linq.contains({source}, {Arg(0)}, {ComparerArg()})";
+            case "ToDictionary":
+                return $"__cs.linq.toDictionary({source}, {Param("keySelector")}, {Param("elementSelector")}, {ComparerArg()})";
             case "GroupBy":
-                if (args.Count == 2 && method.Parameters.Length >= 2 && method.Parameters[1].Name == "resultSelector")
-                {
-                    return $"__cs.linq.groupBy({source}, {EmitExpression(args[0])}, undefined, {EmitExpression(args[1])})";
-                }
-                return $"__cs.linq.groupBy({source}{Extra()})";
+                return $"__cs.linq.groupBy({source}, {Param("keySelector")}, {Param("elementSelector")}, {Param("resultSelector")}, {ComparerArg()})";
             case "FirstOrDefault":
             case "LastOrDefault":
             case "SingleOrDefault":
                 return EmitLinqOrDefault(method, invocation, source, args);
             case "OrderBy":
-                return $"__cs.linq.orderBy({source}, {string.Join(", ", args.Select(EmitExpression))}, true)";
+                return $"__cs.linq.orderBy({source}, {Param("keySelector")}, {ComparerArg()}, true)";
             case "OrderByDescending":
-                return $"__cs.linq.orderBy({source}, {string.Join(", ", args.Select(EmitExpression))}, false)";
+                return $"__cs.linq.orderBy({source}, {Param("keySelector")}, {ComparerArg()}, false)";
+            case "ThenBy":
+                return $"__cs.linq.thenBy({source}, {Param("keySelector")}, {ComparerArg()}, true)";
+            case "ThenByDescending":
+                return $"__cs.linq.thenBy({source}, {Param("keySelector")}, {ComparerArg()}, false)";
             default:
-                throw new CompileException($"Unsupported LINQ method 'Enumerable.{method.Name}' at line {GetLine(invocation)}. Supported: Where, Select, SelectMany, OrderBy, OrderByDescending, GroupBy, ToDictionary, Count, Any, All, First, FirstOrDefault, Last, LastOrDefault, Single, SingleOrDefault, Take, Skip, TakeWhile, SkipWhile, ElementAt, ElementAtOrDefault, Contains, Reverse, Concat, DefaultIfEmpty, Sum, Min, Max, Average, ToList, ToArray, Distinct, Cast.");
+                throw new CompileException($"Unsupported LINQ method 'Enumerable.{method.Name}' at line {GetLine(invocation)}. Supported: Where, Select, SelectMany, OrderBy, OrderByDescending, ThenBy, ThenByDescending, GroupBy, ToDictionary, Count, Any, All, First, FirstOrDefault, Last, LastOrDefault, Single, SingleOrDefault, Take, Skip, TakeWhile, SkipWhile, ElementAt, ElementAtOrDefault, Contains, Reverse, Concat, DefaultIfEmpty, Sum, Min, Max, Average, ToList, ToArray, Distinct, Cast.");
         }
+    }
+
+    private static bool IsStringComparerType(ITypeSymbol? type)
+    {
+        for (ITypeSymbol? t = type; t != null; t = t.BaseType)
+        {
+            if (t.ToDisplayString() == "System.StringComparer") return true;
+            if (t.SpecialType == SpecialType.System_Object) break;
+        }
+        return false;
     }
 
     private string EmitLinqOrDefault(IMethodSymbol method, InvocationExpressionSyntax invocation, string source, List<ExpressionSyntax> args)
@@ -2343,6 +2828,7 @@ internal sealed class CSharpEmitter
 
     private bool IsDelegateArgument(ExpressionSyntax arg, IMethodSymbol method, int index)
     {
+        if (_syntheticExprs.ContainsKey(arg)) return false;
         if (arg is LambdaExpressionSyntax or AnonymousMethodExpressionSyntax) return true;
         ITypeSymbol? argType = _ctx.Model(arg).GetTypeInfo(arg).ConvertedType;
         if (argType is INamedTypeSymbol nt && (nt.TypeKind == TypeKind.Delegate || nt.Name is "Func" or "Predicate" or "Action" or "Expression")) return true;
@@ -2522,42 +3008,63 @@ internal sealed class CSharpEmitter
         }
         if (assignment.Left is ElementAccessExpressionSyntax element && element.ArgumentList.Arguments.Count == 1)
         {
+            ExpressionSyntax idxExpr = element.ArgumentList.Arguments[0].Expression;
+            if (idxExpr is RangeExpressionSyntax) throw Unsupported(idxExpr, "Range expressions are not valid assignment targets.");
+            bool fromEnd = idxExpr is PrefixUnaryExpressionSyntax ip && ip.IsKind(SyntaxKind.IndexExpression);
             string receiver = EmitExpression(element.Expression);
-            string index = EmitExpression(element.ArgumentList.Arguments[0].Expression);
+            string? receiverTemp = null;
+            string index;
+            if (fromEnd)
+            {
+                receiverTemp = "$r" + (++_tempCounter);
+                ITypeSymbol? recvType = _ctx.Model(element.Expression).GetTypeInfo(element.Expression).Type;
+                EnsureIndexableRangeReceiver(recvType, element, "Index-from-end (^)");
+                index = $"__cs.indexFromEnd({receiverTemp}, {EmitExpression(((PrefixUnaryExpressionSyntax)idxExpr).Operand)})";
+            }
+            else
+            {
+                index = EmitExpression(idxExpr);
+            }
+            string receiverRef = receiverTemp ?? receiver;
             string right = EmitExpression(assignment.Right);
+            string result;
             if (kind == SyntaxKind.SimpleAssignmentExpression)
             {
-                return $"__cs.set({receiver}, {index}, {right})";
+                result = $"__cs.set({receiverRef}, {index}, {right})";
             }
-            string tmp = "$v" + (++_tempCounter);
-            ITypeSymbol? elemType = _ctx.Model(assignment).GetTypeInfo(element).Type;
-            ITypeSymbol? rightType = _ctx.Model(assignment).GetTypeInfo(assignment.Right).Type;
-            string updated;
-            switch (kind)
+            else
             {
-                case SyntaxKind.CoalesceAssignmentExpression:
-                    updated = $"({tmp} ?? {right})";
-                    break;
-                case SyntaxKind.AddAssignmentExpression when IsStringType(elemType):
-                    updated = $"__cs.cat({tmp}, {right})";
-                    break;
-                case SyntaxKind.DivideAssignmentExpression when IsIntegral(elemType) && IsIntegral(rightType):
-                    updated = $"__cs.idiv({tmp}, {right})";
-                    break;
-                default:
-                    string op = kind switch
-                    {
-                        SyntaxKind.AddAssignmentExpression => "+",
-                        SyntaxKind.SubtractAssignmentExpression => "-",
-                        SyntaxKind.MultiplyAssignmentExpression => "*",
-                        SyntaxKind.DivideAssignmentExpression => "/",
-                        SyntaxKind.ModuloAssignmentExpression => "%",
-                        _ => throw Unsupported(assignment, $"Compound assignment '{kind}' is not supported yet."),
-                    };
-                    updated = $"({tmp} {op} {right})";
-                    break;
+                string tmp = "$v" + (++_tempCounter);
+                ITypeSymbol? elemType = _ctx.Model(assignment).GetTypeInfo(element).Type;
+                ITypeSymbol? rightType = _ctx.Model(assignment).GetTypeInfo(assignment.Right).Type;
+                string updated;
+                switch (kind)
+                {
+                    case SyntaxKind.CoalesceAssignmentExpression:
+                        updated = $"({tmp} ?? {right})";
+                        break;
+                    case SyntaxKind.AddAssignmentExpression when IsStringType(elemType):
+                        updated = $"__cs.cat({tmp}, {right})";
+                        break;
+                    case SyntaxKind.DivideAssignmentExpression when IsIntegral(elemType) && IsIntegral(rightType):
+                        updated = $"__cs.idiv({tmp}, {right})";
+                        break;
+                    default:
+                        string op = kind switch
+                        {
+                            SyntaxKind.AddAssignmentExpression => "+",
+                            SyntaxKind.SubtractAssignmentExpression => "-",
+                            SyntaxKind.MultiplyAssignmentExpression => "*",
+                            SyntaxKind.DivideAssignmentExpression => "/",
+                            SyntaxKind.ModuloAssignmentExpression => "%",
+                            _ => throw Unsupported(assignment, $"Compound assignment '{kind}' is not supported yet."),
+                        };
+                        updated = $"({tmp} {op} {right})";
+                        break;
+                }
+                result = $"__cs.update({receiverRef}, {index}, (({tmp}) => {updated}))";
             }
-            return $"__cs.update({receiver}, {index}, (({tmp}) => {updated}))";
+            return receiverTemp != null ? $"(({receiverTemp}) => {result})({receiver})" : result;
         }
         string left = EmitExpression(assignment.Left);
         string rhs = EmitExpression(assignment.Right);
@@ -2588,6 +3095,10 @@ internal sealed class CSharpEmitter
     private string EmitPrefix(PrefixUnaryExpressionSyntax prefix)
     {
         SyntaxKind kind = prefix.Kind();
+        if (kind == SyntaxKind.IndexExpression)
+        {
+            throw Unsupported(prefix, "Index-from-end (^) is only supported inside element access expressions (e.g. items[^1]).");
+        }
         string operand = EmitExpression(prefix.Operand);
         if (kind == SyntaxKind.UnaryMinusExpression && IsBclType(_ctx.Model(prefix.Operand).GetTypeInfo(prefix.Operand).Type, "System.TimeSpan"))
         {
@@ -2712,6 +3223,26 @@ internal sealed class CSharpEmitter
     private string EmitObjectCreation(TypeSyntax? typeSyntax, ArgumentListSyntax? argumentList, InitializerExpressionSyntax? initializer, SyntaxNode? nodeForType = null)
     {
         SyntaxNode node = nodeForType ?? (SyntaxNode?)typeSyntax ?? throw new CompileException("Invalid object creation expression.");
+        IMethodSymbol? ctorSymbol = null;
+        List<ExpressionSyntax>? orderedArgs = null;
+        if (argumentList != null && HasNamedArguments(argumentList))
+        {
+            ctorSymbol = _ctx.Model(node).GetSymbolInfo(node).Symbol as IMethodSymbol;
+            if (ctorSymbol == null) throw Unsupported(node, "Could not resolve the constructor for named arguments.");
+            orderedArgs = OrderArguments(argumentList, ctorSymbol, node);
+        }
+        int ArgCount() => orderedArgs != null ? orderedArgs.Count : argumentList?.Arguments.Count ?? 0;
+        ExpressionSyntax ArgAt(int i) => orderedArgs != null ? orderedArgs[i] : argumentList!.Arguments[i].Expression;
+        string CtorArgsText() => orderedArgs != null
+            ? EmitCallArguments(ctorSymbol!, orderedArgs)
+            : argumentList != null ? EmitArguments(argumentList) : string.Empty;
+        ITypeSymbol? ArgType(int i)
+        {
+            ExpressionSyntax expr = ArgAt(i);
+            if (_syntheticExprs.ContainsKey(expr)) return null;
+            SemanticModel am = _ctx.Model(expr);
+            return am.GetTypeInfo(expr).Type ?? am.GetTypeInfo(expr).ConvertedType;
+        }
         INamedTypeSymbol? named = null;
         bool isList = false;
         bool isDictionary = false;
@@ -2725,8 +3256,8 @@ internal sealed class CSharpEmitter
             string text = Regex.Replace(typeSyntax.ToString().Replace("global::", string.Empty), @"\s+", string.Empty);
             if (text is "Guid" or "System.Guid")
             {
-                if (argumentList == null || argumentList.Arguments.Count == 0) return "__cs.Guid.Empty";
-                if (argumentList.Arguments.Count == 1) return $"__cs.Guid.Parse({EmitExpression(argumentList.Arguments[0].Expression)})";
+                if (argumentList == null || ArgCount() == 0) return "__cs.Guid.Empty";
+                if (ArgCount() == 1) return $"__cs.Guid.Parse({EmitExpression(ArgAt(0))})";
                 throw new CompileException($"Unsupported Guid constructor at line {GetLine(node)}.");
             }
             if (text.StartsWith("List<", StringComparison.Ordinal) || text == "List") isList = true;
@@ -2753,8 +3284,7 @@ internal sealed class CSharpEmitter
                 if (bclCtor != null)
                 {
                     if (initializer != null) throw Unsupported(node, $"Object/collection initializers are not supported for '{bclCtor}'.");
-                    string ctorArgs = argumentList != null ? EmitArguments(argumentList) : string.Empty;
-                    return $"new __cs.{bclCtor}({ctorArgs})";
+                    return $"new __cs.{bclCtor}({CtorArgsText()})";
                 }
             }
         }
@@ -2813,13 +3343,6 @@ internal sealed class CSharpEmitter
                 throw Unsupported(initializer, "Unsupported HashSet initializer kind.");
             }
             var items = new List<string>();
-            if (argumentList != null && argumentList.Arguments.Count > 0)
-            {
-                if (argumentList.Arguments.Count != 1) throw Unsupported(argumentList, "Unsupported HashSet constructor arguments.");
-                if (initializer != null && initializer.Expressions.Count > 0) throw Unsupported(node, "Combining HashSet constructor arguments and collection initializer is not supported yet.");
-                string arg = EmitExpression(argumentList.Arguments[0].Expression);
-                return $"new __cs.HashSet(__cs.linq.toArray({arg}))";
-            }
             if (initializer != null)
             {
                 foreach (ExpressionSyntax item in initializer.Expressions)
@@ -2834,7 +3357,43 @@ internal sealed class CSharpEmitter
                     }
                 }
             }
-            return $"new __cs.HashSet([{string.Join(", ", items)}])";
+            int argc = ArgCount();
+            ExpressionSyntax? sourceExpr = null;
+            string? comparerJs = null;
+            for (int i = 0; i < argc; i++)
+            {
+                ExpressionSyntax a = ArgAt(i);
+                if (_syntheticExprs.ContainsKey(a)) continue;
+                ITypeSymbol? argType = ArgType(i);
+                if (IsIntegral(argType)) continue; // capacity ignored
+                if (IsStringComparerType(argType))
+                {
+                    comparerJs = EmitExpression(a);
+                }
+                else if (LooksLikeComparerType(argType))
+                {
+                    throw UnsupportedComparer("HashSet", argType, node);
+                }
+                else
+                {
+                    if (sourceExpr != null) throw Unsupported(argumentList!, "Unsupported HashSet constructor arguments; at most one enumerable source and one StringComparer are supported.");
+                    sourceExpr = a;
+                }
+            }
+            if (sourceExpr != null && items.Count > 0)
+            {
+                throw Unsupported(node, "Combining HashSet constructor arguments and collection initializer is not supported yet.");
+            }
+            if (sourceExpr != null)
+            {
+                string arg = EmitExpression(sourceExpr);
+                return comparerJs != null
+                    ? $"new __cs.HashSet(__cs.linq.toArray({arg}), {comparerJs})"
+                    : $"new __cs.HashSet(__cs.linq.toArray({arg}))";
+            }
+            return comparerJs != null
+                ? $"new __cs.HashSet([{string.Join(", ", items)}], {comparerJs})"
+                : $"new __cs.HashSet([{string.Join(", ", items)}])";
         }
         if (isSortedSet || full == "System.Collections.Generic.SortedSet<T>" || named?.Name == "SortedSet")
         {
@@ -2843,15 +3402,6 @@ internal sealed class CSharpEmitter
                 throw Unsupported(initializer, "Unsupported SortedSet initializer kind.");
             }
             var items = new List<string>();
-            if (argumentList != null && argumentList.Arguments.Count > 0)
-            {
-                if (argumentList.Arguments.Count != 1) throw Unsupported(argumentList, "Unsupported SortedSet constructor arguments; only an enumerable source is supported (custom comparers are not supported).");
-                if (initializer != null && initializer.Expressions.Count > 0) throw Unsupported(node, "Combining SortedSet constructor arguments and collection initializer is not supported yet.");
-                ExpressionSyntax argExpr = argumentList.Arguments[0].Expression;
-                EnsureEnumerableConstructorArgument(argExpr, node, "SortedSet");
-                string arg = EmitExpression(argExpr);
-                return $"new __cs.SortedSet(__cs.linq.toArray({arg}))";
-            }
             if (initializer != null)
             {
                 foreach (ExpressionSyntax item in initializer.Expressions)
@@ -2866,7 +3416,43 @@ internal sealed class CSharpEmitter
                     }
                 }
             }
-            return $"new __cs.SortedSet([{string.Join(", ", items)}])";
+            int argc = ArgCount();
+            ExpressionSyntax? sourceExpr = null;
+            string? comparerJs = null;
+            for (int i = 0; i < argc; i++)
+            {
+                ExpressionSyntax a = ArgAt(i);
+                if (_syntheticExprs.ContainsKey(a)) continue;
+                ITypeSymbol? argType = ArgType(i);
+                if (IsStringComparerType(argType))
+                {
+                    comparerJs = EmitExpression(a);
+                }
+                else if (LooksLikeComparerType(argType))
+                {
+                    throw UnsupportedComparer("SortedSet", argType, node);
+                }
+                else
+                {
+                    if (sourceExpr != null) throw Unsupported(argumentList!, "Unsupported SortedSet constructor arguments; at most one enumerable source and one StringComparer are supported.");
+                    EnsureEnumerableConstructorArgument(a, node, "SortedSet");
+                    sourceExpr = a;
+                }
+            }
+            if (sourceExpr != null && items.Count > 0)
+            {
+                throw Unsupported(node, "Combining SortedSet constructor arguments and collection initializer is not supported yet.");
+            }
+            if (sourceExpr != null)
+            {
+                string arg = EmitExpression(sourceExpr);
+                return comparerJs != null
+                    ? $"new __cs.SortedSet(__cs.linq.toArray({arg}), {comparerJs})"
+                    : $"new __cs.SortedSet(__cs.linq.toArray({arg}))";
+            }
+            return comparerJs != null
+                ? $"new __cs.SortedSet([{string.Join(", ", items)}], {comparerJs})"
+                : $"new __cs.SortedSet([{string.Join(", ", items)}])";
         }
         if (isList || full == "System.Collections.Generic.List<T>" || named?.Name == "List")
         {
@@ -2875,11 +3461,11 @@ internal sealed class CSharpEmitter
                 throw Unsupported(initializer, "Unsupported List initializer kind.");
             }
             var items = new List<string>();
-            if (argumentList != null && argumentList.Arguments.Count > 0)
+            if (ArgCount() > 0)
             {
-                if (argumentList.Arguments.Count != 1) throw Unsupported(argumentList, "Unsupported List constructor arguments.");
-                ExpressionSyntax argExpr = argumentList.Arguments[0].Expression;
-                ITypeSymbol? argType = _ctx.Model(argExpr).GetTypeInfo(argExpr).Type;
+                if (ArgCount() != 1) throw Unsupported(argumentList!, "Unsupported List constructor arguments.");
+                ExpressionSyntax argExpr = ArgAt(0);
+                ITypeSymbol? argType = _syntheticExprs.ContainsKey(argExpr) ? null : _ctx.Model(argExpr).GetTypeInfo(argExpr).Type;
                 string arg = EmitExpression(argExpr);
                 if (initializer != null && initializer.Expressions.Count > 0) throw Unsupported(node, "Combining List constructor arguments and collection initializer is not supported yet.");
                 if (argType != null && IsIntegral(argType)) return "new __cs.List()";
@@ -2922,11 +3508,44 @@ internal sealed class CSharpEmitter
                     }
                 }
             }
-            if (argumentList != null && argumentList.Arguments.Count > 0)
+            int argc = ArgCount();
+            ExpressionSyntax? sourceExpr = null;
+            string? comparerJs = null;
+            for (int i = 0; i < argc; i++)
             {
-                throw Unsupported(argumentList, "Dictionary constructor arguments are not supported yet; use a collection initializer.");
+                ExpressionSyntax a = ArgAt(i);
+                if (_syntheticExprs.ContainsKey(a)) continue;
+                ITypeSymbol? argType = ArgType(i);
+                if (IsIntegral(argType)) continue; // capacity ignored
+                if (IsStringComparerType(argType))
+                {
+                    comparerJs = EmitExpression(a);
+                }
+                else if (LooksLikeComparerType(argType))
+                {
+                    throw UnsupportedComparer("Dictionary", argType, node);
+                }
+                else
+                {
+                    if (sourceExpr != null) throw Unsupported(argumentList!, "Unsupported Dictionary constructor arguments; at most a capacity, one source dictionary/enumerable and one StringComparer are supported.");
+                    EnsureEnumerableConstructorArgument(a, node, "Dictionary");
+                    sourceExpr = a;
+                }
             }
-            return $"new __cs.Dictionary([{string.Join(", ", entries)}])";
+            if (sourceExpr != null && entries.Count > 0)
+            {
+                throw Unsupported(node, "Combining Dictionary constructor source and collection initializer is not supported yet.");
+            }
+            if (sourceExpr != null)
+            {
+                string src = EmitExpression(sourceExpr);
+                return comparerJs != null
+                    ? $"new __cs.Dictionary([], {comparerJs}, {src})"
+                    : $"new __cs.Dictionary([], undefined, {src})";
+            }
+            return comparerJs != null
+                ? $"new __cs.Dictionary([{string.Join(", ", entries)}], {comparerJs})"
+                : $"new __cs.Dictionary([{string.Join(", ", entries)}])";
         }
         if (isSortedDictionary || named?.Name == "SortedDictionary" || full == "System.Collections.Generic.SortedDictionary<TKey, TValue>")
         {
@@ -2949,39 +3568,60 @@ internal sealed class CSharpEmitter
                     }
                 }
             }
-            if (argumentList != null && argumentList.Arguments.Count > 0)
+            int argc = ArgCount();
+            ExpressionSyntax? sourceExpr = null;
+            string? comparerJs = null;
+            for (int i = 0; i < argc; i++)
             {
-                if (argumentList.Arguments.Count != 1)
+                ExpressionSyntax a = ArgAt(i);
+                if (_syntheticExprs.ContainsKey(a)) continue;
+                ITypeSymbol? argType = ArgType(i);
+                if (IsStringComparerType(argType))
                 {
-                    throw Unsupported(argumentList, "Unsupported SortedDictionary constructor arguments; only a single source dictionary/sequence is supported (custom comparers are not supported).");
+                    comparerJs = EmitExpression(a);
                 }
-                if (initializer != null && initializer.Expressions.Count > 0)
+                else if (LooksLikeComparerType(argType))
                 {
-                    throw Unsupported(node, "Combining SortedDictionary constructor arguments and collection initializer is not supported yet.");
+                    throw UnsupportedComparer("SortedDictionary", argType, node);
                 }
-                ExpressionSyntax sourceExpr = argumentList.Arguments[0].Expression;
-                EnsureEnumerableConstructorArgument(sourceExpr, node, "SortedDictionary");
-                return $"new __cs.SortedDictionary({EmitExpression(sourceExpr)})";
+                else
+                {
+                    if (sourceExpr != null) throw Unsupported(argumentList!, "Unsupported SortedDictionary constructor arguments; at most one source dictionary/sequence and one StringComparer are supported.");
+                    EnsureEnumerableConstructorArgument(a, node, "SortedDictionary");
+                    sourceExpr = a;
+                }
             }
-            return $"new __cs.SortedDictionary([{string.Join(", ", entries)}])";
+            if (sourceExpr != null && entries.Count > 0)
+            {
+                throw Unsupported(node, "Combining SortedDictionary constructor arguments and collection initializer is not supported yet.");
+            }
+            if (sourceExpr != null)
+            {
+                string src = EmitExpression(sourceExpr);
+                return comparerJs != null
+                    ? $"new __cs.SortedDictionary({src}, {comparerJs})"
+                    : $"new __cs.SortedDictionary({src})";
+            }
+            return comparerJs != null
+                ? $"new __cs.SortedDictionary([{string.Join(", ", entries)}], {comparerJs})"
+                : $"new __cs.SortedDictionary([{string.Join(", ", entries)}])";
         }
         if (named == null) throw Unsupported(node, "Could not determine the constructed type.");
         if (!_ctx.IsSourceType(named) && named.OriginalDefinition.ToDisplayString() == "System.Guid")
         {
-            string gArgs = argumentList != null ? EmitArguments(argumentList) : string.Empty;
+            string gArgs = CtorArgsText();
             return gArgs.Length == 0 ? "__cs.Guid.Empty" : $"__cs.Guid.Parse({gArgs})";
         }
         if (!_ctx.IsSourceType(named) && IsExceptionType(named))
         {
-            string exArgs = argumentList != null ? EmitArguments(argumentList) : string.Empty;
-            return $"new Error({exArgs})";
+            return $"new Error({CtorArgsText()})";
         }
         if (!_ctx.IsSourceType(named) && named.TypeKind == TypeKind.Class && named.SpecialType != SpecialType.System_Object)
         {
             throw new CompileException($"Unsupported object creation 'new {named.ToDisplayString()}' at line {GetLine(node)}. The C# subset supports user classes, exceptions, List<T>, Dictionary<K,V>, HashSet<T> and JsonSerializerOptions.");
         }
         string ctorType = named.TypeKind == TypeKind.Enum ? _ctx.JsName(named) : _ctx.JsName(named);
-        string args = argumentList != null ? EmitArguments(argumentList) : string.Empty;
+        string args = CtorArgsText();
         string created = $"new {ctorType}({args})";
         if (initializer == null) return created;
         if (initializer.Kind() == SyntaxKind.ObjectInitializerExpression)
@@ -3018,6 +3658,35 @@ internal sealed class CSharpEmitter
         throw Unsupported(initializer, "Unsupported initializer kind.");
     }
 
+    private static bool LooksLikeComparerType(ITypeSymbol? type)
+    {
+        if (type == null) return false;
+        if (IsStringComparerType(type)) return true;
+        if (type.Name is "IComparer" or "IEqualityComparer" or "Comparer" or "IComparer`1" or "IEqualityComparer`1") return true;
+        foreach (INamedTypeSymbol iface in type.AllInterfaces)
+        {
+            if (iface.Name is "IComparer" or "IEqualityComparer") return true;
+        }
+        return false;
+    }
+
+    private static CompileException UnsupportedComparer(string owner, ITypeSymbol? type, SyntaxNode node)
+    {
+        string detail = type?.ToDisplayString() ?? "unknown";
+        if (type != null && !detail.Contains("IComparer", StringComparison.Ordinal) && !detail.Contains("IEqualityComparer", StringComparison.Ordinal))
+        {
+            foreach (INamedTypeSymbol iface in type.AllInterfaces)
+            {
+                if (iface.Name is "IComparer" or "IEqualityComparer")
+                {
+                    detail += " (" + iface.ToDisplayString() + ")";
+                    break;
+                }
+            }
+        }
+        return new CompileException($"Unsupported {owner} comparer argument type '{detail}' at {Where(node)}; custom comparers are not supported yet. Supported: StringComparer.Ordinal, OrdinalIgnoreCase, InvariantCulture, InvariantCultureIgnoreCase.");
+    }
+
     private void EnsureEnumerableConstructorArgument(ExpressionSyntax arg, SyntaxNode node, string owner)
     {
         ITypeSymbol? type = _ctx.Model(arg).GetTypeInfo(arg).ConvertedType;
@@ -3041,16 +3710,114 @@ internal sealed class CSharpEmitter
         }
     }
 
-    private string EmitArguments(ArgumentListSyntax list)
+    private string EmitArguments(ArgumentListSyntax list, IMethodSymbol? method = null, SyntaxNode? context = null)
     {
+        if (HasNamedArguments(list))
+        {
+            if (method == null)
+            {
+                throw Unsupported(context ?? list, "Could not resolve the target method/constructor for named arguments.");
+            }
+            return EmitCallArguments(method, OrderArguments(list, method, context ?? list));
+        }
         var parts = new List<string>();
         foreach (ArgumentSyntax arg in list.Arguments)
         {
-            if (arg.NameColon != null) throw Unsupported(arg, "Named arguments are not supported yet.");
             if (arg.RefKindKeyword != default) throw Unsupported(arg, "ref/out arguments are not supported yet.");
             parts.Add(EmitExpression(arg.Expression));
         }
         return string.Join(", ", parts);
+    }
+
+    private string EmitCollectionExpression(CollectionExpressionSyntax collection)
+    {
+        ITypeSymbol? target = _ctx.Model(collection).GetTypeInfo(collection).ConvertedType;
+        if (target == null || target.TypeKind == TypeKind.Error)
+        {
+            target = _ctx.Model(collection).GetTypeInfo(collection).Type;
+        }
+        if (target == null || target.TypeKind == TypeKind.Error)
+        {
+            SyntaxNode? parentNode = collection.Parent is ParenthesizedExpressionSyntax parenTarget ? parenTarget.Parent : collection.Parent;
+            if (parentNode is CastExpressionSyntax castParent)
+            {
+                ITypeSymbol? castTarget = _ctx.Model(castParent).GetTypeInfo(castParent.Type).Type;
+                if (castTarget != null && castTarget.TypeKind != TypeKind.Error) target = castTarget;
+            }
+        }
+        var parts = new List<string>();
+        foreach (CollectionElementSyntax element in collection.Elements)
+        {
+            if (element is ExpressionElementSyntax exprElement)
+            {
+                parts.Add(EmitExpression(exprElement.Expression));
+            }
+            else if (element is SpreadElementSyntax spread)
+            {
+                parts.Add("...__cs.iter(" + EmitExpression(spread.Expression) + ")");
+            }
+            else
+            {
+                throw Unsupported(element, "Unsupported collection expression element kind.");
+            }
+        }
+        string items = string.Join(", ", parts);
+        if (target == null || target.TypeKind == TypeKind.Error)
+        {
+            throw Unsupported(collection, "Could not determine the target type of this collection expression (use an explicit target type).");
+        }
+        if (target is IArrayTypeSymbol)
+        {
+            return "[" + items + "]";
+        }
+        if (target.SpecialType == SpecialType.System_Object)
+        {
+            throw Unsupported(collection, "Collection expression has no supported target type (object).");
+        }
+        if (target is INamedTypeSymbol named)
+        {
+            if (named.SpecialType == SpecialType.System_String)
+            {
+                throw new CompileException($"Collection expression cannot target string at {Where(collection)}.");
+            }
+            string full = named.OriginalDefinition.ToDisplayString();
+            if (full is "System.Collections.Generic.Dictionary<TKey, TValue>" or "System.Collections.Generic.SortedDictionary<TKey, TValue>" or "System.Collections.Generic.IDictionary<TKey, TValue>" or "System.Collections.Generic.IReadOnlyDictionary<TKey, TValue>")
+            {
+                throw new CompileException($"Collection expressions cannot target dictionary type '{named.ToDisplayString()}' at {Where(collection)}; use a collection initializer or collection constructor.");
+            }
+            if (full == "System.Collections.Generic.List<T>" || named.Name == "List")
+            {
+                return "new __cs.List([" + items + "])";
+            }
+            if (full == "System.Collections.Generic.HashSet<T>" || named.Name == "HashSet")
+            {
+                return "new __cs.HashSet([" + items + "])";
+            }
+            if (full == "System.Collections.Generic.SortedSet<T>" || named.Name == "SortedSet")
+            {
+                return "new __cs.SortedSet([" + items + "])";
+            }
+            if (named.TypeKind == TypeKind.Interface)
+            {
+                if (full is "System.Collections.Generic.IList<T>" or "System.Collections.Generic.ICollection<T>")
+                {
+                    return "new __cs.List([" + items + "])";
+                }
+                if (full is "System.Collections.Generic.ISet<T>" or "System.Collections.Generic.IReadOnlySet<T>")
+                {
+                    return "new __cs.HashSet([" + items + "])";
+                }
+                if (named.Name is "IEnumerable" or "IReadOnlyList" or "IReadOnlyCollection" or "IList" or "ICollection")
+                {
+                    return "[" + items + "]";
+                }
+            }
+            if (named.TypeKind == TypeKind.Class && _ctx.IsSourceType(named))
+            {
+                throw new CompileException($"Collection expression cannot target user type '{named.ToDisplayString()}' at {Where(collection)}.");
+            }
+        }
+        throw new CompileException($"Collection expression has unsupported target type '{target.ToDisplayString()}' at {Where(collection)}.");
     }
 
     private string EmitArrayCreation(ArrayCreationExpressionSyntax array)
@@ -3314,8 +4081,20 @@ internal sealed class CSharpEmitter
         if (value is bool b) return b ? "true" : "false";
         if (value is string s) return JsonSerializer.Serialize(s);
         if (value is char c) return JsonSerializer.Serialize(c.ToString());
-        if (value is float f) return f.ToString("R", CultureInfo.InvariantCulture);
-        if (value is double d) return d.ToString("R", CultureInfo.InvariantCulture);
+        if (value is float f)
+        {
+            if (float.IsNaN(f)) return "NaN";
+            if (float.IsPositiveInfinity(f)) return "Infinity";
+            if (float.IsNegativeInfinity(f)) return "(-Infinity)";
+            return f.ToString("R", CultureInfo.InvariantCulture);
+        }
+        if (value is double d)
+        {
+            if (double.IsNaN(d)) return "NaN";
+            if (double.IsPositiveInfinity(d)) return "Infinity";
+            if (double.IsNegativeInfinity(d)) return "(-Infinity)";
+            return d.ToString("R", CultureInfo.InvariantCulture);
+        }
         if (value is decimal m) return m.ToString(CultureInfo.InvariantCulture);
         if (value is IFormattable formattable) return formattable.ToString(null, CultureInfo.InvariantCulture);
         return JsonSerializer.Serialize(value.ToString());

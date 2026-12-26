@@ -76,7 +76,7 @@ public sealed class ConfigDxTests : IDisposable
         JsonElement root = schemaDoc.RootElement;
         Assert.Equal("https://json-schema.org/draft/2020-12/schema", root.GetProperty("$schema").GetString());
         JsonElement properties = root.GetProperty("properties");
-        foreach (string name in new[] { "$schema", "name", "appId", "preview", "window", "pages", "components", "csharp", "markup", "assets" })
+        foreach (string name in new[] { "$schema", "name", "appId", "target", "capabilities", "preview", "window", "pages", "components", "csharp", "markup", "assets" })
         {
             Assert.True(properties.TryGetProperty(name, out _), $"schema missing top-level property '{name}'");
         }

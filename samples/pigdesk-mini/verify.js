@@ -46,6 +46,15 @@ for (const m of wxml.matchAll(/\/assets\/[A-Za-z0-9_./-]+/g)) {
   assert.ok(exists(rel), 'WXML asset reference exists: ' + m[0]);
 }
 assert.ok(fs.existsSync(path.join(previewDir, 'index.html')), 'browser preview generated');
+const capabilityManifest = JSON.parse(read('capabilities.json'));
+assert.strictEqual(capabilityManifest.target, 'wechat');
+assert.strictEqual(capabilityManifest.capabilities.floatingWindow, false);
+assert.strictEqual(capabilityManifest.capabilities.exportImage, true);
+assert.strictEqual(capabilityManifest.capabilities.importFile, true);
+assert.ok(capabilityManifest.usages.some(u => u.api === 'Wx.ExportCardPng' && u.status === 'mapped'), 'export bridge usage recorded');
+assert.ok(capabilityManifest.usages.some(u => u.api === 'Wx.ChooseTextFile' && u.status === 'mapped'), 'file import bridge usage recorded');
+assert.ok(capabilityManifest.usages.some(u => u.api === 'Wx.NotifyForeground' && u.status === 'mapped'), 'foreground notify usage recorded');
+assert.ok(!csharpJs.includes('SetFloatingPet') && !csharpJs.includes('NotifyBackground'), 'unavailable platform APIs not emitted');
 assert.ok(fs.existsSync(path.join(previewDir, 'modules.js')) && fs.existsSync(path.join(previewDir, 'preview.css')), 'preview files generated');
 assert.ok(!exists('pages/desk/data.js'), 'no hand-written data module for the C# page');
 
@@ -53,6 +62,10 @@ assert.ok(!exists('pages/desk/data.js'), 'no hand-written data module for the C#
 const store = {};
 const toasts = [];
 let vibrates = 0;
+const savedImages = [];
+let clipboardText = '';
+let nextFileText = '';
+let lastSubscribeTemplate = '';
 global.wx = {
   setStorage(o) { store[o.key] = o.data; if (o.success) o.success(); if (o.complete) o.complete(); },
   getStorage(o) {
@@ -65,6 +78,30 @@ global.wx = {
   vibrateShort(o) { vibrates++; if (o.complete) o.complete(); },
   showLoading(o) { if (o.complete) o.complete(); },
   hideLoading(o) { if (o.complete) o.complete(); },
+  setClipboardData(o) { clipboardText = o.data; if (o.success) o.success(); if (o.complete) o.complete(); },
+  getClipboardData(o) { if (o.success) o.success({ data: clipboardText }); if (o.complete) o.complete(); },
+  chooseMessageFile(o) {
+    if (!nextFileText) { if (o.fail) o.fail({ errMsg: 'cancel' }); if (o.complete) o.complete(); return; }
+    if (o.success) o.success({ tempFiles: [{ path: 'wxfile://save.txt' }] });
+    if (o.complete) o.complete();
+  },
+  getFileSystemManager() {
+    return { readFile(o) { if (o.success) o.success({ data: nextFileText }); if (o.complete) o.complete(); } };
+  },
+  createOffscreenCanvas(o) {
+    const ctx = {
+      fillStyle: '', strokeStyle: '', lineWidth: 0, font: '', textAlign: '',
+      setLineDash() {}, fillRect() {}, strokeRect() {}, fillText() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {},
+    };
+    return { width: o.width, height: o.height, getContext() { return ctx; } };
+  },
+  canvasToTempFilePath(o) { if (o.success) o.success({ tempFilePath: 'wxfile://card.png' }); if (o.complete) o.complete(); },
+  saveImageToPhotosAlbum(o) { savedImages.push(o.filePath); if (o.success) o.success(); if (o.complete) o.complete(); },
+  requestSubscribeMessage(o) {
+    lastSubscribeTemplate = o.tmplIds ? o.tmplIds[0] : '';
+    if (o.success) o.success({ [lastSubscribeTemplate]: 'accept' });
+    if (o.complete) o.complete();
+  },
 };
 
 const RealDate = Date;
@@ -94,6 +131,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 let page;
 const D = () => page.data;
 const call = name => page[name]({});
+const callAsync = name => page[name]({});
 const input = (name, value) => page[name]({ detail: { value } });
 const evt = (name, arg) => page.__event({ currentTarget: { dataset: { evt: name, arg0: arg } }, detail: {} });
 const num = text => Number(String(text).replace(/[^0-9.-]/g, ''));
@@ -537,6 +575,7 @@ function reload() {
   call('RefreshNow');
   assert.ok(D().NoticeText.includes('午休时间到'), 'nap due notice: ' + D().NoticeText);
   assert.ok(vibrates > beforeSleepVibrates, 'vibrate on nap due');
+  assert.ok(toasts.some(t => t.includes('午休时间到')), 'foreground toast sent on nap due');
   call('RefreshNow'); // second poll must not re-notify (Notified flag persisted)
   assert.ok(D().NoticeText.includes('午休时间到'));
   setTime(2026, 12, 26, 23, 25, 0);
@@ -813,6 +852,88 @@ function reload() {
   assert.strictEqual(D().LedgerTotalText, '¥ 6.60', 'month ledger restored after reload');
   assert.strictEqual(D().TodayCostText, snapshot.todayCost);
   console.log('ok persistence round-trip');
+
+  // ------------------------------------------------------------------ export PNG / save backup / legacy JSON import
+  call('OpenMine');
+  const imagesBefore = savedImages.length;
+  await callAsync('ExportMemberCardAsync');
+  assert.strictEqual(savedImages.length, imagesBefore + 1, 'member card PNG saved via offscreen canvas bridge');
+  assert.ok(D().NoticeText.includes('会员证图片已保存'), 'member export notice: ' + D().NoticeText);
+  call('OpenAnnual');
+  await callAsync('ExportAnnualAsync');
+  assert.strictEqual(savedImages.length, imagesBefore + 2, 'annual report PNG saved');
+  assert.ok(D().NoticeText.includes('年度报告图片已保存'));
+  call('CloseSheet');
+  call('OpenMine');
+  call('OpenArchiveFromMine');
+  assert.ok(D().ArchiveRows.length > 0);
+  evt('OpenReceiptById', D().ArchiveRows[0].Id);
+  const imagesBeforeReceipt = savedImages.length;
+  await callAsync('ExportReceiptAsync');
+  assert.strictEqual(savedImages.length, imagesBeforeReceipt + 1, 'receipt PNG saved');
+  assert.ok(D().NoticeText.includes('回执图片已保存'));
+  call('CloseSheet');
+
+  // clipboard backup + restore
+  call('OpenMine');
+  await callAsync('ExportSaveClipboardAsync');
+  assert.ok(clipboardText.startsWith('PIGDESK1'), 'save text copied to clipboard');
+  const restoredName = D().MemberName;
+  call('OpenRenameMine');
+  input('OnNameInput', '临时改名');
+  call('CommitName');
+  assert.strictEqual(D().MemberName, '临时改名');
+  await callAsync('ImportFromClipboardAsync');
+  assert.strictEqual(D().MemberName, restoredName, 'clipboard import restored member name');
+  assert.ok(D().NoticeText.includes('存档已导入'), 'import notice: ' + D().NoticeText);
+
+  // file import of a PIGDESK1 backup
+  nextFileText = clipboardText;
+  call('OpenRenameMine');
+  input('OnNameInput', '临时文件改名');
+  call('CommitName');
+  assert.strictEqual(D().MemberName, '临时文件改名');
+  await callAsync('ImportFromFileAsync');
+  assert.strictEqual(D().MemberName, restoredName, 'file import restored backup');
+
+  // invalid save text
+  nextFileText = 'not a valid save';
+  await callAsync('ImportFromFileAsync');
+  assert.ok(D().NoticeText.includes('无法导入'), 'invalid save rejected: ' + D().NoticeText);
+
+  // legacy desktop/Android prototype.json migration
+  const legacy = {
+    Name: '旧档会员', Joined: '2024-05-01T00:00:00', Number: 'FZ-123456',
+    Menu: ['红烧肉', '米饭'],
+    Entries: [
+      { Type: 2, Title: '旧账单', When: '2024-06-01T12:30:00', Cost: 12.5, Minutes: 0, Category: '餐饮', Seconds: 0, EstimatedPay: 0, IsNap: false, MealId: null, Id: '11111111-1111-1111-1111-111111111111' },
+      { Type: 0, Title: '红烧肉', When: '2024-06-01T12:00:00', Cost: 0, Minutes: 0, Category: '', Seconds: 0, EstimatedPay: 0, IsNap: false, MealId: null, Id: '22222222-2222-2222-2222-222222222222' },
+    ],
+    Sleep: { Remind: true, Notify: true, Reminder: '22:30:00', NextReminder: null, NapMinutes: 30, Pending: null },
+    Pig: { Name: '旧猪', Stamps: [{ Day: '2024-06-01', Task: 0 }], Imported: true, FeedCount: 2, FoodAfterMeal: 70, LastMeal: '2024-06-01T13:00:00' },
+    HourlyRate: 50, Minutes: 30, AvoidRepeats: false, HideHallAmounts: true, NotifyFocus: false,
+    CloseToTray: false, ReduceMotion: true, DarkMode: true, ActiveTimer: null,
+  };
+  nextFileText = JSON.stringify(legacy);
+  await callAsync('ImportFromFileAsync');
+  assert.strictEqual(D().MemberName, '旧档会员');
+  assert.strictEqual(D().MemberNumber, 'FZ-123456');
+  assert.strictEqual(D().MemberJoined, '2024.05.01');
+  assert.strictEqual(D().PetName, '旧猪');
+  assert.strictEqual(D().HideAmountsOn, true);
+  assert.strictEqual(D().DarkModeOn, true);
+  assert.strictEqual(D().ReduceMotionOn, true);
+  assert.strictEqual(D().AvoidRepeatsOn, false);
+  assert.strictEqual(D().NotifyFocusOn, false);
+  assert.ok(D().BedtimeLabel.includes('22:30'), 'legacy reminder time migrated: ' + D().BedtimeLabel);
+  assert.strictEqual(D().DishItems.length, 2);
+  assert.ok(D().NoticeText.includes('存档已导入'));
+  call('OpenArchiveFromHome');
+  assert.strictEqual(D().ArchiveRows.length, 2, 'legacy entries migrated');
+  assert.strictEqual(D().ArchiveRows[0].Title, '旧账单');
+  call('CloseSheet');
+  nextFileText = '';
+  console.log('ok export PNG + save migration + legacy JSON');
 
   // ------------------------------------------------------------------ corrupt storage falls back safely
   store['pigdesk-mini.v1'] = 'PIGDESK1\nE|bad-guid|0|x|2026-01-01 00:00:00|1|0|餐饮|0|0|0|';

@@ -307,6 +307,14 @@ public sealed class BuildTests : IDisposable
         Assert.Contains("PigDeskMini.DeskPage", result.CSharp!.TypeNames);
         Assert.Contains("PigDeskMini.Spending", result.CSharp.TypeNames);
         Assert.Contains("PigDeskMini.AnnualReport", result.CSharp.TypeNames);
+        Assert.Contains("PigDeskMini.PigImport", result.CSharp.TypeNames);
+        Assert.NotNull(result.Capabilities);
+        Assert.True(File.Exists(Path.Combine(result.MiniProgramDirectory, "capabilities.json")));
+        Assert.True(result.Capabilities!.Capabilities[CapabilityIds.ExportImage]);
+        Assert.False(result.Capabilities.Capabilities[CapabilityIds.FloatingWindow]);
+        Assert.Contains(result.Capabilities.Usages, u => u.Api == "Wx.ExportCardPng" && u.Status == "mapped");
+        Assert.Contains(result.Capabilities.Usages, u => u.Api == "Wx.ChooseTextFile" && u.Status == "mapped");
+        Assert.Contains("## Capabilities (`wechat`)", File.ReadAllText(result.ReportPath));
         PageBuildResult page = Assert.Single(result.Pages);
         Assert.Equal("desk", page.Name);
         Assert.True(page.Stats.TemplateExpressions > 100);
@@ -314,6 +322,10 @@ public sealed class BuildTests : IDisposable
         string wxml = File.ReadAllText(page.WxmlPath);
         Assert.Contains("bindtap=\"HomeApply\"", wxml);
         Assert.Contains("data-evt=\"OpenReceiptById\"", wxml);
+        Assert.Contains("bindtap=\"ExportReceiptAsync\"", wxml);
+        Assert.Contains("bindtap=\"ExportMemberCardAsync\"", wxml);
+        Assert.Contains("bindtap=\"ExportAnnualAsync\"", wxml);
+        Assert.Contains("bindtap=\"ImportFromFileAsync\"", wxml);
         Assert.DoesNotContain("@foreach", wxml);
         Assert.DoesNotContain("@onclick", wxml);
         Assert.True(result.MiniProgramBytes < 2 * 1024 * 1024);

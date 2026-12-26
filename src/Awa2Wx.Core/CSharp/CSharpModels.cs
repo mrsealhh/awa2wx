@@ -19,6 +19,8 @@ public sealed class CSharpTranspileOptions
 {
     /// <summary>Relative require path from the compiled module to csharp-runtime.js (e.g. "../runtime/awa2wx-runtime.js").</summary>
     public string RuntimeRequire { get; set; } = "../runtime/awa2wx-runtime.js";
+    /// <summary>Resolved platform capability profile used for compile-time capability gating and diagnostics.</summary>
+    public CapabilityProfile? CapabilityProfile { get; set; }
 }
 
 public sealed class CSharpMethodMetadata
@@ -66,6 +68,8 @@ public sealed class CSharpCompileResult
     public List<CSharpTypeMetadata> Types { get; init; } = new();
     public HashSet<string> TypeNames { get; init; } = new(StringComparer.Ordinal);
     public string Code { get; init; } = string.Empty;
+    /// <summary>Compile-time capability queries and mapped platform API usages collected while emitting JS.</summary>
+    public List<CapabilityUsage> CapabilityUsages { get; init; } = new();
 
     public CSharpTypeMetadata? FindType(string fullOrSimpleName)
     {

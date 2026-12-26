@@ -184,14 +184,20 @@ public static class Awa2WxCompiler
         string? csharpModuleRel = null;
         const string csharpRuntimeRel = "runtime/awa2wx-runtime.js";
         string? csharpRuntimeSource = null;
+        CapabilityProfile capabilityProfile = project.ResolvedCapabilities;
         if (csharpSources.Count > 0)
         {
             string outputRel = NormalizeModulePath(project.CSharp?.Output ?? "generated/csharp.js", "csharp.output");
             string runtimeRequire = ComputeRequirePath(outputRel, csharpRuntimeRel);
-            csharpResult = CSharpTranspiler.Compile(csharpSources, new CSharpTranspileOptions { RuntimeRequire = runtimeRequire });
+            csharpResult = CSharpTranspiler.Compile(csharpSources, new CSharpTranspileOptions
+            {
+                RuntimeRequire = runtimeRequire,
+                CapabilityProfile = capabilityProfile,
+            });
             csharpModuleRel = outputRel;
             csharpRuntimeSource = TemplateAssets.Read("csharp-runtime.js");
         }
+        CapabilityManifest capabilityManifest = capabilityProfile.ToManifest(csharpResult?.CapabilityUsages);
 
         // Validate page behavior/component bindings now that C# types are known.
         foreach (PageConfig page in project.Pages)
@@ -409,6 +415,7 @@ public static class Awa2WxCompiler
         string baseWxss = BuildBaseWxss(globalTokensCss ?? string.Empty, globalStyleSource);
         WriteText(Path.Combine(mpDir, "project.config.json"), BuildProjectConfig(project, appId));
         WriteText(Path.Combine(mpDir, "sitemap.json"), BuildSitemap(project.Name));
+        WriteText(Path.Combine(mpDir, "capabilities.json"), JsonSerializer.Serialize(capabilityManifest, JsonOptions) + "\n");
         WriteText(Path.Combine(mpDir, "app.js"), "// " + GeneratedHeader + "\nApp({});\n");
         WriteText(Path.Combine(mpDir, "app.json"), BuildAppJson(project));
         WriteText(Path.Combine(mpDir, "app.wxss"), baseWxss);
@@ -534,6 +541,7 @@ public static class Awa2WxCompiler
                 WriteText(Path.Combine(previewDir, "index.html"), BuildPreviewIndex(project, plans));
             }
             previewPath = previewDir;
+            WriteText(Path.Combine(previewDir, "capabilities.json"), JsonSerializer.Serialize(capabilityManifest, JsonOptions) + "\n");
         }
 
         // Copy configured static assets last so generated files cannot be overwritten by accident.
@@ -556,6 +564,8 @@ public static class Awa2WxCompiler
             CSharp = csharpResult,
             CSharpModulePath = csharpModuleRel,
             ConfigWarnings = project.Warnings.ToArray(),
+            Capabilities = capabilityManifest,
+            CapabilityManifestPath = Path.Combine(mpDir, "capabilities.json"),
         };
         WriteText(reportPath, BuildReport(project, plans, componentPlans, result));
         return result;
@@ -1282,6 +1292,35 @@ public static class Awa2WxCompiler
             string markupNote = csharpSourceCount == 0 ? " + @code blocks from markup" : " (+ @code blocks from markup)";
             sb.AppendLine($"- C# -> JS: {csharpSourceCount} source file(s){markupNote}, {result.CSharp.Types.Count} type(s) -> `{result.CSharpModulePath}` ({Encoding.UTF8.GetByteCount(result.CSharp.Code)} B); runtime `runtime/awa2wx-runtime.js`");
             sb.AppendLine("- C# types: " + string.Join(", ", result.CSharp.Types.Select(t => $"`{t.FullName}` ({t.Kind})")));
+        }
+        if (result.Capabilities != null)
+        {
+            CapabilityManifest caps = result.Capabilities;
+            sb.AppendLine($"## Capabilities (`{caps.Target}`)");
+            sb.AppendLine();
+            sb.AppendLine($"- Manifest: `capabilities.json` — {caps.Summary.Supported} supported, {caps.Summary.Unavailable} unavailable; {caps.Summary.MappedUsages} mapped API usage(s), {caps.Summary.Queries} capability quer(ies)");
+            sb.AppendLine();
+            sb.AppendLine("| Capability | Enabled | State | Summary | Replacement / notes |");
+            sb.AppendLine("| --- | --- | --- | --- | --- |");
+            foreach (CapabilityDefinition def in caps.Definitions)
+            {
+                bool enabled = caps.Capabilities.TryGetValue(def.Id, out bool v) && v;
+                string state = enabled ? def.State : (def.Configurable ? "disabled" : def.State);
+                sb.AppendLine($"| `{def.Id}` | {(enabled ? "yes" : "no")} | {state} | {def.Summary} | {def.Replacement} |");
+            }
+            sb.AppendLine();
+            if (caps.Usages.Count > 0)
+            {
+                sb.AppendLine("### Capability usage");
+                sb.AppendLine();
+                foreach (CapabilityUsage usage in caps.Usages)
+                {
+                    sb.AppendLine($"- `{usage.Api}` -> `{usage.Capability}` ({usage.Status})" +
+                        (string.IsNullOrEmpty(usage.Location) ? string.Empty : $" at `{usage.Location}`") +
+                        (string.IsNullOrEmpty(usage.Detail) ? string.Empty : $" — {usage.Detail}"));
+                }
+                sb.AppendLine();
+            }
         }
         int totalCharts = plans.Sum(p => p.Stats.Charts);
         if (totalCharts > 0)

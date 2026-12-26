@@ -18,6 +18,9 @@ public sealed class BuildResult
     public string? CSharpModulePath { get; init; }
     /// <summary>Non-fatal config diagnostics from <c>awa2wx.json</c> (unknown properties, empty csharp.sources, ...).</summary>
     public IReadOnlyList<ConfigWarning> ConfigWarnings { get; init; } = Array.Empty<ConfigWarning>();
+    /// <summary>Resolved platform capability manifest (written to <c>capabilities.json</c>).</summary>
+    public CapabilityManifest? Capabilities { get; init; }
+    public string? CapabilityManifestPath { get; init; }
 }
 
 public sealed class PageBuildResult

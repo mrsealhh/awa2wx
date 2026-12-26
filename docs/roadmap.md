@@ -78,6 +78,18 @@
 - [x] **示例 `samples/pigdesk-mini`**：PigDesk 手机版完整移植（五页签 + 底部弹层）：选餐批文/菜单、记账键盘与更正、周/月/年账本/分类占比、专注与摸鱼计时/暂停/跨重启书签、睡务登记/午休倒计时/补记与重叠校验、猪猪养成与成就、会员证/改名、年度报告、设置与本地存储；`verify.js` 约 500 行全流程断言；无头 Chrome 预览实测 13 张截图 0 异常
 - [ ] PigDesk 平台专属能力（透明悬浮桌宠、托盘/系统通知、导出 PNG、桌面/Android 原生宿主）在小程序内未移植；C# fluent AwAUI 页面（`Hall.cs` 等）不在 `awa2wx` 自动迁移范围
 
+## v0.9.0 — 平台能力适配（Capability Profile / 桥接 / 存档迁移）
+
+主题：把桌面/Android 项目里“小程序没有的能力”变成显式能力清单、编译期诊断与可验证桥接。
+
+- [x] **能力配置/报告**：`awa2wx.json` 新增 `target`、`capabilities`；`capabilities.json` + `REPORT.md` Capability 小节；未知/不可开启能力产生配置警告，`--strict` 升级失败；`inspect` 输出 target/capabilities
+- [x] **编译期门控**：`Capabilities.Supports("id")` 常量折叠（`if`/取反/三元裁剪不可达分支）；`Platform.SetFloatingPet/SetTray/NotifyBackground` 在微信目标下编译期报错（含能力 id、文件:行号、替代建议）；关闭已映射能力后调用对应桥接报错
+- [x] **运行时桥接**：`Wx.ExportCardPng`（offscreen Canvas 2D → 相册；浏览器 PNG data URL/下载；Node SVG data URL）、`Wx.NotifyForeground`、`Wx.RequestSubscribeMessage`、`Wx.ChooseTextFile`；浏览器/Node 降级
+- [x] **PigDesk 落地**：回执/会员证/年度报告保存图片；睡眠/就寝前台提醒走 `NotifyForeground`；存档备份（剪贴板/文件）与 PigDesk `prototype.json` 旧存档迁移（`PigImport.cs` 通过 `JsonSerializer` 解析菜单/记录/睡务/养成/设置/书签）
+- [x] **文档与测试**：`docs/capabilities.md`、schema/配置/子集文档更新；CapabilityTests 覆盖编译折叠/裁剪/拒绝/构建清单/strict/运行时桥接；PigDesk `verify.js` 增加导出、剪贴板/文件备份恢复、旧 JSON 迁移回归
+- [ ] AwA.Arc/C# fluent UI 整页自动转换（当前显式标记为手工移植，映射表见 capabilities.md）
+- [ ] 强类型 `Wx.Request`、WebSocket/设备 API 等其余 Issue #9 桥接
+
 ## v0.5.0 — 现代 C# 语法子集 + 运行时语义修复
 
 主题：让真实 AwAUI / C# 业务代码更少改写就能编译，并修复评审发现的语义缺陷。

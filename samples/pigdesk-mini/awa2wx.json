@@ -1,6 +1,17 @@
 {
   "name": "pigdesk-mini",
   "appId": "touristappid",
+  "target": "wechat",
+  "capabilities": {
+    "floatingWindow": false,
+    "tray": false,
+    "backgroundNotify": false,
+    "foregroundNotify": true,
+    "subscribeMessage": true,
+    "exportImage": true,
+    "importFile": true,
+    "storage": true
+  },
   "preview": true,
   "window": {
     "navigationBarTitleText": "猪事办 · PigDesk",
@@ -15,6 +26,7 @@
   "csharp": {
     "sources": [
       "logic/PigModels.cs",
+      "logic/PigImport.cs",
       "logic/DeskPage.cs"
     ],
     "output": "generated/csharp.js"

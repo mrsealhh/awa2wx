@@ -1,11 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 — 2026-12-26
+
+主题：解决 issue #4（CSS 嵌套与 `@media`）与 issue #2（动态 class 自动推导），并补充 DevTools pigdesk 场景。
 
 ### Added
 
-- **动态 class 自动推导（v0.12，issue #2）**：`ClassInference` 从页面 `data`/`runtime`/`behavior` JS 与 `component` 页 `csharp.sources`/`@code` 的字符串字面量提取空白分隔的合法 class token，并与 `styleSheet` class 选择器（含嵌套规则）求交后加入 `UsedClasses`，自动保留运行期动态 class 对应规则；`extraClasses` 保持并集，无 `styleSheet` 时跳过；`PageBuildResult.InferredClasses`（排序）、`BuildResult.InferenceWarnings`（非致命，不影响 `--strict`）与 `REPORT.md` 每页 `- Inferred dynamic classes:` 提供可解释性；插值/拼接片段不拼接。新增 `ClassInferenceTests`（9 个用例，总计 171 tests）。
-- `tools/devtools-verify` 新增 `pigdesk` 场景：在微信开发者工具模拟器真实操作 `samples/pigdesk-mini`（选餐批文 → 记账/键盘 → 账本 → 专注/养成/我的 → 会员证 PNG 导出 → 档案/回执 → 睡眠弹层），0 异常；文档补充 PigDesk 示例可直接编译与验证说明（测试 AppID 仅本地 `--appid` 传入，不提交仓库）。
+- **CssTools 嵌套 CSS + `@media`（Issue #4）**：
+  - 递归规则树 + 扁平化：后代嵌套、`&`（`:hover`/`>`/复合/反向/相邻）、多选择器笛卡尔积、声明与嵌套并存合并；顶层 token 规则保持；嵌套 `@media` 裸声明归属外层选择器
+  - 顶层/规则内 `@media` 保留并按可达 class 逐规则过滤、空块丢弃、被引用 `@keyframes` 提升；预览 `ToPreviewCss` 兼容
+  - 不支持的 at-rule（`@supports`/`@layer`/`@container`/`@import`/`@theme` 等）不再静默：安全跳过并记录 `CssAnalysis.Diagnostics`（`css-unsupported-at-rule`），`REPORT.md` 输出 `## CSS diagnostics`
+  - 扁平 CSS 输出字节级回归锁定；`samples/awalens-mini` 因保留 4 个 `@media` 块增加规则（预期修复）；`CssNestedTests` 9 个用例
+- **动态 class 自动推导（Issue #2）**：
+  - 新增 `ClassInference.cs`：扫描页面 `data`/`runtime`/`behavior` JS 字符串/模板字面量片段，`component` 页 `csharp.sources` 与 `@code` C# 普通/逐字/原始/插值字符串字面量；提取合法 class token 并与 `styleSheet` class 选择器（含嵌套规则/`@media`）求交；命中项在 `CssTools.Analyze` 前加入 `UsedClasses`；`extraClasses` 并集保留；无 `styleSheet` 跳过；C# 提取按构建缓存
+  - 可解释：`PageBuildResult.InferredClasses`（排序）、`BuildResult.InferenceWarnings`（独立于 `ConfigWarnings`，不影响 `--strict`）、`REPORT.md` 每页 `- Inferred dynamic classes:`；`ClassInferenceTests` 9 个用例
+  - 限制：不拼接插值/字符串拼接片段（`$"tone-{state}"` 等需完整字面量或 `extraClasses`）；未加引号 JS 对象键不扫描；组件 WXSS 保留既有组件 C# token 启发式
+- **DevTools 自动化**：新增 `pigdesk` 场景（模拟器真实操作 `samples/pigdesk-mini` 选餐/记账/账本/计时/养成/会员证 PNG 导出/睡眠弹层，0 异常）；文档更新
+
+### Verification / Release
+
+- `dotnet test`：180 passed（162 + 9 + 9）；`scripts/verify.ps1` 全绿（8 示例 + Node 回归）
+- Release 资产仅上传安装包（`Awa2Wx.Core.0.12.0.nupkg`、`Awa2Wx.Cli.0.12.0.nupkg`）
 
 ## 0.11.0 — 2026-12-26
 

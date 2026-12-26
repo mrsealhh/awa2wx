@@ -1,7 +1,7 @@
-Read and follow [AGENTS.md](../AGENTS.md) for architecture, commands, extension recipes, verification checklist and hard boundaries. Current version: v0.11.0.
+Read and follow [AGENTS.md](../AGENTS.md) for architecture, commands, extension recipes, verification checklist and hard boundaries. Current version: v0.12.0.
 
 Key rules:
-- Run `scripts/verify.ps1` (or `sh scripts/verify.sh`) after changes: 162 xUnit tests + 8 sample builds + 8 Node regressions.
+- Run `scripts/verify.ps1` (or `sh scripts/verify.sh`) after changes: 180 xUnit tests + 8 sample builds + 8 Node regressions.
 - Unsupported C#/AwaUI syntax must throw `CompileException`; do not silently downgrade. Template lowering errors must point to `.awaui:line`.
 - Never hand-edit `artifacts/` or `dist/`; modify compiler sources, templates or `samples/*/` inputs.
 - Keep the fast syntactic path in `CSharpEmitter.EmitObjectCreation` for large object/collection initializers (~196s regression if removed).

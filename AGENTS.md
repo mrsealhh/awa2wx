@@ -1,7 +1,7 @@
 # AGENTS.md — awa2wx 项目入口（人类 + AI 协作者）
 
 > **先读这一页**。目标：用最短上下文让 Agent 能定位代码、做修改、跑验证、不破坏边界。
-> 仓库：`awa2wx`（AwAUI `.awaui` + C# → 微信小程序 WXML/WXSS/JS/JSON）。当前版本 `0.11.0`。
+> 仓库：`awa2wx`（AwAUI `.awaui` + C# → 微信小程序 WXML/WXSS/JS/JSON）。当前版本 `0.12.0`。
 
 ## 1. 一句话与成功标准
 
@@ -119,7 +119,7 @@ awa2wx.json
 
 ## 5. 当前能力与明确边界
 
-**可用（v0.11.0）**
+**可用（v0.12.0）**
 - `.awaui`: `div/span/text/input/scroll-view/image/button`、`@if/else if/else`、`@foreach`、`@key`、`@expr`/`@(expr)`、`@onclick/@oninput/...`、`<AppIcon>`；`<Chart Data="..." Height="220" Kind="bar|line|pie|donut" ShowLegend="true" @ontap="Method" />` → `<awa-chart>` 组件 + `runtime/awa2wx-canvas.js`（仅使用图表时写出，页面 `.json` 自动 `usingComponents`，预览用 `<canvas>` 绘制）。
 - 模板表达式：普通页面仍是 JS 兼容子集；**含 `@code` 的页面**或 `"csharpTemplates": true` 的组件页走 `TemplateLowering.cs`：顶层 C# 表达式/`@if` 生成 `__tpl_*`/`__tpl_cond_*`，`@if` 模式绑定变量生成匹配/绑定访问器（顶层每次 refresh 单次求值缓存），`@foreach`/`@for`/`@while` 生成 `__loop_N` 包装项（成员透传 + 每项 eager 快照的表达式/条件/key/局部块），`@switch` lower 为 `wx:if`/`wx:elif`/`wx:else`，内联 `@{ ... }` 语句块支持顶层/分支/循环体（分支惰性执行、循环按项字段），事件 lambda/块 lambda 生成 `__evt_*` 包装（`__bindings`，可捕获模式变量/块局部，支持顶层 `async` 块 lambda），`e => ...` 输入 lambda 适配 `AwAUI.InputEvent`，循环内成员对象调用 `() => Store.Delete(item.Id)` 生成 `data-arg` 派发包装；同名嵌套迭代变量、多参数/循环内 `async` lambda、嵌套子模式绑定、`@switch` `when`/范围标签、循环内依赖循环变量的成员接收者等显式报 `.awaui:line` 错误。
 - `@code` 块：自动合成 partial C# 组件（`MarkupCSharpSynthesizer`），`[State] _field` → PascalCase 属性，嵌套类型扁平化 `Outer_Inner`，`AwAUI.UI.Component` prelude stub + `OnMount/OnUnmount` 生命周期，`#line` 映射错误到 `.awaui` 行。
@@ -164,7 +164,7 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 
 ## 7. 验证清单（提交前）
 
-- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（171 tests + 8 samples + Node 回归）
+- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（180 tests + 8 samples + Node 回归）
 - [ ] 新增语言/语法特性有失败用例（验证不支持的报错）与成功用例
 - [ ] 涉及 UI 输出时检查 `artifacts/sample/REPORT.md` 包体变化，保持主包 < 2MB
 - [ ] 涉及模板/CSS/事件时更新对应 docs（`supported-subset.md` / `configuration.md` / `csharp-subset.md`）

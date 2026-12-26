@@ -14,7 +14,7 @@
 - [x] **测试/文档**：`tests/Awa2Wx.Tests/ClassInferenceTests.cs`（9 个用例）；更新 `docs/configuration.md`、`docs/supported-subset.md`、`docs/architecture.md`、README/AGENTS/llms.txt
 - [ ] 限制：不拼接插值/字符串拼接片段（`$"tone-{state}"`、`` `tone-${state}` ``、`"tone-" + state` 不会推导为 `tone-warning`），不做表达式求值或跨变量传播；未加引号的 JS 对象键不扫描；字面量按空白分词（带标点/拼接文本不拆分）；仍需完整字面量或 `extraClasses` 覆盖动态拼接类名；组件 WXSS 继续使用既有组件 C# token 启发式
 
-## v0.11.0 — 原生 WXML 容器标签（PR #12）
+## v0.11.0 — 原生 WXML 容器标签（PR #12，上一版本）
 
 - [x] 内建标签 `textarea`/`label`/`swiper`/`swiper-item`/`picker`（含属性和 children 规则、textarea 子内容明确报错）；新增事件 `linechange`/`keyboardheightchange`/`animationfinish`/`transition`/`cancel`/`columnchange`
 - [x] 浏览器预览 `wxml-shim.js` 修复自闭合 `<textarea />` HTML 解析问题，保留 `label`/`swiper`/`picker` 结构与基础交互（结构性预览，不模拟微信原生轮播/选择器弹层）

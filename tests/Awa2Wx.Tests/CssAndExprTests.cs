@@ -38,8 +38,11 @@ public sealed class CssAndExprTests
         Assert.DoesNotContain("@import", result.SharedCss);
         Assert.DoesNotContain("@theme", result.SharedCss);
         Assert.DoesNotContain("::-webkit-scrollbar", result.SharedCss);
-        Assert.DoesNotContain("@media", result.SharedCss);
+        Assert.Contains("@media (max-width: 600px)", result.SharedCss);
+        Assert.Contains("padding: 8px;", result.SharedCss);
         Assert.Equal(1, result.KeyframesKept);
+        Assert.Contains(result.Diagnostics, d => d.Code == CssTools.UnsupportedAtRuleDiagnosticCode && d.Message.Contains("@import"));
+        Assert.Contains(result.Diagnostics, d => d.Code == CssTools.UnsupportedAtRuleDiagnosticCode && d.Message.Contains("@theme"));
     }
 
     [Fact]

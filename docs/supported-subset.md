@@ -194,10 +194,20 @@ __event: function (e) {
 
 ## 8. CSS 抽取（`styleSheet`）
 
-- 全局 Token：**所有只包含 `--*` 自定义属性声明的顶层规则**都会写入 `app.wxss`；`:root` 会改写成 `page`，其他选择器（`.lens-root`、`.lens-root.dark`、`.root.dark` 等）原样保留。
-- 页内共享规则：按生成 WXML 中的 class + `extraClasses` 过滤顶层规则；只保留至少一个选择器命中的规则；跳过 `::-webkit-*`、`:root`、`html/body` 开头的选择器；忽略 `@media`、`@container`、`@supports` 等嵌套块；跳过 `@import`、`@theme`。
-- 被保留规则中 `animation` / `animation-name` 引用的 `@keyframes` 会被复制。
-- `pageWxss` 中的手写覆盖（移动端布局、`mp-*` 类、`sticky`、表格滚动等）原样追加在抽取规则之后。
+- 全局 Token：**所有只包含 `--*` 自定义属性声明的顶层规则**都会写入 `app.wxss`；`:root` 会改写成 `page`，其他选择器（`.lens-root`、`.lens-root.dark`、`.root.dark` 等）原样保留。嵌套规则中的自定义属性只作为普通共享规则扁平化，不会升级为全局 Token。
+- 嵌套 CSS / CSS Nesting（v0.12，Issue #4）：顶层规则内可嵌套样式规则与 `@media`，抽取前扁平化为标准 WXSS 选择器（WXSS 对嵌套语法支持不可靠）：
+  - 后代嵌套：`.card { .title { ... } }` → `.card .title`；支持任意深度。
+  - `&` 展开：`&:hover` → `.card:hover`、`& > .x` → `.card > .x`、`&.active` → `.card.active`、`.dark &` → `.dark .card`、`& + &` → `.card + .card`；子选择器不含 `&` 时等价于后代选择器。
+  - 多选择器笛卡尔积：`.a, .b { & > .c, .x { ... } }` → `.a > .c, .b > .c, .a .x, .b .x`。
+  - 与嵌套规则并列的声明保留在父规则中（按声明顺序合并到父规则）；只有嵌套子规则、没有自身声明的父选择器不输出空规则。
+  - 嵌套在规则内的 `@media` 中可直接写声明（作用于外层选择器）或继续嵌套规则/`&` 选择器。
+- `@media` 支持（v0.12）：顶层与规则内嵌套的 `@media <condition> { ... }` 都会保留条件并输出 `@media ... { ... }`；内部规则同样参与可达 class 过滤，媒体块内没有任何规则命中时整个块被丢弃；媒体块内引用的 `@keyframes` 若被保留规则引用会提升到共享规则区顶部输出；媒体块内的嵌套 `@media` 保持结构嵌套（条件不做合并）。
+- 页内共享规则：按生成 WXML 中的 class + `extraClasses` 过滤每个扁平原规则；只保留至少一个选择器命中的规则；跳过 `::-webkit-*`、包含 `:root`、`html`/`body` 开头以及不含 class 的选择器（媒体块内同样适用）。
+- 被保留规则（含 `@media` 内保留规则）中 `animation` / `animation-name` 引用的 `@keyframes` / `@-webkit-keyframes` 会被复制，未被引用的关键帧丢弃。
+- 其他 at-rule（`@import`、`@theme`、`@supports`、`@layer`、`@container`、`@font-face` 等）：**不会静默吞掉**——安全跳过整个 at-rule，在 `CssAnalysis.Diagnostics` 记录 `warning` / `css-unsupported-at-rule` 诊断（包含 at-rule 文本），并在构建报告 `REPORT.md` 的 `## CSS diagnostics` 章节列出；不会写入 WXSS。当前这些 at-rule 的块内容不做内部扁平化或降级。
+- `pageWxss` 中的手写覆盖（移动端布局、`mp-*` 类、`sticky`、表格滚动等）原样追加在抽取规则之后（不经过嵌套/`@media` 处理）。
+- 预览 CSS 转换（`ToPreviewCss`）会处理扁平化后的规则与 `@media` 块：`page` → `body`，`view/text/image/scroll-view` → 预览 HTML 标签。
+- 已知限制：嵌套声明在父规则内按源码声明顺序合并，父规则整体输出在嵌套子规则之前（极端的“嵌套规则后再覆盖同名属性”级联顺序会归一化）；不支持的 at-rule 内部规则直接跳过；`rpx` 自动转换与完整 CSS 兼容诊断仍待后续。
 - 微信对 WXSS 有自己的限制与差异；未识别的属性不会报错，但可能在真机上被忽略，建议在开发者工具 / 真机复核。
 
 ## 9. 预览器（`preview/`）

@@ -1475,6 +1475,30 @@ public static class Awa2WxCompiler
                 sb.AppendLine();
             }
         }
+        bool hasCssDiagnostics = plans.Any(p => p.Css != null && p.Css.Diagnostics.Count > 0)
+            || componentPlans.Any(c => c.Css != null && c.Css.Diagnostics.Count > 0);
+        if (hasCssDiagnostics)
+        {
+            sb.AppendLine("## CSS diagnostics");
+            sb.AppendLine();
+            foreach (PagePlan plan in plans)
+            {
+                if (plan.Css == null) continue;
+                foreach (Diagnostic diagnostic in plan.Css.Diagnostics)
+                {
+                    sb.AppendLine($"- `{plan.Config.Name}`: {diagnostic}");
+                }
+            }
+            foreach (ComponentPlan cplan in componentPlans)
+            {
+                if (cplan.Css == null) continue;
+                foreach (Diagnostic diagnostic in cplan.Css.Diagnostics)
+                {
+                    sb.AppendLine($"- `<{cplan.Workspace.Tag}>`: {diagnostic}");
+                }
+            }
+            sb.AppendLine();
+        }
         sb.AppendLine("## Generated mini program files");
         sb.AppendLine();
         sb.AppendLine("| File | Size |");

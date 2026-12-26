@@ -1,6 +1,13 @@
 # 路线图
 
-## v0.11.0 — 原生 WXML 容器标签（PR #12，当前版本）
+## v0.12.0 — CssTools 嵌套 CSS & `@media`（Issue #4）
+
+- [x] **嵌套 CSS 扁平化**：递归规则树解析任意深度嵌套；后代、`&`（hover/子代/复合/反向/相邻）、多选择器笛卡尔积展开为 WXSS 标准选择器；并列声明保留在父规则；Token 仅顶层抽取；嵌套 `@media` 中的裸声明归属外层选择器。
+- [x] **`@media` 支持**：顶层与规则内嵌套媒体块逐条执行可达 class 过滤，无命中规则时整块丢弃；媒体块内被引用 `@keyframes` 提升保留；预览 `ToPreviewCss` 兼容扁平规则与媒体块。
+- [x] **at-rule 诊断（Issue #4 完成）**：`@supports`/`@layer`/`@container`/`@import`/`@theme` 等不支持 at-rule 安全跳过并记录 `CssAnalysis.Diagnostics`（`warning` / `css-unsupported-at-rule`），`REPORT.md` 输出 `## CSS diagnostics`，不再静默吞掉。
+- [x] **测试/文档**：新增 `tests/Awa2Wx.Tests/CssNestedTests.cs`（9 用例：嵌套/`&`/多选择器/嵌套媒体/顶层媒体过滤/token+keyframes/诊断/扁平回归/预览/端到端构建）；更新 `docs/supported-subset.md`、`docs/architecture.md`、README；全量 171 tests + 8 samples + `scripts/verify.ps1` 全绿（`awalens-mini` 因支持 `@media` 新增 4 个媒体块，属预期修复）。
+
+## v0.11.0 — 原生 WXML 容器标签（PR #12，上一版本）
 
 - [x] 内建标签 `textarea`/`label`/`swiper`/`swiper-item`/`picker`（含属性和 children 规则、textarea 子内容明确报错）；新增事件 `linechange`/`keyboardheightchange`/`animationfinish`/`transition`/`cancel`/`columnchange`
 - [x] 浏览器预览 `wxml-shim.js` 修复自闭合 `<textarea />` HTML 解析问题，保留 `label`/`swiper`/`picker` 结构与基础交互（结构性预览，不模拟微信原生轮播/选择器弹层）
@@ -239,7 +246,8 @@
 - [x] **自定义组件 M2（v0.7）**：slot/children（默认/命名）、组件事件零参 lambda/带参调用包装、有状态浏览器预览、外部组件 `csharpTemplates`；剩余：ref/out props、组件 CSS 动态 class 推导、真实小程序多实例隔离
 - [ ] 组件 M2 剩余项：带参/async lambda、slot fallback、ref/out 活对象 prop、组件 CSS 动态 class 自动推导、真实 DevTools 多实例验证
 - [ ] 更多 `.awaui` 标签/属性（textarea、form、label、swiper、picker、rich-text）
-- [ ] CssTools 嵌套规则 / `@media` / rpx 转换与兼容性诊断
+- [x] CssTools 嵌套规则 / `@media` / 兼容性诊断（v0.12，Issue #4）
+- [ ] CssTools `rpx` 转换与更多 CSS 兼容诊断
 - [ ] 自动从 data/runtime 推导动态 class
 - [ ] 预览器增强：多页切换、更多 WXML 事件、错误浮层、热刷新
 

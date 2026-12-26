@@ -173,6 +173,9 @@ internal sealed class CSharpEmitter
             string full = named.OriginalDefinition.ToDisplayString();
             if (full == "System.Guid") return "\"guid\"";
             if (full == "System.DateTime") return "\"datetime\"";
+            if (full == "System.DateTimeOffset") return "\"dto\"";
+            if (full == "System.DateOnly") return "\"dateOnly\"";
+            if (full == "System.TimeOnly") return "\"timeOnly\"";
             if (full == "System.Text.Json.JsonElement") return "\"jsonElement\"";
             if (full is "System.Collections.Generic.List<T>" or "System.Collections.Generic.IEnumerable<T>"
                 or "System.Collections.Generic.ICollection<T>" or "System.Collections.Generic.IReadOnlyList<T>"
@@ -183,6 +186,19 @@ internal sealed class CSharpEmitter
             if (full == "System.Collections.Generic.HashSet<T>")
             {
                 return $"{{ kind: \"hashset\", elem: {EmitJsonTypeDescriptor(named.TypeArguments[0], context, strict)} }}";
+            }
+            if (full == "System.Collections.Generic.SortedSet<T>")
+            {
+                return $"{{ kind: \"sortedset\", elem: {EmitJsonTypeDescriptor(named.TypeArguments[0], context, strict)} }}";
+            }
+            if (full == "System.Collections.Generic.SortedDictionary<TKey, TValue>")
+            {
+                if (!strict && named.TypeArguments[0].SpecialType != SpecialType.System_String) return "\"any\"";
+                if (named.TypeArguments[0].SpecialType != SpecialType.System_String)
+                {
+                    throw new CompileException($"Unsupported JsonSerializer.Deserialize<T> dictionary key type '{named.TypeArguments[0].ToDisplayString()}' at line {GetLine(context)}; only SortedDictionary<string, T> is supported.");
+                }
+                return $"{{ kind: \"sorteddict\", val: {EmitJsonTypeDescriptor(named.TypeArguments[1], context, strict)} }}";
             }
             if (full == "System.Collections.Generic.Dictionary<TKey, TValue>")
             {
@@ -1373,8 +1389,12 @@ internal sealed class CSharpEmitter
     {
         string? full = containing?.OriginalDefinition.ToDisplayString();
         if (full == "System.DateTime" && name is "Now" or "UtcNow" or "Today" or "MinValue" or "MaxValue") return "__cs.DateTime." + name;
+        if (full == "System.DateTimeOffset" && name is "Now" or "UtcNow" or "MinValue" or "MaxValue") return "__cs.DateTimeOffset." + name;
+        if (full == "System.DateOnly" && name is "Today" or "MinValue" or "MaxValue") return "__cs.DateOnly." + name;
+        if (full == "System.TimeOnly" && name is "MinValue" or "MaxValue") return "__cs.TimeOnly." + name;
         if (full == "System.TimeSpan" && name is "Zero" or "MinValue" or "MaxValue") return "__cs.TimeSpan." + name;
         if (full == "System.Guid" && name == "Empty") return "__cs.Guid.Empty";
+        if (full == "System.Text.Encoding" && name == "UTF8") return "__cs.Encoding.UTF8";
         if (full == "System.Text.Json.JsonNamingPolicy" && name == "CamelCase") return "\"camel\"";
         return null;
     }
@@ -1388,7 +1408,7 @@ internal sealed class CSharpEmitter
     {
         if (type == null) return false;
         if (type is IArrayTypeSymbol) return true;
-        if (type.Name is "List" or "Dictionary" or "ICollection" or "IList" or "IReadOnlyCollection" or "IReadOnlyList" or "IEnumerable" or "HashSet")
+        if (type.Name is "List" or "Dictionary" or "ICollection" or "IList" or "IReadOnlyCollection" or "IReadOnlyList" or "IEnumerable" or "HashSet" or "SortedSet" or "SortedDictionary" or "ISet" or "IReadOnlySet")
         {
             return true;
         }
@@ -1414,6 +1434,7 @@ internal sealed class CSharpEmitter
     private static readonly HashSet<string> SupportedConvertMethods = new(StringComparer.Ordinal)
     {
         "ToInt32", "ToInt64", "ToInt16", "ToByte", "ToDouble", "ToSingle", "ToDecimal", "ToBoolean", "ToString", "ToChar", "ToDateTime",
+        "ToBase64String", "FromBase64String",
     };
 
     private static readonly Dictionary<string, HashSet<string>> SupportedBclInstanceMembers = new(StringComparer.Ordinal)
@@ -1424,6 +1445,39 @@ internal sealed class CSharpEmitter
             "AddDays", "AddHours", "AddMinutes", "AddSeconds", "AddMilliseconds", "AddTicks", "AddMonths", "AddYears", "Add", "Subtract",
             "ToUniversalTime", "ToLocalTime",
             "ToString", "ToShortDateString", "ToShortTimeString", "ToLongDateString", "ToLongTimeString", "CompareTo", "Equals",
+        },
+        ["System.DateTimeOffset"] = new(StringComparer.Ordinal)
+        {
+            "Year", "Month", "Day", "Hour", "Minute", "Second", "Millisecond", "DayOfWeek", "DayOfYear", "Date", "TimeOfDay",
+            "Ticks", "UtcTicks", "Offset", "DateTime", "UtcDateTime", "LocalDateTime",
+            "AddDays", "AddHours", "AddMinutes", "AddSeconds", "AddMilliseconds", "AddTicks", "AddMonths", "AddYears", "Add", "Subtract",
+            "ToOffset", "ToUniversalTime", "ToLocalTime", "ToUnixTimeSeconds", "ToUnixTimeMilliseconds",
+            "ToString", "CompareTo", "Equals",
+        },
+        ["System.DateOnly"] = new(StringComparer.Ordinal)
+        {
+            "Year", "Month", "Day", "DayOfWeek", "DayOfYear", "DayNumber",
+            "AddDays", "AddMonths", "AddYears", "ToDateTime", "ToString", "CompareTo", "Equals",
+        },
+        ["System.TimeOnly"] = new(StringComparer.Ordinal)
+        {
+            "Hour", "Minute", "Second", "Millisecond", "Ticks",
+            "Add", "AddHours", "AddMinutes", "AddSeconds", "ToTimeSpan", "ToString", "CompareTo", "Equals",
+        },
+        ["System.Text.Encoding"] = new(StringComparer.Ordinal)
+        {
+            "GetBytes", "GetString", "GetByteCount", "ToString",
+        },
+        ["System.Collections.Generic.SortedSet<T>"] = new(StringComparer.Ordinal)
+        {
+            "Count", "Min", "Max", "Add", "Remove", "Contains", "Clear", "GetViewBetween", "RemoveWhere",
+            "UnionWith", "IntersectWith", "ExceptWith", "SymmetricExceptWith",
+            "IsSubsetOf", "IsSupersetOf", "IsProperSubsetOf", "IsProperSupersetOf", "Overlaps", "SetEquals",
+            "ToArray", "ToList",
+        },
+        ["System.Collections.Generic.SortedDictionary<TKey, TValue>"] = new(StringComparer.Ordinal)
+        {
+            "Count", "Keys", "Values", "Add", "Remove", "Clear", "ContainsKey", "ContainsValue", "TryGetValue", "GetValueOrDefault",
         },
         ["System.Guid"] = new(StringComparer.Ordinal)
         {
@@ -1615,6 +1669,9 @@ internal sealed class CSharpEmitter
                 }
             }
             if (containingFull == "System.DateTime") return EmitDateTimeStatic(invocation, method, args);
+            if (containingFull == "System.DateTimeOffset") return EmitDateTimeOffsetStatic(invocation, method, args);
+            if (containingFull == "System.DateOnly") return EmitDateOnlyStatic(invocation, method, args);
+            if (containingFull == "System.TimeOnly") return EmitTimeOnlyStatic(invocation, method, args);
             if (containingFull == "System.Guid")
             {
                 if (method.Name == "NewGuid" && args.Count == 0) return "__cs.Guid.NewGuid()";
@@ -1630,6 +1687,10 @@ internal sealed class CSharpEmitter
                 if (!SupportedConvertMethods.Contains(method.Name))
                 {
                     throw new CompileException($"Unsupported BCL static member 'System.Convert.{method.Name}' at line {GetLine(invocation)}.");
+                }
+                if (method.Name is "ToBase64String" or "FromBase64String" && args.Count != 1)
+                {
+                    throw new CompileException($"Unsupported BCL static member overload 'System.Convert.{method.Name}' with {args.Count} arguments at line {GetLine(invocation)}; only the single-argument overload is supported.");
                 }
                 return $"__cs.Convert.{method.Name}({ArgsText()})";
             }
@@ -1675,11 +1736,30 @@ internal sealed class CSharpEmitter
         }
 
         // Known BCL runtime classes: validate the member explicitly (unsupported members fail loudly).
-        if (containingFull != null && SupportedBclInstanceMembers.TryGetValue(containingFull, out HashSet<string>? allowedBclMembers))
+        string? bclMemberOwner = containingFull;
+        if (bclMemberOwner != null && !SupportedBclInstanceMembers.ContainsKey(bclMemberOwner) && containing != null)
+        {
+            bclMemberOwner = containing.OriginalDefinition.ToDisplayString();
+        }
+        if (bclMemberOwner != null && SupportedBclInstanceMembers.TryGetValue(bclMemberOwner, out HashSet<string>? allowedBclMembers))
         {
             if (!allowedBclMembers.Contains(method.Name))
             {
-                throw new CompileException($"Unsupported BCL member '{containingFull}.{method.Name}' at line {GetLine(invocation)}.");
+                throw new CompileException($"Unsupported BCL member '{bclMemberOwner}.{method.Name}' at line {GetLine(invocation)}.");
+            }
+            if (bclMemberOwner == "System.Text.Encoding")
+            {
+                bool supportedEncodingCall = method.Name switch
+                {
+                    "GetBytes" or "GetByteCount" => args.Count == 1 && method.Parameters.Length == 1 && method.Parameters[0].Type.SpecialType == SpecialType.System_String,
+                    "GetString" => args.Count == 1 && method.Parameters.Length == 1 && method.Parameters[0].Type is IArrayTypeSymbol byteArray && byteArray.ElementType.SpecialType == SpecialType.System_Byte,
+                    "ToString" => args.Count == 0,
+                    _ => false,
+                };
+                if (!supportedEncodingCall)
+                {
+                    throw new CompileException($"Unsupported BCL member overload 'System.Text.Encoding.{method.Name}' at line {GetLine(invocation)}; supported: GetBytes(string), GetByteCount(string), GetString(byte[]) and ToString().");
+                }
             }
             if (invokedReceiver == null) throw Unsupported(invocation, "Unsupported BCL instance receiver form.");
             if (method.Name == "ToString")
@@ -1690,7 +1770,7 @@ internal sealed class CSharpEmitter
                         ? $"__cs.Guid.ToString({invokedReceiver}, {EmitExpression(args[0])})"
                         : $"__cs.Guid.ToString({invokedReceiver})";
                 }
-                if (containingFull is "System.DateTime" or "System.TimeSpan")
+                if (containingFull is "System.DateTime" or "System.TimeSpan" or "System.DateTimeOffset" or "System.DateOnly" or "System.TimeOnly")
                 {
                     // Keep the format argument; drop IFormatProvider (not needed by the runtime).
                     int formatIndex = -1;
@@ -1761,7 +1841,7 @@ internal sealed class CSharpEmitter
         }
 
         // Instance BCL methods on List/Dictionary/HashSet/array (runtime keeps C# PascalCase method names).
-        if (containing != null && (containing.Name is "List" or "Dictionary" or "HashSet" or "ICollection" or "IList" or "IDictionary" or "IReadOnlyList" or "IReadOnlyCollection" or "ISet" or "IReadOnlySet"))
+        if (containing != null && (containing.Name is "List" or "Dictionary" or "HashSet" or "SortedSet" or "SortedDictionary" or "ICollection" or "IList" or "IDictionary" or "IReadOnlyList" or "IReadOnlyCollection" or "ISet" or "IReadOnlySet"))
         {
             if (invokedReceiver != null)
             {
@@ -1809,8 +1889,80 @@ internal sealed class CSharpEmitter
             case "FromMilliseconds":
             case "FromTicks":
                 return $"__cs.TimeSpan.{method.Name}({EmitExpression(args[0])})";
+            case "Parse":
+                if (args.Count < 1) throw Unsupported(invocation, "TimeSpan.Parse requires an input string.");
+                return $"__cs.TimeSpan.Parse({EmitExpression(args[0])})";
+            case "ParseExact":
+                if (args.Count < 2) throw Unsupported(invocation, "TimeSpan.ParseExact requires input and format.");
+                return $"__cs.TimeSpan.ParseExact({EmitExpression(args[0])}, {EmitExpression(args[1])})";
             default:
                 throw new CompileException($"Unsupported BCL static member 'System.TimeSpan.{method.Name}' at line {GetLine(invocation)}.");
+        }
+    }
+
+    private string EmitDateTimeOffsetStatic(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        switch (method.Name)
+        {
+            case "Parse":
+                if (args.Count < 1) throw Unsupported(invocation, "DateTimeOffset.Parse requires an input string.");
+                return $"__cs.DateTimeOffset.Parse({EmitExpression(args[0])})";
+            case "ParseExact":
+                if (args.Count < 2) throw Unsupported(invocation, "DateTimeOffset.ParseExact requires input and format.");
+                return $"__cs.DateTimeOffset.ParseExact({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+            case "Compare":
+                if (args.Count < 2) throw Unsupported(invocation, "DateTimeOffset.Compare requires two values.");
+                return $"__cs.DateTimeOffset.Compare({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+            case "Equals":
+                if (args.Count < 2) throw Unsupported(invocation, "DateTimeOffset.Equals requires two values.");
+                return $"__cs.DateTimeOffset.Equals({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+            default:
+                throw new CompileException($"Unsupported BCL static member 'System.DateTimeOffset.{method.Name}' at line {GetLine(invocation)}.");
+        }
+    }
+
+    private string EmitDateOnlyStatic(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        switch (method.Name)
+        {
+            case "FromDateTime":
+                if (args.Count < 1) throw Unsupported(invocation, "DateOnly.FromDateTime requires a DateTime.");
+                return $"__cs.DateOnly.FromDateTime({EmitExpression(args[0])})";
+            case "FromDayNumber":
+                if (args.Count < 1) throw Unsupported(invocation, "DateOnly.FromDayNumber requires a day number.");
+                return $"__cs.DateOnly.FromDayNumber({EmitExpression(args[0])})";
+            case "Parse":
+                if (args.Count < 1) throw Unsupported(invocation, "DateOnly.Parse requires an input string.");
+                return $"__cs.DateOnly.Parse({EmitExpression(args[0])})";
+            case "ParseExact":
+                if (args.Count < 2) throw Unsupported(invocation, "DateOnly.ParseExact requires input and format.");
+                return $"__cs.DateOnly.ParseExact({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+            case "Compare":
+                if (args.Count < 2) throw Unsupported(invocation, "DateOnly.Compare requires two values.");
+                return $"__cs.DateOnly.Compare({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+            default:
+                throw new CompileException($"Unsupported BCL static member 'System.DateOnly.{method.Name}' at line {GetLine(invocation)}.");
+        }
+    }
+
+    private string EmitTimeOnlyStatic(InvocationExpressionSyntax invocation, IMethodSymbol method, List<ExpressionSyntax> args)
+    {
+        switch (method.Name)
+        {
+            case "FromDateTime":
+                if (args.Count < 1) throw Unsupported(invocation, "TimeOnly.FromDateTime requires a DateTime.");
+                return $"__cs.TimeOnly.FromDateTime({EmitExpression(args[0])})";
+            case "FromTimeSpan":
+                if (args.Count < 1) throw Unsupported(invocation, "TimeOnly.FromTimeSpan requires a TimeSpan.");
+                return $"__cs.TimeOnly.FromTimeSpan({EmitExpression(args[0])})";
+            case "Parse":
+                if (args.Count < 1) throw Unsupported(invocation, "TimeOnly.Parse requires an input string.");
+                return $"__cs.TimeOnly.Parse({EmitExpression(args[0])})";
+            case "Compare":
+                if (args.Count < 2) throw Unsupported(invocation, "TimeOnly.Compare requires two values.");
+                return $"__cs.TimeOnly.Compare({EmitExpression(args[0])}, {EmitExpression(args[1])})";
+            default:
+                throw new CompileException($"Unsupported BCL static member 'System.TimeOnly.{method.Name}' at line {GetLine(invocation)}.");
         }
     }
 
@@ -1889,6 +2041,40 @@ internal sealed class CSharpEmitter
             string format = EmitExpression(argNodes[1].Expression);
             return $"__cs.DateTime.TryParseExact({input}, {format}, {setter}, {defaultExpr})";
         }
+        if (method.IsStatic && owner == "System.DateTimeOffset" && method.Name == "TryParse")
+        {
+            return $"__cs.DateTimeOffset.TryParse({input}, {setter}, {defaultExpr})";
+        }
+        if (method.IsStatic && owner == "System.DateTimeOffset" && method.Name == "TryParseExact")
+        {
+            if (argNodes.Count < 3) throw new CompileException($"Unsupported DateTimeOffset.TryParseExact overload at line {GetLine(invocation)}.");
+            string format = EmitExpression(argNodes[1].Expression);
+            return $"__cs.DateTimeOffset.TryParseExact({input}, {format}, {setter}, {defaultExpr})";
+        }
+        if (method.IsStatic && owner == "System.DateOnly" && method.Name == "TryParse")
+        {
+            return $"__cs.DateOnly.TryParse({input}, {setter}, {defaultExpr})";
+        }
+        if (method.IsStatic && owner == "System.DateOnly" && method.Name == "TryParseExact")
+        {
+            if (argNodes.Count < 3) throw new CompileException($"Unsupported DateOnly.TryParseExact overload at line {GetLine(invocation)}.");
+            string format = EmitExpression(argNodes[1].Expression);
+            return $"__cs.DateOnly.TryParseExact({input}, {format}, {setter}, {defaultExpr})";
+        }
+        if (method.IsStatic && owner == "System.TimeOnly" && method.Name == "TryParse")
+        {
+            return $"__cs.TimeOnly.TryParse({input}, {setter}, {defaultExpr})";
+        }
+        if (method.IsStatic && owner == "System.TimeSpan" && method.Name == "TryParse")
+        {
+            return $"__cs.TimeSpan.TryParse({input}, {setter}, {defaultExpr})";
+        }
+        if (method.IsStatic && owner == "System.TimeSpan" && method.Name == "TryParseExact")
+        {
+            if (argNodes.Count < 3) throw new CompileException($"Unsupported TimeSpan.TryParseExact overload at line {GetLine(invocation)}.");
+            string format = EmitExpression(argNodes[1].Expression);
+            return $"__cs.TimeSpan.TryParseExact({input}, {format}, {setter}, {defaultExpr})";
+        }
         if (method.IsStatic && owner == "System.Guid" && method.Name == "TryParse")
         {
             return $"__cs.Guid.TryParse({input}, {setter}, {defaultExpr})";
@@ -1932,12 +2118,12 @@ internal sealed class CSharpEmitter
                 return $"__cs.tryParseBool({input}, {setter}, {defaultExpr})";
             }
         }
-        if (!method.IsStatic && method.Name == "TryGetValue" && method.ContainingType?.Name == "Dictionary" && invocation.Expression is MemberAccessExpressionSyntax dictAccess)
+        if (!method.IsStatic && method.Name == "TryGetValue" && method.ContainingType?.Name is "Dictionary" or "SortedDictionary" && invocation.Expression is MemberAccessExpressionSyntax dictAccess)
         {
             string dict = EmitExpression(dictAccess.Expression);
             return $"__cs.tryGetValue({dict}, {input}, {setter}, {defaultExpr})";
         }
-        throw new CompileException($"Unsupported out/ref call '{owner}.{method.Name}' at line {GetLine(invocation)}. Only int/long/short/byte/double/float/decimal/bool/DateTime.TryParse, DateTime.TryParseExact, Guid.TryParse, Enum.TryParse, JsonElement.TryGetProperty and Dictionary.TryGetValue are supported.");
+        throw new CompileException($"Unsupported out/ref call '{owner}.{method.Name}' at line {GetLine(invocation)}. Only int/long/short/byte/double/float/decimal/bool/DateTime/DateTimeOffset/DateOnly/TimeOnly/TimeSpan/Guid/Enum TryParse, DateTime/DateTimeOffset/DateOnly/TimeSpan TryParseExact, JsonElement.TryGetProperty and Dictionary/SortedDictionary.TryGetValue are supported.");
     }
 
     private (string Setter, string Default) BuildOutSlot(ExpressionSyntax outExpr, SemanticModel model, InvocationExpressionSyntax invocation, IMethodSymbol method)
@@ -2219,6 +2405,67 @@ internal sealed class CSharpEmitter
             }
         }
 
+        bool leftDto = IsBclType(leftType, "System.DateTimeOffset");
+        bool rightDto = IsBclType(rightType, "System.DateTimeOffset");
+        if (leftDto || rightDto)
+        {
+            string l = EmitExpression(binary.Left);
+            string r = EmitExpression(binary.Right);
+            if (kind == SyntaxKind.SubtractExpression && leftDto && rightDto) return $"__cs.DateTimeOffset.Diff({l}, {r})";
+            if (kind == SyntaxKind.AddExpression && leftDto && rightTimeSpan) return $"__cs.DateTimeOffset.AddSpan({l}, {r})";
+            if (kind == SyntaxKind.SubtractExpression && leftDto && rightTimeSpan) return $"__cs.DateTimeOffset.SubtractSpan({l}, {r})";
+            if (leftDto && rightDto && kind is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression or SyntaxKind.LessThanExpression
+                or SyntaxKind.LessThanOrEqualExpression or SyntaxKind.GreaterThanExpression or SyntaxKind.GreaterThanOrEqualExpression)
+            {
+                if (kind == SyntaxKind.EqualsExpression) return $"__cs.DateTimeOffset.Equals({l}, {r})";
+                if (kind == SyntaxKind.NotEqualsExpression) return $"(!__cs.DateTimeOffset.Equals({l}, {r}))";
+                string relOp = kind switch
+                {
+                    SyntaxKind.LessThanExpression => "<",
+                    SyntaxKind.LessThanOrEqualExpression => "<=",
+                    SyntaxKind.GreaterThanExpression => ">",
+                    _ => ">=",
+                };
+                return $"(__cs.DateTimeOffset.Compare({l}, {r}) {relOp} 0)";
+            }
+        }
+        bool leftDateOnly = IsBclType(leftType, "System.DateOnly");
+        bool rightDateOnly = IsBclType(rightType, "System.DateOnly");
+        if (leftDateOnly && rightDateOnly && kind is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression or SyntaxKind.LessThanExpression
+            or SyntaxKind.LessThanOrEqualExpression or SyntaxKind.GreaterThanExpression or SyntaxKind.GreaterThanOrEqualExpression)
+        {
+            string l = EmitExpression(binary.Left);
+            string r = EmitExpression(binary.Right);
+            if (kind == SyntaxKind.EqualsExpression) return $"__cs.DateOnly.Compare({l}, {r}) == 0";
+            if (kind == SyntaxKind.NotEqualsExpression) return $"__cs.DateOnly.Compare({l}, {r}) != 0";
+            string relOp = kind switch
+            {
+                SyntaxKind.LessThanExpression => "<",
+                SyntaxKind.LessThanOrEqualExpression => "<=",
+                SyntaxKind.GreaterThanExpression => ">",
+                _ => ">=",
+            };
+            return $"(__cs.DateOnly.Compare({l}, {r}) {relOp} 0)";
+        }
+        bool leftTimeOnly = IsBclType(leftType, "System.TimeOnly");
+        bool rightTimeOnly = IsBclType(rightType, "System.TimeOnly");
+        if (leftTimeOnly && rightTimeOnly && kind is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression or SyntaxKind.LessThanExpression
+            or SyntaxKind.LessThanOrEqualExpression or SyntaxKind.GreaterThanExpression or SyntaxKind.GreaterThanOrEqualExpression)
+        {
+            string l = EmitExpression(binary.Left);
+            string r = EmitExpression(binary.Right);
+            if (kind == SyntaxKind.EqualsExpression) return $"__cs.TimeOnly.Compare({l}, {r}) == 0";
+            if (kind == SyntaxKind.NotEqualsExpression) return $"__cs.TimeOnly.Compare({l}, {r}) != 0";
+            string relOp = kind switch
+            {
+                SyntaxKind.LessThanExpression => "<",
+                SyntaxKind.LessThanOrEqualExpression => "<=",
+                SyntaxKind.GreaterThanExpression => ">",
+                _ => ">=",
+            };
+            return $"(__cs.TimeOnly.Compare({l}, {r}) {relOp} 0)";
+        }
+
         string op = kind switch
         {
             SyntaxKind.AddExpression => "+",
@@ -2469,11 +2716,13 @@ internal sealed class CSharpEmitter
         bool isList = false;
         bool isDictionary = false;
         bool isHashSet = false;
+        bool isSortedSet = false;
+        bool isSortedDictionary = false;
         bool isJsonOptions = false;
         if (typeSyntax != null)
         {
             // Fast syntactic path avoids costly semantic queries inside huge data initializers.
-            string text = Regex.Replace(typeSyntax.ToString(), @"\s+", string.Empty);
+            string text = Regex.Replace(typeSyntax.ToString().Replace("global::", string.Empty), @"\s+", string.Empty);
             if (text is "Guid" or "System.Guid")
             {
                 if (argumentList == null || argumentList.Arguments.Count == 0) return "__cs.Guid.Empty";
@@ -2483,6 +2732,8 @@ internal sealed class CSharpEmitter
             if (text.StartsWith("List<", StringComparison.Ordinal) || text == "List") isList = true;
             else if (text.StartsWith("Dictionary<", StringComparison.Ordinal) || text == "Dictionary") isDictionary = true;
             else if (text.StartsWith("HashSet<", StringComparison.Ordinal) || text == "HashSet") isHashSet = true;
+            else if (text.StartsWith("SortedSet<", StringComparison.Ordinal) || text == "SortedSet") isSortedSet = true;
+            else if (text.StartsWith("SortedDictionary<", StringComparison.Ordinal) || text == "SortedDictionary") isSortedDictionary = true;
             else if (text is "JsonSerializerOptions" or "System.Text.Json.JsonSerializerOptions") isJsonOptions = true;
             else if (_ctx.SourceTypesBySimpleName.TryGetValue(text, out INamedTypeSymbol? known)) named = known;
             else
@@ -2490,6 +2741,9 @@ internal sealed class CSharpEmitter
                 string? bclCtor = text switch
                 {
                     "DateTime" or "System.DateTime" => "DateTime",
+                    "DateTimeOffset" or "System.DateTimeOffset" => "DateTimeOffset",
+                    "DateOnly" or "System.DateOnly" => "DateOnly",
+                    "TimeOnly" or "System.TimeOnly" => "TimeOnly",
                     "TimeSpan" or "System.TimeSpan" => "TimeSpan",
                     "StringBuilder" or "System.Text.StringBuilder" => "StringBuilder",
                     "Regex" or "System.Text.RegularExpressions.Regex" => "Regex",
@@ -2504,7 +2758,7 @@ internal sealed class CSharpEmitter
                 }
             }
         }
-        if (named == null && !isList && !isDictionary && !isHashSet && !isJsonOptions)
+        if (named == null && !isList && !isDictionary && !isHashSet && !isSortedSet && !isSortedDictionary && !isJsonOptions)
         {
             SemanticModel model = _ctx.Model(node);
             ITypeSymbol? type = typeSyntax != null
@@ -2517,8 +2771,10 @@ internal sealed class CSharpEmitter
             isList = fullName == "System.Collections.Generic.List<T>" || named.Name == "List";
             isDictionary = named.Name == "Dictionary";
             isHashSet = fullName == "System.Collections.Generic.HashSet<T>" || named.Name == "HashSet";
+            isSortedSet = fullName == "System.Collections.Generic.SortedSet<T>" || named.Name == "SortedSet";
+            isSortedDictionary = fullName == "System.Collections.Generic.SortedDictionary<TKey, TValue>" || named.Name == "SortedDictionary";
             isJsonOptions = fullName == "System.Text.Json.JsonSerializerOptions";
-            if (isList || isDictionary || isHashSet || isJsonOptions) named = null;
+            if (isList || isDictionary || isHashSet || isSortedSet || isSortedDictionary || isJsonOptions) named = null;
         }
         string full = named != null ? named.OriginalDefinition.ToDisplayString() : string.Empty;
         if (isJsonOptions || full == "System.Text.Json.JsonSerializerOptions")
@@ -2580,6 +2836,38 @@ internal sealed class CSharpEmitter
             }
             return $"new __cs.HashSet([{string.Join(", ", items)}])";
         }
+        if (isSortedSet || full == "System.Collections.Generic.SortedSet<T>" || named?.Name == "SortedSet")
+        {
+            if (initializer != null && initializer.Kind() != SyntaxKind.CollectionInitializerExpression)
+            {
+                throw Unsupported(initializer, "Unsupported SortedSet initializer kind.");
+            }
+            var items = new List<string>();
+            if (argumentList != null && argumentList.Arguments.Count > 0)
+            {
+                if (argumentList.Arguments.Count != 1) throw Unsupported(argumentList, "Unsupported SortedSet constructor arguments; only an enumerable source is supported (custom comparers are not supported).");
+                if (initializer != null && initializer.Expressions.Count > 0) throw Unsupported(node, "Combining SortedSet constructor arguments and collection initializer is not supported yet.");
+                ExpressionSyntax argExpr = argumentList.Arguments[0].Expression;
+                EnsureEnumerableConstructorArgument(argExpr, node, "SortedSet");
+                string arg = EmitExpression(argExpr);
+                return $"new __cs.SortedSet(__cs.linq.toArray({arg}))";
+            }
+            if (initializer != null)
+            {
+                foreach (ExpressionSyntax item in initializer.Expressions)
+                {
+                    if (item is InitializerExpressionSyntax complex)
+                    {
+                        foreach (ExpressionSyntax inner in complex.Expressions) items.Add(EmitExpression(inner));
+                    }
+                    else
+                    {
+                        items.Add(EmitExpression(item));
+                    }
+                }
+            }
+            return $"new __cs.SortedSet([{string.Join(", ", items)}])";
+        }
         if (isList || full == "System.Collections.Generic.List<T>" || named?.Name == "List")
         {
             if (initializer != null && initializer.Kind() != SyntaxKind.CollectionInitializerExpression)
@@ -2640,6 +2928,43 @@ internal sealed class CSharpEmitter
             }
             return $"new __cs.Dictionary([{string.Join(", ", entries)}])";
         }
+        if (isSortedDictionary || named?.Name == "SortedDictionary" || full == "System.Collections.Generic.SortedDictionary<TKey, TValue>")
+        {
+            var entries = new List<string>();
+            if (initializer != null)
+            {
+                foreach (ExpressionSyntax item in initializer.Expressions)
+                {
+                    if (item is AssignmentExpressionSyntax assign && assign.Left is ImplicitElementAccessSyntax idx && idx.ArgumentList.Arguments.Count == 1)
+                    {
+                        entries.Add($"[{EmitExpression(idx.ArgumentList.Arguments[0].Expression)}, {EmitExpression(assign.Right)}]");
+                    }
+                    else if (item is InitializerExpressionSyntax complex && complex.Expressions.Count == 2)
+                    {
+                        entries.Add($"[{EmitExpression(complex.Expressions[0])}, {EmitExpression(complex.Expressions[1])}]");
+                    }
+                    else
+                    {
+                        throw Unsupported(item, "Unsupported SortedDictionary initializer entry; use [key] = value or { key, value }.");
+                    }
+                }
+            }
+            if (argumentList != null && argumentList.Arguments.Count > 0)
+            {
+                if (argumentList.Arguments.Count != 1)
+                {
+                    throw Unsupported(argumentList, "Unsupported SortedDictionary constructor arguments; only a single source dictionary/sequence is supported (custom comparers are not supported).");
+                }
+                if (initializer != null && initializer.Expressions.Count > 0)
+                {
+                    throw Unsupported(node, "Combining SortedDictionary constructor arguments and collection initializer is not supported yet.");
+                }
+                ExpressionSyntax sourceExpr = argumentList.Arguments[0].Expression;
+                EnsureEnumerableConstructorArgument(sourceExpr, node, "SortedDictionary");
+                return $"new __cs.SortedDictionary({EmitExpression(sourceExpr)})";
+            }
+            return $"new __cs.SortedDictionary([{string.Join(", ", entries)}])";
+        }
         if (named == null) throw Unsupported(node, "Could not determine the constructed type.");
         if (!_ctx.IsSourceType(named) && named.OriginalDefinition.ToDisplayString() == "System.Guid")
         {
@@ -2691,6 +3016,29 @@ internal sealed class CSharpEmitter
             return $"(({var}) => {{ {string.Join(" ", adds)} return {var}; }})({created})";
         }
         throw Unsupported(initializer, "Unsupported initializer kind.");
+    }
+
+    private void EnsureEnumerableConstructorArgument(ExpressionSyntax arg, SyntaxNode node, string owner)
+    {
+        ITypeSymbol? type = _ctx.Model(arg).GetTypeInfo(arg).ConvertedType;
+        if (type is IArrayTypeSymbol) return;
+        bool enumerable = false;
+        if (type != null)
+        {
+            string display = type.ToDisplayString();
+            if (display is "System.Collections.IEnumerable" or "System.Collections.Generic.IEnumerable<T>") enumerable = true;
+            if (!enumerable)
+            {
+                foreach (INamedTypeSymbol iface in type.AllInterfaces)
+                {
+                    if (iface.ToDisplayString() == "System.Collections.IEnumerable") { enumerable = true; break; }
+                }
+            }
+        }
+        if (!enumerable)
+        {
+            throw new CompileException($"Unsupported {owner} constructor argument type '{type?.ToDisplayString() ?? "unknown"}' at line {GetLine(node)}; only an enumerable source is supported (custom comparers are not supported).");
+        }
     }
 
     private string EmitArguments(ArgumentListSyntax list)
@@ -2943,6 +3291,9 @@ internal sealed class CSharpEmitter
         {
             string defaultFull = namedDefault.OriginalDefinition.ToDisplayString();
             if (defaultFull == "System.DateTime") return "__cs.DateTime.MinValue";
+            if (defaultFull == "System.DateTimeOffset") return "__cs.DateTimeOffset.MinValue";
+            if (defaultFull == "System.DateOnly") return "__cs.DateOnly.MinValue";
+            if (defaultFull == "System.TimeOnly") return "__cs.TimeOnly.MinValue";
             if (defaultFull == "System.TimeSpan") return "__cs.TimeSpan.Zero";
             if (defaultFull == "System.Guid") return "__cs.Guid.Empty";
         }

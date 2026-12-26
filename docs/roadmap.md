@@ -1,9 +1,20 @@
 # 路线图
 
-## v0.8.0 — 配置 Schema + CLI/DX 工具（DX 切片）
+## v0.8.0 — BCL M3 + 配置 Schema / CLI DX（开发中）
 
-主题：补齐配置 schema、配置诊断与机器可读 CLI 输出，让编辑器和 AI/工具可以直接消费 awa2wx 配置与审计结果。
+主题：补齐现代 .NET 日期/有序集合/解析/编码 BCL，并让编辑器与 AI/工具可以直接消费 awa2wx 配置与审计结果。
 
+### BCL M3
+- [x] **`DateTimeOffset`**：UTC 时刻 + 偏移分钟表示；`Now/UtcNow/MinValue/MaxValue`、`Parse/TryParse/ParseExact/TryParseExact/Compare/Equals`、属性 `Year/Month/Day/Hour/Minute/Second/Millisecond/DayOfWeek/DayOfYear/Date/TimeOfDay/Ticks/UtcTicks/Offset/DateTime/UtcDateTime/LocalDateTime`、`Add*/Subtract/ToOffset/ToUniversalTime/ToLocalTime/ToUnixTimeSeconds/ToUnixTimeMilliseconds/ToString(fmt)`；比较/加减运算符（按 UTC 时刻比较）；`toPlain`/JSON 为带偏移 ISO 8601（如 `2026-12-26T10:30:45+08:00`）
+- [x] **`DateOnly` / `TimeOnly`**：构造、`FromDateTime`/`FromDayNumber`/`FromTimeSpan`、`MinValue/MaxValue/Today`、`Parse/TryParse`（`DateOnly` 另含 `ParseExact/TryParseExact`）、日期/时间属性与 `DayNumber/Ticks`、`AddDays/AddMonths/AddYears/ToDateTime(TimeOnly)`、`Add/AddHours/AddMinutes/ToTimeSpan`（24 小时回绕）、比较运算符与 `ToString(fmt)`；`toPlain`/JSON 为 `yyyy-MM-dd` / `HH:mm:ss[.fffffff]`
+- [x] **`SortedSet<T>` / `SortedDictionary<K,V>`**：自然比较器排序（数字数值、字符串 ordinal、日期时间按时间、bool `false<true`）；`SortedSet` 支持集合运算/`Min`/`Max`/`GetViewBetween`/`RemoveWhere`/`ToArray`/`ToList`；`SortedDictionary` 支持按键序 `foreach`/`Keys`/`Values`、索引器、`TryGetValue(out)`、`GetValueOrDefault`、集合初始化与字典/序列构造、LINQ、`toPlain`/JSON；均不支持自定义 `IComparer<T>`（编译期报错）
+- [x] **`TimeSpan` 解析**：`Parse/TryParse`（`[-][d.]hh:mm[:ss[.fffffff]]`）、`ParseExact/TryParseExact`（`c`/`g`/`G` 与 `hh\:mm\:ss` 等自定义格式，支持格式数组）
+- [x] **UTF-8 / Base64**：`Encoding.UTF8.GetBytes/GetString/GetByteCount`（纯 JS UTF-8 编解码，不依赖 `TextEncoder`/`TextDecoder`）、`Convert.ToBase64String/FromBase64String`（纯 JS 标准 Base64）
+- [x] **JSON M3**：`JsonSerializer` 序列化/反序列化支持 `DateTimeOffset`/`DateOnly`/`TimeOnly`/`SortedSet<T>`/`SortedDictionary<string,T>`；新类型成员白名单校验（未知成员带成员名与行号 `CompileException`）
+- [x] **测试与文档**：`tests/Awa2Wx.Tests/BclM3Tests.cs`（8 个用例，含 .NET/JS 同源一致性与错误用例）；刷新 `docs/csharp-subset.md`
+- [ ] BCL 后续：`BigInteger`、自定义 `JsonConverter`、`Serialize(value, Type)`/`Deserialize(string, Type)`、流式 JSON、`TimeOnly.ParseExact`、集合自定义 `IComparer<T>`、`DateTime` 完整时区/日历
+
+### 配置 Schema / CLI DX
 - [x] **JSON Schema**：`schema/awa2wx.schema.json`（draft 2020-12）覆盖 `awa2wx.json` 全部字段与嵌套对象（类型、默认值、pattern/enum）；`$schema` 属性静默接受；`docs/configuration.md` 记录编辑器校验用法
 - [x] **配置诊断**：未知顶层/嵌套字段默认产生带 JSON path 与 Did-you-mean 建议的 `ConfigWarning`；`csharp.sources` 空数组警告；`BuildResult.ConfigWarnings`；`REPORT.md` 增加 `## Config warnings` 章节；`build/dev --strict`（`Load(dir, strict)` / `Build(..., strict)`）把所有配置警告汇总为 `CompileException`
 - [x] **`awa2wx analyze --json`**：`AuditReport`（`version` / `summary` / `files[]`），每文件含元素、指令、事件与 `eventsByType`、`codeBlocks`、`tags/customTags/classNames`、C# 表达式/helper/lambda 信号与迁移提示；不加 `--json` 时人类可读输出不变
@@ -23,7 +34,7 @@
 - [x] **LINQ 扩展**：`SelectMany`（含结果选择器）、`GroupBy`（分组对象 `{ Key, Values }`/`.Count()`/可枚举）、`ToDictionary`、`Single`/`SingleOrDefault`、`ElementAt`/`ElementAtOrDefault`、`Contains`、`Reverse`、`Concat`、`SkipWhile`/`TakeWhile`、`DefaultIfEmpty`、`Cast`、`FirstOrDefault`/`LastOrDefault`/`SingleOrDefault` 默认值重载、`Dictionary.GetValueOrDefault`
 - [x] **测试与文档**：`tests/Awa2Wx.Tests/BclM2Tests.cs`（含 .NET/JS 一致性、错误用例）；刷新 `docs/csharp-subset.md`
 - [ ] JSON 完整选项与常用扩展：自定义 `JsonConverter`、`JsonSerializerDefaults.Web`、`JsonDocumentOptions`、`JsonElement.GetDateTime/Clone`、`Serialize(value, Type)`、流式 `Utf8JsonWriter`/`JsonSerializer.DeserializeAsync`
-- [ ] 更多 BCL：`DateTimeOffset`、`SortedSet<T>`/`SortedDictionary`、`TimeSpan.ParseExact`、`BigInteger`、`DateTime` 时区/日历
+- [x] 更多 BCL：`DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet<T>`/`SortedDictionary`、`TimeSpan.ParseExact` 已在 v0.8 BCL M3 落地；`BigInteger`、`DateTime` 时区/日历仍待做
 
 ### 模板 lowering
 - [x] **嵌套 `@foreach`**：任意层级包装类/嵌套列表（外层包装项持有 `__loop_M`、子包装项持有 `__parent`），跨层表达式/条件/helper/`@key`/事件参数/三层及以上嵌套；同名嵌套迭代变量明确报错
@@ -140,7 +151,8 @@
 - [x] **BCL M2（v0.7）**：`JsonSerializer`/`JsonDocument`、`DateTime` `ParseExact`、`HashSet`、`Enum` 辅助、`Guid`、LINQ 扩展；本地时区 `DateTime.Now/Today`、`0.##`/`00` 数值格式、`AwAUI.UI.Component.Invalidate()` 手动刷新
 - [x] **自定义组件 M2（v0.7）**：slot/children（默认/命名）、组件事件 lambda/带参调用（`__evt_cN` + `__bindings`）、有状态浏览器预览（组件 markup/props/事件/实例复用）、`csharpTemplates` 外部组件开关
 - [x] **静态资源复制与大型示例**：`awa2wx.json.assets` 原样复制到 `miniprogram/` 与 `preview/`；新增 `samples/pigdesk-mini`（PigDesk 完整移植：1 个 C# 模板驱动页面 + 46 SVG + 全流程 `verify.js`）
-- [ ] BCL 后续：`DateTimeOffset`/`DateOnly`/`TimeOnly`、`SortedSet`/`SortedDictionary`、自定义 `JsonConverter`、`BigInteger`、`TimeSpan.ParseExact`
+- [x] **BCL M3（v0.8）**：`DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet<T>`/`SortedDictionary<K,V>`、`TimeSpan.Parse/TryParse/ParseExact/TryParseExact`、`Encoding.UTF8`、Base64 转换与 JSON 形状；详见 v0.8 节
+- [ ] BCL 后续：`BigInteger`、自定义 `JsonConverter`、流式 JSON、`TimeOnly.ParseExact`、自定义集合比较器
 - [ ] 元组、`throw` 表达式、`using var`/`await using`、record 值相等与 `ToString` 合成、`yield`
 - [ ] 强类型 `Wx.Request`（headers/JSON/错误模型）、WebSocket / File / 设备能力桥；小程序 PlatformServices 适配层
 - [ ] 泛型方法/泛型类、方法重载、接口多态、继承 BCL 类型

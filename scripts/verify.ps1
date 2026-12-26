@@ -45,6 +45,9 @@ try {
     Write-Host "==> build samples/awalens-logic-mini (real AwaLens.Core logic + .NET parity)"
     dotnet run --project src/Awa2Wx.Cli -c $Configuration --no-build -- build samples/awalens-logic-mini --out artifacts/awalens-logic
 
+    Write-Host "==> build samples/awalens-store-mini (real AwaLens LensStore + .NET parity)"
+    dotnet run --project src/Awa2Wx.Cli -c $Configuration --no-build -- build samples/awalens-store-mini --out artifacts/awalens-store
+
     Write-Host "==> node regression"
     node samples/awalens-mini/verify.js artifacts/sample/miniprogram
     node samples/hello-mini/verify.js artifacts/hello/miniprogram
@@ -54,6 +57,7 @@ try {
     node samples/component-mini/verify.js artifacts/component/miniprogram
     node samples/pigdesk-mini/verify.js artifacts/pigdesk/miniprogram
     node samples/awalens-logic-mini/verify.js artifacts/awalens-logic/miniprogram
+    node samples/awalens-store-mini/verify.js artifacts/awalens-store/miniprogram
 
     Write-Host "All checks passed. Sample preview: artifacts/sample/preview/index.html"
     Write-Host "Local preview server: dotnet run --project src/Awa2Wx.Cli -c $Configuration --no-build -- serve artifacts/sample --port 5173"

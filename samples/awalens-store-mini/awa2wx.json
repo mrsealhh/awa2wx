@@ -1,0 +1,44 @@
+{
+  "name": "awalens-store-mini",
+  "appId": "touristappid",
+  "preview": true,
+  "window": {
+    "navigationBarTitleText": "AwaLens LensStore",
+    "navigationBarBackgroundColor": "#f7f4ee",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f7f4ee",
+    "backgroundTextStyle": "light"
+  },
+  "csharp": {
+    "sources": [
+      "logic/AwaLens/Core/Contracts.cs",
+      "logic/AwaLens/Core/TimeSeriesContracts.cs",
+      "logic/AwaLens/Core/Internal/CellParsers.cs",
+      "logic/AwaLens/Core/Internal/CsvParser.cs",
+      "logic/AwaLens/Core/Internal/CsvImportImpl.cs",
+      "logic/AwaLens/Core/Internal/LensTextImpl.cs",
+      "logic/AwaLens/Core/Internal/DatasetBuilder.cs",
+      "logic/AwaLens/Core/Internal/QueryImpl.cs",
+      "logic/AwaLens/Core/Internal/InsightsBuilder.cs",
+      "logic/AwaLens/Core/Internal/TimeSeriesImpl.cs",
+      "logic/AwaLens/Core/Internal/TimeSeriesMathImpl.cs",
+      "logic/StubWorkbook.cs",
+      "logic/AwaLensSamples.cs",
+      "logic/AwaLens/LensStore.cs",
+      "logic/AwaLens/LensStore.Trend.cs",
+      "logic/LensStorePage.cs"
+    ],
+    "output": "generated/csharp.js"
+  },
+  "pages": [
+    {
+      "name": "store",
+      "title": "AwaLens LensStore · real store sample",
+      "markup": "pages/Store.awaui",
+      "styleSheet": "styles/theme.css",
+      "pageWxss": "styles/page.wxss",
+      "extraClasses": ["chip active", "tone-Warning", "tone-Positive", "tone-Neutral"],
+      "component": "AwaLensStore.LensStorePage"
+    }
+  ]
+}

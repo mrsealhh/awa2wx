@@ -1,7 +1,7 @@
 # AGENTS.md — awa2wx 项目入口（人类 + AI 协作者）
 
 > **先读这一页**。目标：用最短上下文让 Agent 能定位代码、做修改、跑验证、不破坏边界。
-> 仓库：`awa2wx`（AwAUI `.awaui` + C# → 微信小程序 WXML/WXSS/JS/JSON）。当前版本 `0.12.0`。
+> 仓库：`awa2wx`（AwAUI `.awaui` + C# → 微信小程序 WXML/WXSS/JS/JSON）。当前版本 `0.13.0`。
 
 ## 1. 一句话与成功标准
 
@@ -13,7 +13,7 @@
 
 ```powershell
 # 仓库根目录；Windows
-./scripts/verify.ps1                      # restore/build/test/pack + 8 示例 + Node 回归
+./scripts/verify.ps1                      # restore/build/test/pack + 9 示例 + Node 回归
 ./scripts/dev.ps1 -Project samples/awalens-mini -Port 5173 -Open
 
 # Linux/macOS/Git Bash
@@ -83,6 +83,7 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 | `samples/component-mini/` | 自定义组件 M3 示例：`components/StatBadge.awaui`（`<slot>` fallback、独立 `Taps` 状态）、`FilterChip.awaui`（自动发现）+ `pages/Home.awaui`（slot child、`() => OnPick('stat')`、`(e) => OnPick(e)`、`() => _ = RefreshAsync()`、`async () => { await ... }`）+ `logic/HomePage.cs`（`partial`）；`verify.js` 覆盖静态 WXML、双实例 `createComponent` 隔离运行、事件包装、动态 class CSS 与预览有状态 smoke | `usingComponents`/props/slot+fallback/事件 lambda/多实例隔离/有状态预览回归 |
 | `samples/pigdesk-mini/` | **PigDesk（猪事办）手机版完整移植**：`pages/Desk.awaui` 单页五页签/弹层 + `logic/PigModels.cs`、`logic/PigImport.cs`、`logic/DeskPage.cs` + 46 个 SVG 资源（`assets` 配置）；`verify.js` 回归选餐/记账/账本/计时/睡眠/养成/设置/持久化/导出/旧存档迁移；DevTools `pigdesk` 场景已实测 | 模板 lowering/资产复制/定时刷新/`Guid`/本地时间/能力桥接回归 |
 | `samples/awalens-logic-mini/` | **真实 AwaLens.Core 逻辑示例（v0.10）**：字节级复制上游 `AwaLens.Core`（MIT，commit `0744bff`）11 个纯逻辑源码（`Contracts`/`TimeSeriesContracts`/`CellParsers`/`CsvParser`/`CsvImportImpl`/`LensTextImpl`/`DatasetBuilder`/`InsightsBuilder`/`QueryImpl`/`TimeSeriesImpl`/`TimeSeriesMathImpl`）+ `AwaLensSamples.cs`（替换依赖反射/嵌入资源的 `SampleCatalog`，内嵌与上游逐字节一致的 `orders.csv`/`saas.csv`）+ `logic/LensLogicPage.cs`；`expected.json` 由 .NET 上游项目运行同一页面类生成，`verify.js` 对 6 场景 × 32 视图成员 deepEqual + 导出类型/`CsvParser`/`<Chart>` 渲染断言 | 真实业务逻辑编译 parity/交错数组/目标类型 `new()`/`ThrowIfNull`/`Math.Round` 重载/元素 `++--`/字符串 Trim 字符集/DateTime 值键/`Ticks` 边界 |
+| `samples/awalens-store-mini/` | **真实 LensStore 零改写编译（v0.13）**：字节级复制上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，commit `0744bff`，零修改）+ 11 个 `AwaLens.Core` 文件 + `SampleCatalog` adapter + Workbook 最小桩；`verify.js` 在 Node 回归两种 `LoadSample` 重载、筛选/透视/分页/导出/视图/趋势/导入异常/Workbook 桩异常 | 重载分派/静态惰性初始化/多 catch/`is` 模式变量/真实 Store 冒烟回归 |
 | `samples/todo-mini/` | 最小 C# 组件示例（`TodoPage.cs` + `TodoModels.cs`） | C# 子集示例 |
 | `samples/hello-mini/` | 最小 JS starter（无 C#） | `awa2wx init` 产物 |
 | `tools/snapshot-to-cs/snapshot_to_csharp.py` | AwaLens 快照 JS/JSON → 强类型 C# 数据 | 重新生成 `SnapshotData.cs` |
@@ -119,7 +120,8 @@ awa2wx.json
 
 ## 5. 当前能力与明确边界
 
-**可用（v0.12.0）**
+**可用（v0.13.0）**
+- **C# 正确性与真实 LensStore（v0.13）**：`is` 模式变量声明（块级提升 + 条件内赋值，表达式体/无提升位置显式报错）、`object.ReferenceEquals`、`x as T` 类型擦除透传、`new List<T>(source) { ... }`、非泛型 `Enum.IsDefined(typeof(TEnum), ...)` 等、多 `catch` 类型分派（`__cs.error`/`__cs.isException` + 未命中重抛）、按参数个数/可选范围分派的非泛型重载（`Name$N` + dispatcher；重叠/跨继承仍报错）、静态字段/自动属性惰性初始化（`Object.defineProperty` 访问器 + `__awa2wxInitStatic` 幂等守卫 + 静态方法/getter 入口 `ensureStatic`，消除 TDZ 与跨类型顺序问题）；真实上游 `LensStore.cs` + `LensStore.Trend.cs` 零改写编译并在 `samples/awalens-store-mini` 回归。
 - `.awaui`: `div/span/text/input/scroll-view/image/button`、`@if/else if/else`、`@foreach`、`@key`、`@expr`/`@(expr)`、`@onclick/@oninput/...`、`<AppIcon>`；`<Chart Data="..." Height="220" Kind="bar|line|pie|donut" ShowLegend="true" @ontap="Method" />` → `<awa-chart>` 组件 + `runtime/awa2wx-canvas.js`（仅使用图表时写出，页面 `.json` 自动 `usingComponents`，预览用 `<canvas>` 绘制）。
 - 模板表达式：普通页面仍是 JS 兼容子集；**含 `@code` 的页面**或 `"csharpTemplates": true` 的组件页走 `TemplateLowering.cs`：顶层 C# 表达式/`@if` 生成 `__tpl_*`/`__tpl_cond_*`，`@if` 模式绑定变量生成匹配/绑定访问器（顶层每次 refresh 单次求值缓存），`@foreach`/`@for`/`@while` 生成 `__loop_N` 包装项（成员透传 + 每项 eager 快照的表达式/条件/key/局部块），`@switch` lower 为 `wx:if`/`wx:elif`/`wx:else`，内联 `@{ ... }` 语句块支持顶层/分支/循环体（分支惰性执行、循环按项字段），事件 lambda/块 lambda 生成 `__evt_*` 包装（`__bindings`，可捕获模式变量/块局部，支持顶层 `async` 块 lambda），`e => ...` 输入 lambda 适配 `AwAUI.InputEvent`，循环内成员对象调用 `() => Store.Delete(item.Id)` 生成 `data-arg` 派发包装；同名嵌套迭代变量、多参数/循环内 `async` lambda、嵌套子模式绑定、`@switch` `when`/范围标签、循环内依赖循环变量的成员接收者等显式报 `.awaui:line` 错误。
 - `@code` 块：自动合成 partial C# 组件（`MarkupCSharpSynthesizer`），`[State] _field` → PascalCase 属性，嵌套类型扁平化 `Outer_Inner`，`AwAUI.UI.Component` prelude stub + `OnMount/OnUnmount` 生命周期，`#line` 映射错误到 `.awaui` 行。
@@ -128,7 +130,7 @@ awa2wx.json
 - 生命周期：`OnLoad(options)`（query 参数传入）、`OnShow`、`OnReady`、`OnHide`、`OnUnload`；异步方法在首个 `await` 前写入的状态会立即 flush 到页面，resolve 后再 sync。
 - `awa2wx import`（v0.6）：从已有 AwAUI 项目生成可构建骨架 + `IMPORT_REPORT.md` + `import-manifest.json`，如实列出 `@code`/模板表达式/图表/`Platform` 等 blocker 与自动构建结果（见 `docs/import.md`）。
 - BCL / 运行时（v0.6）：`DateTime`/`TimeSpan`/`StringBuilder`/`Regex`/`Convert`/`Stopwatch`、`out var`/`out _` 的 `TryParse`（int/long/short/byte/sbyte/uint/ulong/double/float/decimal/bool/DateTime）与 `Dictionary.TryGetValue`、`List.Insert/RemoveAll`、`Task.WhenAll`、`Wx.Request`；详见 `docs/csharp-subset.md`。
-- 不支持（**必须明确抛 `CompileException`**）：方法重载、泛型方法/泛型类型、接口实现/外部基类（`AwAUI.UI.Component` stub 与 BCL `Exception` 子类除外）、用户自定义 `out`/`ref`/`in` 参数、`State<T>`/`Computed`/`Inject` 源生成器语义、文件 IO/网络、`BigInteger`、自定义 `JsonConverter`/流式 JSON、`DateTime` 完整时区/日历、元组/解构、`Range`/`Index` 一等值、集合/LINQ 自定义 `IComparer<T>`、`yield`/`using var`、record 值相等/`ToString` 合成、同名嵌套迭代变量、多参数/循环内 `async` lambda、循环内多语句块 lambda、`@switch` `when`/范围/类型模式标签、循环内依赖循环变量的成员接收者、嵌套子模式绑定；循环内模式绑定未做每项缓存（顶层已缓存）；组件事件捕获 `@foreach` 变量或多参数 lambda（带参/`async` lambda 已由 M3 支持，需可推断 detail 类型）、对象引用按活引用传递、动态拼接类名的组件 CSS。
+- 不支持（**必须明确抛 `CompileException`**）：仅按参数类型区分/参数个数区间重叠/跨继承的方法重载、泛型方法/泛型类型、接口实现/外部基类（`AwAUI.UI.Component` stub 与 BCL `Exception` 子类除外）、用户自定义 `ref`/`in` 参数、`State<T>`/`Computed`/`Inject` 源生成器语义、文件 IO/网络、`BigInteger`、自定义 `JsonConverter`/流式 JSON、`DateTime` 完整时区/日历、`Range`/`Index` 一等值、集合/LINQ 自定义 `IComparer<T>`、`yield`/`using var`、自定义 `Deconstruct`、record 值相等/`ToString` 合成、同名嵌套迭代变量、多参数/循环内 `async` lambda、循环内多语句块 lambda、`@switch` `when`/范围/类型模式标签、循环内依赖循环变量的成员接收者、嵌套子模式绑定；循环内模式绑定未做每项缓存（顶层已缓存）；组件事件捕获 `@foreach` 变量或多参数 lambda（带参/`async` lambda 已由 M3 支持，需可推断 detail 类型）、对象引用按活引用传递、动态拼接类名的组件 CSS。
 
 **动态 class 推导（v0.12）为启发式**：页面 `styleSheet` 存在时，在 `CssTools.Analyze` 前把 `data`/`runtime`/`behavior` JS 与 `component` 页 `csharp.sources`/`@code` 字符串字面量按空白切分，仅保留 `styleSheet` class 选择器中存在的 token 加入 `UsedClasses`；`extraClasses` 仍并集生效，无 `styleSheet` 跳过；`PageBuildResult.InferredClasses`（排序）、`BuildResult.InferenceWarnings`（非致命、不影响 `--strict`）与 `REPORT.md` 每页 `- Inferred dynamic classes:` 可解释。限制：不拼接插值/拼接片段（`$"tone-{state}"`、`` `tone-${state}` ``、`"tone-" + state` 不会推导为 `tone-warning`），不扫描未加引号 JS 对象键，带标点/拼接文本不拆分；此类动态 class 需完整字面量或 `extraClasses`；组件 WXSS 仍只扫组件 C# token。
 
@@ -164,7 +166,7 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 
 ## 7. 验证清单（提交前）
 
-- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（180 tests + 8 samples + Node 回归）
+- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（188 tests + 9 samples + Node 回归）
 - [ ] 新增语言/语法特性有失败用例（验证不支持的报错）与成功用例
 - [ ] 涉及 UI 输出时检查 `artifacts/sample/REPORT.md` 包体变化，保持主包 < 2MB
 - [ ] 涉及模板/CSS/事件时更新对应 docs（`supported-subset.md` / `configuration.md` / `csharp-subset.md`）

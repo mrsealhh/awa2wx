@@ -1,6 +1,21 @@
 # 路线图
 
-## v0.12.0 — CssTools 嵌套 CSS & `@media`（Issue #4）+ 动态 class 推导（Issue #2）（当前版本）
+## v0.13.0 — 真实 LensStore 零改写编译 + C# 正确性门禁（当前版本）
+
+主题：把审计发现的真实 `AwaLens.LensStore` 编译阻塞全部打通（保留诚实报错边界），以惰性静态初始化消除源码顺序导致的 TDZ/跨类型初始化隐患，并补齐按参数个数分派的非泛型重载与模板属性值嵌套引号/`Store.*` 简单路径问题。
+
+### 真实 LensStore 零改写编译
+- [x] **阻塞修复**：`object.ReferenceEquals` → `===`；`x as T` 类型擦除透传；`new List<T>(source) { items }` 支持构造实参+集合初始化器；非泛型 `Enum.IsDefined(typeof(TEnum), value)`/`Enum.Parse/GetName/GetNames/GetValues(typeof(TEnum), ...)`；多 `catch` 子句按类型分派（`__cs.error`/`__cs.isException` 与源码异常继承链，未命中重抛）；`is` 模式变量声明（`is { } v` / `is not { } v` / `is int n` / 属性模式绑定）块级提升并在匹配条件内赋值，表达式体等无法提升位置显式报错（修复 v0.12 的 `LensStore.Trend.cs:540` 静默误编译）
+- [x] **重载**：按参数个数/可选参数范围分派的非泛型方法重载（`Name$N` + `Name(...args)` dispatcher；如 `LoadSample(string)` / `LoadSample(string, bool)`）；参数个数区间重叠（默认参数/`params`）、跨继承重载与仅类型不同的同参数个数重载仍明确报错
+- [x] **静态初始化**：静态字段/自动属性初始化器延后到所有类声明后；非 `const` 字段经 `Object.defineProperty` 惰性访问器 + `__awa2wxInitStatic` 幂等守卫 + 静态方法/getter 入口 `ensureStatic`，源码文件顺序与跨类型静态方法链不再触发 TDZ 或读到未初始化值；`const` 在类声明后直接赋值
+- [x] **真实样本 `samples/awalens-store-mini`**：字节级复制上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，commit `0744bff`，零修改）与真实 AwaLens.Core 11 文件 + `SampleCatalog` adapter + Workbook 最小桩，在 Node 中回归加载示例（两种 `LoadSample` 重载）、筛选/透视/分页/CSV+JSON 导出、视图保存/应用、趋势窗口、CSV 导入异常分支与 stub `ImportBytes` 异常匹配；`logic/UPSTREAM.md` 记录 SHA-256；不提交 .NET/二进制依赖
+- [x] **测试/文档**：`tests/Awa2Wx.Tests/V013CorrectnessTests.cs`（覆盖上述修复与拒绝用例）；`scripts/verify.ps1|sh` 接入新示例；更新 `docs/csharp-subset.md`、`docs/import.md`、README/AGENTS/llms
+
+### 模板与真实页面迁移
+- [x] **属性值嵌套引号与 `Store.*` 简单路径包装（v0.13）**：`AwauiParser` 属性扫描支持 `@Identifier(...)`/`@Obj.Fn(...)` 简写调用内嵌与属性同引号的 C# 字符串/字符字面量（如 `class="@PickerClass("col")"`），不再误判 `Unterminated method call`；C# 模板模式下含 `Store.`/`LensText.`/`Invariant` 等禁止 token 的顶层简单成员路径不再走 `KeepSimple` 原样输出，而是生成 `__tpl_*`/`__tpl_cond_*` 包装属性（WXML 输出 `{{__tpl_N}}`，生成组件内按 `Store` 求值）；普通 JS 兼容子集页面的禁止 token 报错保持不变；`V013TemplateFilterTests` 3 个用例，上游 `FilterBar.awaui` 原始 markup 在最小桩逻辑下完整通过模板编译（WXML 无原始 `Store.`/`LensText.`）
+- [ ] 仍未做（真实页面迁移后续）：活 AwAUI 对象/共享 `Store` prop、`State<T>` 细粒度依赖追踪与跨组件刷新、`@onwheel`/`@ondblclick` 事件、AwAUI.Charts API → `<Chart>` 适配、AwAUI 图标库扩展；`FilterBar` 裁剪版可编译不等同完整 `MainView` 自动迁移；详见后续 issue
+
+## v0.12.0 — CssTools 嵌套 CSS & `@media`（Issue #4）+ 动态 class 推导（Issue #2）（上一版本）
 
 ### CssTools 嵌套 CSS & `@media`
 - [x] **嵌套 CSS 扁平化**：递归规则树解析任意深度嵌套；后代、`&`（hover/子代/复合/反向/相邻）、多选择器笛卡尔积展开为 WXSS 标准选择器；并列声明保留在父规则；Token 仅顶层抽取；嵌套 `@media` 中的裸声明归属外层选择器。
@@ -245,7 +260,7 @@
 - [ ] BCL 后续：`BigInteger`、自定义 `JsonConverter`、流式 JSON、`TimeOnly.ParseExact`、自定义集合比较器
 - [ ] 元组、`throw` 表达式、`using var`/`await using`、record 值相等与 `ToString` 合成、`yield`
 - [ ] 强类型 `Wx.Request`（headers/JSON/错误模型）、WebSocket / File / 设备能力桥；小程序 PlatformServices 适配层
-- [ ] 泛型方法/泛型类、方法重载、接口多态、继承 BCL 类型
+- [ ] 泛型方法/泛型类、仅按参数类型区分/参数个数重叠/跨继承的重载、接口多态、继承 BCL 类型（按参数个数/可选范围分派的非泛型重载已在 v0.13 落地；真实 `LensStore` 的 `LoadSample` 重载可零改写编译）
 - [ ] 增量/路径级 `setData` diff 与大列表虚拟化（recycle-view 思路）
 - [ ] 与 AwaLens 桌面端共享更多业务模块（过滤器、透视构建、趋势计算）的 C#→JS 编译
 

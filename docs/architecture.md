@@ -54,7 +54,7 @@ src/Awa2Wx.Cli/
 
 schema/awa2wx.schema.json   awa2wx.json JSON Schema（draft 2020-12），编辑器校验/补全
 
-tests/Awa2Wx.Tests/   解析、生成、CSS/表达式（含 v0.12 嵌套 CSS 与 `@media`）、C#→JS（v0.9 语法/BCL 对齐 + v0.10 out/元组/State shim）、模板 lowering（M3）、BCL/out/JSON/Guid/HashSet/Enum/DateTimeOffset/DateOnly/Sorted*、Chart、组件（M3）、真实 AwaLens.Core 逻辑 parity、原生 WXML 容器标签（PR #12）、动态 class 推导（v0.12）、capabilities、配置 DX、import 与端到端构建测试（180 个）
+tests/Awa2Wx.Tests/   解析、生成、CSS/表达式（含 v0.12 嵌套 CSS 与 `@media`）、C#→JS（v0.9 语法/BCL 对齐 + v0.10 out/元组/State shim + v0.13 正确性门禁/重载/静态惰性初始化）、模板 lowering（M3 + v0.13 嵌套引号/Store 包装）、BCL/out/JSON/Guid/HashSet/Enum/DateTimeOffset/DateOnly/Sorted*、Chart、组件（M3）、真实 AwaLens.Core 逻辑 parity、原生 WXML 容器标签（PR #12）、动态 class 推导（v0.12）、capabilities、配置 DX、import 与端到端构建测试（188 个）
 
 samples/awalens-mini/
   awa2wx.json
@@ -158,7 +158,7 @@ CSharpEmitter（限制子集）
 | 扩展点 | 位置 | 计划 |
 | --- | --- | --- |
 | 语法/语义前端 | `AwauiParser` / `Expr` | 将 `.awaui` 模板表达式也交给 Roslyn 语义模型（当前模板表达式仍为 JS 兼容子集） |
-| C# → JS | `CSharp/CSharpTranspiler.cs` / `CSharpEmitter.cs` | 扩展 BCL、`async/await`、WX API 桥、泛型/接口/重载支持 |
+| C# → JS | `CSharp/CSharpTranspiler.cs` / `CSharpEmitter.cs` | 扩展 BCL、`async/await`、WX API 桥、方法重载分派（v0.13 参数个数分派）、泛型/接口支持 |
 | 组件/模板复用 | `Awa2WxCompiler.DiscoverComponents` / `WxmlEmitter` 组件注册表 / `Templates/ComponentEventLowering.cs` / `csharp-runtime.js createComponent` / `wxml-shim.js` 组件实例运行时 | M2 自定义组件已完成（props/事件/slot+children/事件 lambda 包装/有状态预览）；活对象 ref prop、组件 CSS 动态 class、真实小程序多实例隔离待后续 |
 | CSS 处理 | `CssTools.Analyze` | 嵌套规则与 `@media` 已完成（v0.12，Issue #4）；`rpx` 转换、更多 CSS 兼容诊断待做 |
 | 数据与样式推断 | `ClassInference` / `Awa2WxCompiler` | v0.12 已实现页面动态 class 字面量推导（JS/C#/@code ∩ styleSheet class，`InferredClasses`/`InferenceWarnings`）；后续：跨表达式拼接/模板片段推导与更多源 |

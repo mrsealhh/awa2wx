@@ -83,30 +83,30 @@ public class NotePage
 
 ### 成员
 
-- 字段（含初始化器；实例字段默认值会按类型初始化为 `0/false/null`）；`const`/`static` 字段。
+- 字段（含初始化器；实例字段默认值会按类型初始化为 `0/false/null`）；`const`/`static` 字段。`static` 字段与静态自动属性在类声明后首次访问时惰性初始化（带 `__awa2wxInitStatic` 幂等守卫），源码文件顺序不会触发 JS 类 TDZ，也不要求跨类型静态初始化按声明顺序排列；`const` 在类声明后直接赋值。
 - 自动属性（`get; set;` / `init`，支持初始化器）。
 - 计算属性（`=> expr` 或 `get { ... }` / `set { ... }`）。
-- 方法：实例/静态、表达式体、可选参数、默认参数值、`params` 参数（数组/列表实参自动展开）、`async`/`await`、`virtual`/`override`/`abstract`。
+- 方法：实例/静态、表达式体、可选参数、默认参数值、`params` 参数（数组/列表实参自动展开）、`async`/`await`、`virtual`/`override`/`abstract`。非泛型**重载**按参数个数/可选参数范围分派：每个重载生成为 `Name$N`，同名的 `Name(...args)` 分派器根据 `args.length` 调用匹配实现（如 `LoadSample(string)` 与 `LoadSample(string, bool)`）；参数个数区间重叠（含默认参数/`params`）、跨继承重载或同参数个数的类型重载显式 `CompileException`。
 - 局部函数（箭头函数赋值，保留 `this` 捕获，支持递归与 `async`）；方法组可作委托传入（如 `xs.Select(Transform)`、`xs.Select(obj.Method)`）。
 - 构造函数：每个类型**至多一个**构造函数；支持 `: base(...)`，不支持 `: this(...)`。
-- 不支持：方法重载、泛型方法、`ref`/`in` 参数声明与调用、构造函数 `out` 参数、扩展方法（LINQ 内置与 `CollectionExtensions.GetValueOrDefault`/`MemoryExtensions` 除外）。用户自定义 `out` 参数方法可用（见下）。
+- 不支持：参数个数重叠/仅按参数类型区分的重载、跨继承重载、泛型方法、`ref`/`in` 参数声明与调用、构造函数 `out` 参数、扩展方法（LINQ 内置与 `CollectionExtensions.GetValueOrDefault`/`MemoryExtensions` 除外）。用户自定义 `out` 参数方法可用（见下）。
 
 ### 语句
 
 - 局部变量（显式类型或 `var`，数组/List 初始化器）、表达式语句。
 - `if / else if / else`、`for`、`foreach`（迭代变量用 `let`）、`while`、`do ... while`、`switch`（仅常量 case；各 section 末尾自动补 `break`，不 fall-through）、`break` / `continue`、`return`。
-- `try / catch`（至多 1 个无过滤器 catch）、`finally`、`throw <expr>`、`throw;` 重抛。`new Exception(...)`/`new InvalidOperationException(...)` 等映射为 `new Error(...)`；用户异常子类生成 `extends Error`；`ex.Message`/`ex.StackTrace` 映射为 `.message`/`.stack`。
+- `try / catch`（任意数量 `catch`，按声明顺序匹配类型：BCL `Exception`/无类型 catch 兜底，其他 `catch (XxxException ex)` 通过 `__cs.isException(err, "XxxException")` 判定并支持源码异常类继承链，未命中则继续匹配或原样重抛；`finally`；不支持 `when` 异常过滤器）、`throw <expr>`、`throw;` 重抛。`new Exception(...)`/`new InvalidOperationException(...)` 等映射为带 `csType` 的 `__cs.error("TypeName", message)`；用户异常子类生成 `extends Error` 并保留构造函数名；`ex.Message`/`ex.StackTrace` 映射为 `.message`/`.stack`。BCL 异常层次为常用近似（`ArgumentNullException`/`ArgumentOutOfRangeException` 可被 `catch (ArgumentException)` 捕获）。
 - `throw` 表达式（如 `x ?? throw new ArgumentException("missing")`、`cond ? a : throw new CsvImportException("zero")`）在表达式位置经 IIFE 抛出。
 - 不支持：`using` 语句、`lock`、`yield`、`goto`、标签、`checked`/`unsafe`/`fixed`。
 
 ### 表达式
 
 - 字面量（数字/字符串/字符/布尔/null/`default`）、`nameof`、字符串插值（含格式说明符，如 `{Count:N0}`、`{Amount:0.##}`、`{N:00}`；不支持对齐子句）。
-- 成员访问、对象/集合初始化器、数组创建（含交错数组 `new T[n][]`，每格初始为 `null`/默认值，再逐行赋 `new T[m]`；矩形多维 `new T[m,n]` 仍显式报错）、目标类型 `new(...)`（支持 BCL `DateTime`/`DateTimeOffset`/`DateOnly`/`TimeOnly`/`TimeSpan`/`StringBuilder`/`Regex`/`Stopwatch` 与 `State<T>`）、匿名对象（表达式位置自动加括号）、`new List<T>()`（容量构造安全忽略容量）/ `new Dictionary<K,V>()`。
+- 成员访问、对象/集合初始化器、数组创建（含交错数组 `new T[n][]`，每格初始为 `null`/默认值，再逐行赋 `new T[m]`；矩形多维 `new T[m,n]` 仍显式报错）、目标类型 `new(...)`（支持 BCL `DateTime`/`DateTimeOffset`/`DateOnly`/`TimeOnly`/`TimeSpan`/`StringBuilder`/`Regex`/`Stopwatch` 与 `State<T>`）、匿名对象（表达式位置自动加括号）、`new List<T>()`（容量构造安全忽略容量）/`new List<T>(source) { item }`（拷贝源后追加集合初始化器）/ `new Dictionary<K,V>()`；`object.ReferenceEquals(a, b)` 映射为严格引用比较 `a === b`；`x as T` 为类型擦除透传（`null` 保持 `null`，不做运行时类型检查）。
 - **命名实参**：方法/构造函数/对象创建/扩展与 LINQ 调用按参数名重排到声明顺序；支持混用位置与命名实参、跳过可选参数（按类型默认值补齐）、`params` 单个集合实参展开；`DateTime`/`Guid`/`StringBuilder` 等 BCL 构造与常用 BCL 调用同样支持。未知参数名/目标符号无法解析时编译期抛 `CompileException`。
 - **集合表达式（C# 12）**：`[]`、`[a, b, c]`、`[..items, x]` 按语义模型目标类型生成数组 / `List<T>` / `HashSet<T>` / `SortedSet<T>`；`IReadOnlyList<T>`/`IReadOnlyCollection<T>`/`IEnumerable<T>` 等接口按数组、`IList<T>`/`ICollection<T>` 按 `List`、`ISet<T>`/`IReadOnlySet<T>` 按 `HashSet` 处理。可用于变量声明、赋值、返回、实参、对象初始化器、三元与强转上下文。字典/自定义类型/`Span<T>` 等不支持的 target 或无目标类型的 `[]` 抛 `CompileException`；C# 本身要求 `foreach` 中的集合表达式有目标类型（可强转或先赋给有类型的变量）。
 - **范围与索引**：`a[^1]`、`a[1..3]`、`a[..^1]`、`a[..]`、`s[1..^1]` 支持数组、`string`、`List<T>`（数组切片返回新数组、字符串返回子串、`List<T>` 返回新 `List`）；支持读写与复合赋值（`a[^1] = v`、`a[^2] += 1`）；越界抛 `RangeError`。`Range`/`Index` 作为值或作用于其他类型编译期抛 `CompileException`。
-- 算术/比较/逻辑/位运算、复合赋值（含元素访问 `a[i] /= 2`、`a[i] ??= v`、字符串 `+=` 与单次求值）、`++`/`--`（元素访问 `a[i]++`/`++a[i]` 走 `__cs.get`/`__cs.set` 读改写并只求值一次接收者与下标）、三元、`??`、`??=`、`is` 模式（`null` / 常量 / 关系 / 类型 / 递归属性 / `not` / `and` / `or`）。
+- 算术/比较/逻辑/位运算、复合赋值（含元素访问 `a[i] /= 2`、`a[i] ??= v`、字符串 `+=` 与单次求值）、`++`/`--`（元素访问 `a[i]++`/`++a[i]` 走 `__cs.get`/`__cs.set` 读改写并只求值一次接收者与下标）、三元、`??`、`??=`、`is` 模式（`null` / 常量 / 关系 / 类型 / 递归属性 / `not` / `and` / `or`）。块语句中的 `is` 模式变量声明（`x is { } v`、`x is not { } v`、`x is int n && n > 0`、`x is { Length: > 0 } s` 等）会提升 `let v = default;` 并在模式匹配条件内写入（`not` 取反仍保留子模式已完成的绑定副作用，短路失败时不写）；表达式体成员/无法执行块级提升的位置显式报错，不生成未绑定变量。
 - `?.` 与 `?[]` 空条件链（如 `text?.Trim().ToUpper()`、`items?.Count`、`s?.ToUpper()`；`null` 返回 `null`，不会调用右侧）。
 - `switch` 表达式：常量、关系（`>= 90`）、逻辑（`and`/`or`/`not`）、`_`、`var`、声明（`int n`）、递归属性（`{ Length: > 0 }`，`Length`/`Count` 自动映射）、位置模式（按索引近似）；无 `when` 子句。
 - Nullable 值类型：`x.HasValue` / `x.Value` 按运行时 null 判定；`int?` 实际仍用 JS `number|null` 表示。
@@ -141,7 +141,7 @@ public class NotePage
   - `JsonSerializer.Deserialize<T>(json[, options])`：支持 primitive（`string/int/long/double/float/decimal/bool`）、`List<T>`、`Dictionary<string,T>`、`SortedDictionary<string,T>`、`T[]`、`HashSet<T>`、`SortedSet<T>`、`Guid`、`DateTime`、`DateTimeOffset`、`DateOnly`、`TimeOnly`、源码 `class`/`record`（按 public 可写/`init` 属性与 public 字段递归填充，缺失/多余属性忽略，嵌套源码类型递归）与 `JsonElement`；JSON `null` 返回 null 或值类型默认值（`0/false/Guid.Empty/DateTime.MinValue/DateTimeOffset.MinValue/DateOnly.MinValue/TimeOnly.MinValue`）。源码类型通过编译期生成的 `Type.__json` 描述符转换；不支持的 `Deserialize<T>` 目标类型（如 `StringBuilder`/`Regex`/非 `string` 键 `Dictionary`/`SortedDictionary`）或 `Deserialize(string, Type)` 抛带类型名与行号的 `CompileException`。
   - `JsonDocument.Parse(string)`（忽略可选 `JsonDocumentOptions`）→ `JsonDocument`：`RootElement`、`Dispose()`；`JsonElement`：`ValueKind`（与 `JsonValueKind` 数值常量对齐：`Undefined=0, Object=1, Array=2, String=3, Number=4, True=5, False=6, Null=7`）、`GetProperty`、`TryGetProperty`（`out`）、`GetString/GetInt32/GetInt64/GetDouble/GetSingle/GetDecimal/GetBoolean`、`GetRawText`、`GetArrayLength`、`EnumerateArray()`（返回 `List<JsonElement>`）、`EnumerateObject()`（返回 `List<JsonProperty>`，元素为 `{ Name, Value }`）、`ToString()`。
 - **Guid**：以 canonical 小写字符串（`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`）表示；`Guid.NewGuid()`、`Guid.Empty`、`Guid.Parse`、`Guid.TryParse`（`out`）、`ToString()`/`ToString("N"|"D"|"B"|"P")`、`Equals`、`CompareTo`；解析接受 32 位十六进制、带/不带连字符、花括号 `{...}`、圆括号 `(...)` 形式；`==`/`!=` 按字符串值比较；`toPlain`/JSON 序列化为字符串。
-- **Enum 辅助**：`Enum.Parse<TEnum>(string[, bool ignoreCase])`（支持名称、数值字符串与逗号分隔标志名按位或）、`Enum.TryParse<TEnum>(string[, bool ignoreCase], out TEnum)`、`Enum.GetNames<TEnum>()`、`Enum.GetValues<TEnum>()`（按数值升序）、`Enum.IsDefined<TEnum>(value)`、`Enum.GetName<TEnum>(value)`；枚举实例 `.ToString()`、字符串插值与字符串拼接输出成员名（未定义数值回退为数字字符串）。仅支持编译源码中声明的 enum；泛型枚举方法统一由编译器特判，其他 `Enum` 成员抛 `CompileException`。
+- **Enum 辅助**：`Enum.Parse<TEnum>(string[, bool ignoreCase])`（支持名称、数值字符串与逗号分隔标志名按位或）、`Enum.TryParse<TEnum>(string[, bool ignoreCase], out TEnum)`、`Enum.GetNames<TEnum>()`、`Enum.GetValues<TEnum>()`（按数值升序）、`Enum.IsDefined<TEnum>(value)`、`Enum.GetName<TEnum>(value)`，以及非泛型 `Enum.Parse(typeof(TEnum), ...)`、`Enum.IsDefined(typeof(TEnum), value)`、`Enum.GetName(typeof(TEnum), value)`、`Enum.GetNames(typeof(TEnum))`、`Enum.GetValues(typeof(TEnum))`；枚举实例 `.ToString()`、字符串插值与字符串拼接输出成员名（未定义数值回退为数字字符串）。仅支持编译源码中声明的 enum；其他 `Enum` 成员与未知枚举类型抛 `CompileException`。
 - **调试**：`Console.WriteLine/Write`。
 - **异步 / 任务**：`async`/`await`、`Task.Delay(ms)`、`Task.FromResult(v)`、`Task.CompletedTask`、`Task.WhenAll(...)`。
 - **微信小程序 API 桥（内置 `Wx`）**：`ShowToast(title)`、`ShowLoading(title)`、`HideLoading()`、`SetStorage(key,value)`、`GetStorage(key)`、`RemoveStorage(key)`、`SetClipboard(text)`、`GetClipboard()`、`VibrateShort()`、`ShowModal(title,content)`、`Request(url)` / `Request(url, method, body)`（返回原始响应字符串，全部返回 `Task` / `Task<T>`，可 `await`）。在微信小程序里调用真实 `wx.*`；在浏览器预览 / Node 测试中走 localStorage/内存/console/fetch 降级实现。
@@ -162,7 +162,7 @@ public class NotePage
 - **BCL 成员校验**：`DateTime/DateTimeOffset/DateOnly/TimeOnly/TimeSpan/StringBuilder/Regex/Match/Group/Stopwatch/Convert/Guid/JsonElement/JsonDocument/JsonSerializerOptions/JsonSerializer/Enum/Encoding/SortedSet<T>/SortedDictionary<TKey,TValue>` 的受支持成员为白名单，访问其他成员在编译期报 `CompileException`（不会静默生成缺失的 JS 方法）。
 - **字符串**：C# `null` 映射为 JS `null`；`+` / 插值 / `ToString()` 统一经过 `__cs.str()`（`null → ""`，`bool → "True"/"False"`，对象优先调用自定义 `ToString()`）。
 - **相等**：`==`/`!=` 编译为严格比较 `===`/`!==`（字符串值比较、数字/布尔、引用比较符合常规预期；不支持自定义 `operator ==`，record 仍是引用相等）。
-- **异常**：`try/catch` 捕获 JS `Error` 对象；用户异常子类继承 `Error` 并可 `: base(message)`；C# 异常类型层次/类型过滤不保留（单 catch，不按 `catch (XxxException)` 类型筛选），但 `Message`、用户异常子类构造与 `throw;` 语义正确。
+- **异常**：`try/catch` 支持多个按类型匹配的 `catch` 子句与 JS `Error` 对象；用户异常子类继承 `Error` 并可 `: base(message)`，BCL 异常构造带 `csType` 标记，`__cs.isException` 按源码构造函数链与常见 BCL 层次近似判定，未匹配到任何 catch 时原样重抛；不支持 `when` 过滤器与完整 .NET 异常层次/序列化。
 - **属性/字段访问**：类内非静态成员自动加 `this.`；lambda 与局部函数均保留 `this`。
 - **元组语义**：元组以 JS 数组表示，元素别名（`ItemN` 与命名别名）为不可枚举属性，`toPlain`/JSON 序列化为普通数组；元组变量复制共享同一数组（不模拟 ValueTuple 值复制），但元素读取/写入、相等性比较与解构按 C# 语义生成；元组字段默认值初始化为默认元素数组。
 - **AwAUI shim**：`State<T>`/`Reactive.Batch` 仅保证 API 形状与同步语义，不提供 AwAUI 的依赖追踪、批合并与自动重绘；`PreferencesStore` 为运行时单例缓存（不同实例共享同一存储），微信端使用同步 Storage API。`State<T>` 若作为 public 成员进入视图，`toPlain` 输出其 `Value`。
@@ -179,7 +179,7 @@ public class NotePage
 ```text
 awa2wx: error: Unsupported C# construct (Parameter) at line 12: ref/in parameters are not supported yet.
 awa2wx: error: Unsupported C# construct (TupleExpression) at line 12: Tuples with more than 7 elements are not supported yet.
-awa2wx: error: Overloaded method 'Calculator.Add' is not supported yet ...
+awa2wx: error: Overloaded method 'Calculator.Add' has overlapping arity/default/params arguments, which is not supported yet ...
 awa2wx: error: C# compile error: Input.cs(3,5): ... [CS...]
 ```
 
@@ -195,6 +195,8 @@ awa2wx: error: C# compile error: Input.cs(3,5): ... [CS...]
 - `tests/Awa2Wx.Tests/LangParityTests.cs`：v0.9 命名实参、集合表达式、范围/索引、异常子类与 `throw` 表达式、`StringComparer` 集合/LINQ、Array/Enumerable/浮点/`char`/`string.Compare`/`Uri`、千分位 `TryParse`、`ToString("R")` 的 Node 断言、.NET/JS 同源一致性与错误用例（含真实 AwaLens `Contracts.cs`/`CsvParser.cs` 模式片段）。
 - `tests/Awa2Wx.Tests/V010LanguageTests.cs`：v0.10 用户自定义 `out` 参数（多 out、`out existing`/`out _`/条件与 `&&`、字段目标）、元组（命名/Item 访问、相等性、嵌套、数组/列表、`ValueTuple.Create`、default）、解构（局部/类型声明/交换/丢弃/嵌套/foreach 字典与元组集合）、`State<T>`/`Reactive.Batch`/`PreferencesStore` shim、.NET/JS 一致性，以及 ref/in、构造函数 out、表达式体/表达式 Lambda `out var`、自定义 `Deconstruct`、超长元组的错误用例。
 - `tests/Awa2Wx.Tests/RealLogicSliceTests.cs`：真实 AwaLens.Core 逻辑切片所需的编译器/运行时修复（交错数组 `new T[n][]`、目标类型 `new(...)` BCL 构造与 `Ticks` 边界、`ArgumentNullException.ThrowIfNull`、`Math.Round` 模式/位数重载、元素 `++/--`、`Trim/TrimStart/TrimEnd` 字符集、`DateTime` 值键集合/`List.AsReadOnly`）Node 执行断言与 .NET/JS 一致性。
+- `tests/Awa2Wx.Tests/V013CorrectnessTests.cs`：v0.13 正确性门禁（`is` 模式变量绑定与表达式体拒绝、`ReferenceEquals`/`as`/`List(source)+initializer`/`Enum.IsDefined(typeof(T))`、多 `catch` 类型分派与重抛、按参数个数分派的方法重载与重叠/`params` 拒绝、静态字段惰性初始化跨类型依赖顺序，Node 执行断言）。
+- `samples/awalens-store-mini/verify.js`：编译真实上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，零修改）+ 真实 AwaLens.Core 文件，在 Node 中执行数据加载（两种 `LoadSample` 重载）、筛选、透视、表格分页、CSV/JSON 导出、视图保存/应用、趋势、CSV 导入异常分支与 stub `ImportBytes` 异常匹配等回归。
 - `samples/awalens-logic-mini/verify.js`：执行 awa2wx 编译的真实未修改 AwaLens.Core 源码生成页面，按 6 个交互场景 × 32 个视图成员与上游 .NET 生成的 `expected.json` 做 `deepStrictEqual` parity，并校验导出类型/真实 `CsvParser`/图表渲染。
 - `samples/todo-mini/verify.js`：生成的页面 JS（`createPage` + `generated/csharp.js`）通过 Page stub 执行完整交互：输入、添加、切换完成、筛选、删除、清除已完成。
 - `tools/devtools-verify/verify.mjs --scenario todo`：在真实微信开发者工具模拟器中验证 C# 编译页面（输入添加、切换、筛选）通过，0 异常。
@@ -208,7 +210,7 @@ awa2wx: error: C# compile error: Input.cs(3,5): ... [CS...]
 - 周期 `DateTime/TimeSpan/StringBuilder/Regex/Convert/Stopwatch` 与 `TryParse`/`TryGetValue`/`out var` 已作为 v0.6 BCL 切片落地，v0.7 BCL M2 已补充 `JsonSerializer`/`JsonDocument`、`Guid`、`HashSet`、`Enum` 辅助、`ParseExact`、LINQ 扩展、本地时区 `DateTime.Now/Today` 与 `Invalidate()`；v0.8 BCL M3 已补充 `DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet<T>`/`SortedDictionary<K,V>`、`TimeSpan.Parse/ParseExact`、`Encoding.UTF8` 与 Base64；v0.9 补齐命名实参、集合表达式、范围/索引、异常子类/`throw` 表达式、`StringComparer` 集合/LINQ、Array/Enumerable/数值/`char`/`Uri` 等 BCL 对齐；
 - 完整 BCL（`HttpClient`/强类型网络、`BigInteger`、`DateTime` 完整时区/日历、完整 `JsonSerializer` 选项与自定义 converter、流式 JSON、完整 `Regex`、`TimeOnly.ParseExact`、集合/LINQ 自定义比较器、`Range`/`Index` 作为一等值等，Issue #9）；
 - 元组/值元组与解构、用户自定义 `out` 参数已在 v0.10 落地基础切片；仍缺 `Deconstruct` 自定义方法、8+ 元素元组、元组按值复制语义、`ref`/`in` 参数与 ref-return 传递、用户扩展方法（`this` 参数）。
-- 泛型方法/泛型类实例化、重载、接口多态、反射、自定义 `operator`（Issue #11）；
+- 泛型方法/泛型类实例化、仅按参数类型区分的重载与跨继承重载、接口多态、反射、自定义 `operator`（Issue #11；v0.13 已支持按参数个数/可选参数范围分派的非泛型重载，真实 `LensStore` 的 `LoadSample` 重载可零改写编译）；
 - AwAUI 响应式 `State<T>` 的细粒度依赖追踪/批合并/自动重绘（当前仅值容器 + `Invalidate()` 手动刷新；`Computed`/`Inject` 源生成器仍未实现）；
 - record 值相等/`ToString` 合成与 `with` 之外的不可变语义；
 - 强类型 `Wx.Request`（headers/JSON/错误模型）、WebSocket/文件/设备 API；

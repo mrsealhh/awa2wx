@@ -68,10 +68,10 @@ awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不�
 
 - 文本插值：`@expr`（成员路径）与 `@(任意 JS 表达式)`；输出为 `{{expr}}`。
   - 例：`@active.name` → `{{active.name}}`；`@(dark ? 'sun' : 'moon')` → `{{dark ? 'sun' : 'moon'}}`。
-- 属性插值同样支持：`class="@(dark ? 'lens-root dark' : 'lens-root')"`、`style="--dot: @s.accent"`、`value="@search"`。
+- 属性插值同样支持：`class="@(dark ? 'lens-root dark' : 'lens-root')"`、`style="--dot: @s.accent"`、`value="@search"`。属性值中的简写方法调用可包含与属性同引号的字符串/字符实参（v0.13）：`class="@PickerClass("col")"`、`@Obj.Fn('x')`；属性解析器会跳过 `@Identifier(...)` 链的平衡括号与内部引号，需配合 C# 模板模式（`@code`/`csharpTemplates`）使用。
 - 允许的语法按 JS 语义书写：成员访问、`[]`、算术/比较/逻辑、三元表达式、字符串字面量（单引号或双引号）、数组/对象字面量、`Math.*` 等。
-- **明确禁止**的 C# 构造：`=>` lambda、`new `、`Store.`、`LensText.`、`Invariant`、`.ToString(`、`await `、`string.`、`System.`、`?.`、`typeof `、`lock (`、`using (`，以及赋值号 `=`（比较 `==` / `!=` 允许）。
-- 这些限制是有意为之：awa2wx 不会假装能翻译完整 C# 表达式；需要复杂计算时请在 behavior/runtime 中预处理成数据字段。
+- **明确禁止**的 C# 构造：`=>` lambda、`new `、`Store.`、`LensText.`、`Invariant`、`.ToString(`、`await `、`string.`、`System.`、`?.`、`typeof `、`lock (`、`using (`，以及赋值号 `=`（比较 `==` / `!=` 允许）。**v0.13 C# 模板模式例外**：顶层简单成员路径若含上述禁止 token（例如 `value="@Store.DraftValue.Value"`）不再原样输出，而是与其他 C# 模板表达式一样生成 `__tpl_*`/`__tpl_cond_*` 包装属性（WXML 输出 `{{__tpl_N}}`，由生成的 C# 组件访问 `Store` 计算）；普通 JS 兼容子集页面仍按黑名单报错。
+- 这些限制是有意为之：awa2wx 不会假装能翻译完整 C# 表达式；需要复杂计算时请在 behavior/runtime 中预处理成数据字段，或启用 C# 模板模式。
 
 ## 5. 事件
 

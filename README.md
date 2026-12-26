@@ -7,11 +7,11 @@
 > **AI / Agent 请先读 [AGENTS.md](AGENTS.md)**（仓库地图、命令、改动指南、验证清单与边界）。
 
 [![CI](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml/badge.svg)](https://github.com/mrsealhh/awa2wx/actions/workflows/ci.yml)
-[最新版本 v0.12.0](https://github.com/mrsealhh/awa2wx/releases/tag/v0.12.0)
+[最新版本 v0.13.0](https://github.com/mrsealhh/awa2wx/releases/tag/v0.13.0)
 
 ## 现在能做什么
 
-- **C# → JS**：Roslyn 受限子集编译器，支持类/record/struct/enum、属性、控制流、LINQ（`SelectMany`/`GroupBy`/`ToDictionary`/`Single`/`ElementAt` 等）、集合（`List`/`Dictionary`/`HashSet`）、字符串、数学、`async/await`、`Task`、`Wx.*` 桥；现代语法支持 `?.`/`?[]`、`switch` 表达式与模式匹配、局部函数、方法组、record `with`、异常语义与 `throw;`；BCL 支持 `DateTime`/`TimeSpan`/`StringBuilder`/`Regex`/`Convert`/`Stopwatch`/`Guid`/`Enum` 辅助、`System.Text.Json`（`JsonSerializer`/`JsonDocument`）、`out var`/`TryParse`/`TryGetValue`；遇到不支持的 C# 构造直接报错。
+- **C# → JS**：Roslyn 受限子集编译器，支持类/record/enum、属性、控制流、LINQ（`SelectMany`/`GroupBy`/`ToDictionary`/`Single`/`ElementAt` 等）、集合（`List`/`Dictionary`/`HashSet`）、字符串、数学、`async/await`、`Task`、`Wx.*` 桥；现代语法支持 `?.`/`?[]`、`switch` 表达式与模式匹配、`is` 模式变量绑定、局部函数、方法组、record `with`、异常语义与 `throw;`；**v0.13** 补齐多 `catch` 类型分派、按参数个数分派的方法重载、`ReferenceEquals`/`as`、`new List<T>(source) { ... }`、`Enum.IsDefined(typeof(T), ...)` 与静态字段惰性初始化；BCL 支持 `DateTime`/`TimeSpan`/`StringBuilder`/`Regex`/`Convert`/`Stopwatch`/`Guid`/`Enum` 辅助、`System.Text.Json`（`JsonSerializer`/`JsonDocument`）、`out var`/`TryParse`/`TryGetValue`；遇到不支持的 C# 构造直接报错。
 - **`.awaui` → 小程序**：`@if/@foreach/@for/@while/@switch`、插值、事件、原生 `textarea/label/swiper/swiper-item/picker`、`<AppIcon>`、`<Chart>` → WXML；`app.css` Token 与可达规则 → WXSS；页面 `@code` 编译为 partial C# 组件，并支持 C# 模板表达式（v0.8 M3：`@for/@while/@switch`、循环内 `@{ ... }` 局部、条件分支惰性语句块、顶层模式绑定单次求值缓存、事件捕获与顶层 `async` 块 lambda、循环成员对象调用包装）；静态资源可通过 `awa2wx.json.assets` 原样复制到小程序与预览。
 - **动态 class 自动推导（v0.12，issue #2）**：在 CSS 抽取前自动扫描页面 `data`/`runtime`/`behavior` JS 与 `component` 页 `csharp.sources`/`@code` 的字符串/模板字面量，按空白切分合法 class token 并与 `styleSheet` class 选择器（含嵌套规则）求交，命中项加入 `UsedClasses` 保留对应规则；`extraClasses` 仍可并集补充。`PageBuildResult.InferredClasses`（排序）、`BuildResult.InferenceWarnings`（非致命，不影响 `--strict`）与 `REPORT.md` 每页 `- Inferred dynamic classes:` 记录结果；插值/拼接片段（`$"tone-{state}"`、`"tone-" + state`）不拼接，需完整字面量或 `extraClasses`。
 - **Canvas 2D 图表**：`<Chart Data="..." Height="220" Kind="bar|line|pie|donut" @ontap="OnTap" />` 输出 `<awa-chart>` 组件（`components/awa-chart/` + `runtime/awa2wx-canvas.js`），支持柱状/折线/饼图/环形、图例、DPR、选中 tooltip 与 `usingComponents` 自动接入；预览器同样用 `<canvas>` 绘制。
@@ -23,6 +23,7 @@
 - **平台能力适配（v0.9）**：`awa2wx.json` 的 `target`/`capabilities` → `capabilities.json` 与编译期 usage（mapped/degraded/rejected）；`Wx.ExportCardPng`（Canvas 2D 纸面卡片→相册/下载）、`Wx.NotifyForeground`、`Wx.RequestSubscribeMessage`、`Wx.ChooseTextFile`、`Awa2Wx.Capabilities.Supports` 编译期折叠裁剪；`Platform.SetFloatingPet/SetTray/NotifyBackground` 在微信目标编译期拒绝；详见 [docs/capabilities.md](docs/capabilities.md)。
 - **语言/组件 v0.10**：用户自定义 `out` 参数、元组/ValueTuple 与解构（`var (a,b)`/交换/`foreach (var (k,v) in dict)`）、`AwAUI.UI.State<T>`/`Reactive.Batch`/`PreferencesStore` 最小兼容层；自定义组件 M3（真实小程序每实例独立状态、`async`/带参组件事件 lambda + detail 类型推断、slot fallback、动态 class CSS 保留）；新增 **`samples/awalens-logic-mini`**：11 个字节级复制且零修改的真实 `AwaLens.Core` MIT 源文件（CSV 解析/数据集画像/洞察/查询透视/时间序列/数学）编译为 JS，并与 .NET `expected.json` 做 32 项视图 × 6 场景 parity 回归（0 diff）。
 - **真实 AwaLens.Core 逻辑示例（v0.10）**：`samples/awalens-logic-mini` 直接编译未修改的 AwaLens.Core（MIT，commit `0744bff`）CSV 解析/画像/洞察/查询/时间序列源码为 JS；`verify.js` 对 6 个交互场景的 32 个视图成员与 .NET 上游运行生成的 `expected.json` 逐字段比对，并测试真实导出类型、`CsvParser` 解析与 `<Chart>` 渲染。
+- **真实 AwaLens 逻辑零改写（v0.13）**：`samples/awalens-store-mini` 字节级复制真实上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，零修改）与 11 个 `AwaLens.Core` 文件，经修复后的编译器直接编译为 JS，并在 Node 中回归 `LoadSample` 重载、筛选、透视、分页、CSV/JSON 导出、视图保存/应用、趋势窗口、导入异常分支与 stub `ImportBytes`；`samples/awalens-logic-mini` 继续提供 6 场景 × 32 视图成员的 .NET parity。
 - **真实示例**：`samples/awalens-mini`、`samples/todo-mini` 与 `samples/pigdesk-mini` **均无手写 JS behavior**，已在微信开发者工具模拟器验证 0 异常（PigDesk 含会员证 PNG 导出链路）。
 
 ## 快速开始
@@ -69,7 +70,7 @@ dotnet run --project src/Awa2Wx.Cli -- import path/to/AwAUIProject --out my-impo
 从 [Releases](https://github.com/mrsealhh/awa2wx/releases) 下载 `Awa2Wx.Cli.*.nupkg` + `Awa2Wx.Core.*.nupkg` 到同一目录（或本地 `dotnet pack` 生成）：
 
 ```powershell
-dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.12.0
+dotnet tool install --global Awa2Wx.Cli --add-source artifacts/packages --version 0.13.0
 awa2wx build samples/awalens-mini --out dist/awalens-mini
 ```
 
@@ -88,12 +89,13 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 
 ## 示例
 
-以下 8 个示例均可直接 `awa2wx build samples/<name>` 编译（`scripts/verify.ps1|sh` 会全部构建并运行各自的 `verify.js`）。
+以下 9 个示例均可直接 `awa2wx build samples/<name>` 编译（`scripts/verify.ps1|sh` 会全部构建并运行各自的 `verify.js`）。
 
 | 示例 | 说明 |
 | --- | --- |
 | [`samples/awalens-mini`](samples/awalens-mini/README.md) | **旗舰**：AwaLens 真实界面/数据；`OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs` 编译为 JS，无手写 JS 逻辑文件 |
 | [`samples/awalens-logic-mini`](samples/awalens-logic-mini/README.md) | **真实 AwaLens.Core 逻辑**：字节级复制上游 11 个 MIT 源码（CSV 解析/画像/洞察/透视/时间序列）直接编译为 JS，`expected.json` 由 .NET 上游运行生成并在 `verify.js` 逐字段 parity（6 场景 × 32 视图成员） |
+| [`samples/awalens-store-mini`](samples/awalens-store-mini/README.md) | **真实 LensStore 零改写编译**：字节级复制上游 `LensStore.cs` + `LensStore.Trend.cs`（MIT，零修改）与真实 AwaLens.Core 逻辑，Node 回归重载、筛选/透视/分页/导出/视图/趋势/导入异常分支与 Workbook 桩 |
 | [`samples/todo-mini`](samples/todo-mini/README.md) | 最小 C# → JS 页面组件（`TodoPage.cs` + `TodoModels.cs`），无手写 JS |
 | [`samples/hello-mini`](samples/hello-mini/README.md) | `awa2wx init` 生成的最小 starter（JS behavior 模式） |
 | `samples/notes-mini` | **纯 `@code` 单文件示例**（`Notes.awaui` 内嵌 C# + 模板表达式/循环包装/lambda 事件）；演示 `[State]`、嵌套 record/class、`Regex`、`int.TryParse(out var)`、`StringBuilder`、`DateTime`、async 事件、`Wx` 存储持久化 |
@@ -119,9 +121,10 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | 参与贡献 / 认领方向 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 真实 DevTools 自动化验证 | [tools/devtools-verify/README.md](tools/devtools-verify/README.md) |
 
-## 当前边界（v0.12.0）
+## 当前边界（v0.13.0）
 
-- C# 是**受限子集**而非完整 .NET：不支持泛型方法/泛型类型、方法重载、接口多态、外部基类（`AwAUI.UI.Component` 与 BCL `Exception` 子类除外）、record 值相等/`ToString` 合成、`yield`/`using var`、元组/解构、用户自定义 `out`/`ref`/`in` 参数、`Range`/`Index` 作为一等值、集合/LINQ 自定义 `IComparer<T>`；BCL 缺少文件 IO/网络、`BigInteger`、自定义 `JsonConverter`、流式 JSON、`DateTime` 完整时区/日历、部分 `Regex` 高级语法（Issue #9/#11）。
+- C# 是**受限子集**而非完整 .NET：不支持泛型方法/泛型类型、仅按参数类型区分或参数个数重叠/跨继承的重载、接口实现/外部基类（`AwAUI.UI.Component` 与 BCL `Exception` 子类除外）、record 值相等/`ToString` 合成、`yield`/`using var`、`ref`/`in` 参数与自定义 `Deconstruct`、`Range`/`Index` 作为一等值、集合/LINQ 自定义 `IComparer<T>`；`as` 仅类型擦除透传；BCL 缺少文件 IO/网络、`BigInteger`、自定义 `JsonConverter`、流式 JSON、`DateTime` 完整时区/日历、部分 `Regex` 高级语法（Issue #9/#11）。真实 `LensStore`/`LensStore.Trend` 已可零改写编译运行，但 `AwaLens.Core` 的反射资源加载/Workbook 二进制解析仍需 adapter/桩。
+- **真实 AwaLens 页面迁移仍未自动化**：模板属性值内 `@PickerClass("col")` 嵌套引号与 `Store.*` 简单路径已支持（v0.13，复杂表达式/循环内依赖仍可能报错）；组件/页面 `Store` 等对象 prop 仍按 JSON 值传递而非活对象，`State<T>` 无细粒度响应式依赖追踪，`@onwheel/@ondblclick` 与 AwAUI.Charts 类型尚未映射到 `<Chart>`，内置 `<AppIcon>` 图标库有限；完整 `MainView` 一键迁移仍是非目标（见路线图与跟踪 issue）。
 - `@code` 与模板 C# 表达式（v0.8 M3）：支持 `@namespace` + `@code` 组件、`@State` 字段包装、顶层/嵌套 `@foreach`/`@for`/`@while` 循环与 `@switch` 分支、`@if` 模式变量绑定（顶层单次求值缓存）、顶层/分支/循环内 `@{ ... }` 语句块（条件分支惰性执行）、块 lambda/事件 lambda/顶层 `async` 块 lambda、事件包装捕获模式变量与块局部、循环内成员对象调用包装、`e => ...` 输入事件；**仍不支持多参数/循环内 `async` lambda、循环内多语句块 lambda 与依赖循环变量的成员接收者、循环内模式绑定每项缓存、`@switch` `when`/范围/类型模式标签、`State<T>`/`Computed`/`Inject` 源生成器语义**；详见 [docs/supported-subset.md](docs/supported-subset.md) 与 [docs/csharp-subset.md](docs/csharp-subset.md)。
 - **日期时间** 的 `Now`/`Today` 使用设备本地时区墙钟（与 .NET 一致），`UtcNow` 使用 UTC；`DateTimeOffset` 保存 UTC 时刻 + 偏移（`toPlain`/JSON 为带偏移 ISO 8601），`DateOnly`/`TimeOnly` 为纯值对象；无完整时区/夏令时换算。数值格式支持 `0.##` 可选小数位与 `00` 补零。`AwAUI.UI.Component.Invalidate()` 可在异步/定时器回调后手动刷新页面数据。`Guid` 以规范字符串表示并支持 `NewGuid/Parse/TryParse/Empty/ToString`。`JsonSerializer`/`JsonDocument`、`HashSet`/`SortedSet`/`SortedDictionary`、`TimeSpan.Parse/ParseExact`、`Encoding.UTF8`/Base64、`Enum` 辅助与扩展 LINQ 见 [docs/csharp-subset.md](docs/csharp-subset.md)。
 - `Wx.Request(url[, method, body])` 返回原始响应字符串，强类型 JSON/请求头/错误模型封装待补。

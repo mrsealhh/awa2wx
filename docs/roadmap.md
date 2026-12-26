@@ -13,7 +13,7 @@
 
 ### 模板与真实页面迁移
 - [x] **属性值嵌套引号与 `Store.*` 简单路径包装（v0.13）**：`AwauiParser` 属性扫描支持 `@Identifier(...)`/`@Obj.Fn(...)` 简写调用内嵌与属性同引号的 C# 字符串/字符字面量（如 `class="@PickerClass("col")"`），不再误判 `Unterminated method call`；C# 模板模式下含 `Store.`/`LensText.`/`Invariant` 等禁止 token 的顶层简单成员路径不再走 `KeepSimple` 原样输出，而是生成 `__tpl_*`/`__tpl_cond_*` 包装属性（WXML 输出 `{{__tpl_N}}`，生成组件内按 `Store` 求值）；普通 JS 兼容子集页面的禁止 token 报错保持不变；`V013TemplateFilterTests` 3 个用例，上游 `FilterBar.awaui` 原始 markup 在最小桩逻辑下完整通过模板编译（WXML 无原始 `Store.`/`LensText.`）
-- [ ] 仍未做（真实页面迁移后续）：活 AwAUI 对象/共享 `Store` prop、`State<T>` 细粒度依赖追踪与跨组件刷新、`@onwheel`/`@ondblclick` 事件、AwAUI.Charts API → `<Chart>` 适配、AwAUI 图标库扩展；`FilterBar` 裁剪版可编译不等同完整 `MainView` 自动迁移；详见后续 issue
+- [ ] 仍未做（真实页面迁移后续，跟踪 Issue #13）：活 AwAUI 对象/共享 `Store` prop、`State<T>` 细粒度依赖追踪与跨组件刷新、`@onwheel`/`@ondblclick` 事件、AwAUI.Charts API → `<Chart>` 适配、AwAUI 图标库扩展；`FilterBar` 原始 markup+`@code` 已可在桩逻辑下编译，但不等同完整 `MainView` 自动迁移；详见 Issue #13
 
 ## v0.12.0 — CssTools 嵌套 CSS & `@media`（Issue #4）+ 动态 class 推导（Issue #2）（上一版本）
 

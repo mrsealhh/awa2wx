@@ -10,7 +10,7 @@ awa2wx.json（项目配置；可选 "$schema"）
   ├─ markup      .awaui ──► AwauiParser ──► Markup AST
   │                              │
   │                         WxmlEmitter ──► WXML (+ CompileStats / UsedClasses)
-  ├─ styleSheet  app.css ──► CssTools.Analyze ──► TokensCss + SharedCss + Keyframes
+  ├─ styleSheet  app.css ──► ClassInference（data/runtime/behavior/C# 字面量 ∩ styleSheet class）──► UsedClasses ──► CssTools.Analyze ──► TokensCss + SharedCss + Keyframes
   ├─ pageWxss    *.wxss  ──► 追加在 SharedCss 之后 ──► page.wxss
   ├─ behavior    *.js    ──► 原样复制为 page.js（附加生成头注释）
   ├─ data        *.js    ──► 可选，复制为 pages/<name>/data.js
@@ -31,12 +31,13 @@ Phase 4  写 REPORT.md + 返回 BuildResult
 ```
 src/Awa2Wx.Core/
   Configuration.cs    Awa2WxProject / WindowConfig / PageConfig（awa2wx.json 模型）；未知字段检测/拼写建议/ConfigWarning/严格模式
-  BuildModels.cs      BuildResult（含 ConfigWarnings）/ PageBuildResult
+  BuildModels.cs      BuildResult（含 ConfigWarnings / InferenceWarnings）/ PageBuildResult（含 InferredClasses）
   Models.cs           MarkupNode AST、CompileStats、Diagnostic、CompileException
   AwauiParser.cs      手写递归下降解析器（元素/属性/@if/@foreach/插值/注释）
   Expr.cs             表达式校验（黑名单 + 赋值检测）、事件参数切分
   WxmlEmitter.cs      AST → WXML；标签映射、span 降级、AppIcon、事件 dataset、wx:key 推导
   CssTools.cs         顶层 CSS 规则解析、Token/共享规则/keyframes 抽取、page→body 预览转换
+  ClassInference.cs   动态 class 启发式推导（JS/C# 字面量 token 提取、CSS class 选择器提取（含嵌套）、与 styleSheet 求交）
   IconLibrary.cs      CSS mask 图标集合（base64 SVG，40+ 图标）
   ProjectAudit.cs     .awaui 静态审计（元素/指令/事件/标签/class/C# 依赖信号/迁移提示）+ JSON 报告 DTO（analyze --json）
   Import/             `awa2wx import`：ProjectImporter 扫描/筛选/骨架生成/构建尝试，ImportReport 写出 IMPORT_REPORT.md + import-manifest.json
@@ -53,7 +54,7 @@ src/Awa2Wx.Cli/
 
 schema/awa2wx.schema.json   awa2wx.json JSON Schema（draft 2020-12），编辑器校验/补全
 
-tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS（v0.9 语法/BCL 对齐 + v0.10 out/元组/State shim）、模板 lowering（M3）、BCL/out/JSON/Guid/HashSet/Enum/DateTimeOffset/DateOnly/Sorted*、Chart、组件（M3）、真实 AwaLens.Core 逻辑 parity、原生 WXML 容器标签（PR #12）、capabilities、配置 DX、import 与端到端构建测试（162 个）
+tests/Awa2Wx.Tests/   解析、生成、CSS/表达式、C#→JS（v0.9 语法/BCL 对齐 + v0.10 out/元组/State shim）、模板 lowering（M3）、BCL/out/JSON/Guid/HashSet/Enum/DateTimeOffset/DateOnly/Sorted*、Chart、组件（M3）、真实 AwaLens.Core 逻辑 parity、原生 WXML 容器标签（PR #12）、动态 class 推导（v0.12）、capabilities、配置 DX、import 与端到端构建测试（171 个）
 
 samples/awalens-mini/
   awa2wx.json
@@ -159,7 +160,7 @@ CSharpEmitter（限制子集）
 | C# → JS | `CSharp/CSharpTranspiler.cs` / `CSharpEmitter.cs` | 扩展 BCL、`async/await`、WX API 桥、泛型/接口/重载支持 |
 | 组件/模板复用 | `Awa2WxCompiler.DiscoverComponents` / `WxmlEmitter` 组件注册表 / `Templates/ComponentEventLowering.cs` / `csharp-runtime.js createComponent` / `wxml-shim.js` 组件实例运行时 | M2 自定义组件已完成（props/事件/slot+children/事件 lambda 包装/有状态预览）；活对象 ref prop、组件 CSS 动态 class、真实小程序多实例隔离待后续 |
 | CSS 处理 | `CssTools.Analyze` | 支持嵌套规则、`@media`、`rpx` 转换、CSS 兼容诊断 |
-| 数据与样式推断 | `Awa2WxCompiler` | 自动从 C# 源码/运行时数据推导动态 class，去掉手工 `extraClasses` |
+| 数据与样式推断 | `Awa2WxCompiler` / `ClassInference` | v0.12 已实现页面动态 class 字面量推导（JS/C#/@code ∩ styleSheet class，`InferredClasses`/`InferenceWarnings`）；后续：跨表达式拼接/模板片段推导与更多源 |
 | 多页与预览 | `Awa2WxCompiler` | 每页独立 preview；共享 layout/app 级样式 |
 | 自绘/Gesture | 新增 `Awa2Wx.Canvas` 层 | Canvas 2D 桥、DisplayList 序列化、WXS 手势 |
 | DevTools 验证 | 独立脚本（可选依赖 `miniprogram-automator`） | CI 内跑模拟器截图/断言门禁 |

@@ -55,6 +55,7 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 | `src/Awa2Wx.Core/WxmlEmitter.cs` | AST → WXML；`span` 降级、事件、`wx:key`、AppIcon | `EmitElement`、`EmitEvent`、`DeriveKey` |
 | `src/Awa2Wx.Core/Expr.cs` | 模板表达式黑名单 + 赋值检测 + 事件参数切分 | `Validate` |
 | `src/Awa2Wx.Core/CssTools.cs` | CSS 顶层规则解析、Token（纯自定义属性规则）、可达规则、keyframes | `Analyze`、`IsTokenRule` |
+| `src/Awa2Wx.Core/ClassInference.cs` | v0.12 动态 class 推导：从 data/runtime/behavior JS 与组件页 C#/@code 字面量提取空白分隔 class token，与 `styleSheet` class 选择器（含嵌套规则）求交（不改 `CssTools`） | `ExtractJavaScriptClasses`、`ExtractCSharpClasses`、`ExtractStyleSheetClasses`、`InferClasses` |
 | `src/Awa2Wx.Core/CSharp/CSharpTranspiler.cs` | Roslyn 编译、prelude（`Wx`/AwAUI 桩）、类型元数据 `__view`/`__props`/`__methods`/`__bindings`、诊断（mapped line） | `PreludeSource`、`BuildMetadata`、`CollectProps` |
 | `src/Awa2Wx.Core/CSharp/CSharpEmitter.cs` | C# AST → JS（类/语句/表达式/模式/BCL/`out`/LINQ/Task/Wx/TriggerEvent 映射） | `EmitClass`、`EmitInvocation`、`EmitObjectCreation`（性能快路径！） |
 | `src/Awa2Wx.Core/CSharp/MarkupCSharpSynthesizer.cs` | `@code` 块 → 带 `#line` 的 partial class 源 + `[State]` 属性包装源 | `Synthesize` |
@@ -129,6 +130,8 @@ awa2wx.json
 - BCL / 运行时（v0.6）：`DateTime`/`TimeSpan`/`StringBuilder`/`Regex`/`Convert`/`Stopwatch`、`out var`/`out _` 的 `TryParse`（int/long/short/byte/sbyte/uint/ulong/double/float/decimal/bool/DateTime）与 `Dictionary.TryGetValue`、`List.Insert/RemoveAll`、`Task.WhenAll`、`Wx.Request`；详见 `docs/csharp-subset.md`。
 - 不支持（**必须明确抛 `CompileException`**）：方法重载、泛型方法/泛型类型、接口实现/外部基类（`AwAUI.UI.Component` stub 与 BCL `Exception` 子类除外）、用户自定义 `out`/`ref`/`in` 参数、`State<T>`/`Computed`/`Inject` 源生成器语义、文件 IO/网络、`BigInteger`、自定义 `JsonConverter`/流式 JSON、`DateTime` 完整时区/日历、元组/解构、`Range`/`Index` 一等值、集合/LINQ 自定义 `IComparer<T>`、`yield`/`using var`、record 值相等/`ToString` 合成、同名嵌套迭代变量、多参数/循环内 `async` lambda、循环内多语句块 lambda、`@switch` `when`/范围/类型模式标签、循环内依赖循环变量的成员接收者、嵌套子模式绑定；循环内模式绑定未做每项缓存（顶层已缓存）；组件事件捕获 `@foreach` 变量或多参数 lambda（带参/`async` lambda 已由 M3 支持，需可推断 detail 类型）、对象引用按活引用传递、动态拼接类名的组件 CSS。
 
+**动态 class 推导（v0.12）为启发式**：页面 `styleSheet` 存在时，在 `CssTools.Analyze` 前把 `data`/`runtime`/`behavior` JS 与 `component` 页 `csharp.sources`/`@code` 字符串字面量按空白切分，仅保留 `styleSheet` class 选择器中存在的 token 加入 `UsedClasses`；`extraClasses` 仍并集生效，无 `styleSheet` 跳过；`PageBuildResult.InferredClasses`（排序）、`BuildResult.InferenceWarnings`（非致命、不影响 `--strict`）与 `REPORT.md` 每页 `- Inferred dynamic classes:` 可解释。限制：不拼接插值/拼接片段（`$"tone-{state}"`、`` `tone-${state}` ``、`"tone-" + state` 不会推导为 `tone-warning`），不扫描未加引号 JS 对象键，带标点/拼接文本不拆分；此类动态 class 需完整字面量或 `extraClasses`；组件 WXSS 仍只扫组件 C# token。
+
 **非目标（不要尝试）**
 - 把 .NET/NativeAOT 二进制或完整 AwAUI C# 引擎塞进小程序。
 - 用 WebView 套壳替代 WXML/WXSS 编译。
@@ -161,7 +164,7 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 
 ## 7. 验证清单（提交前）
 
-- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（162 tests + 8 samples + Node 回归）
+- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（171 tests + 8 samples + Node 回归）
 - [ ] 新增语言/语法特性有失败用例（验证不支持的报错）与成功用例
 - [ ] 涉及 UI 输出时检查 `artifacts/sample/REPORT.md` 包体变化，保持主包 < 2MB
 - [ ] 涉及模板/CSS/事件时更新对应 docs（`supported-subset.md` / `configuration.md` / `csharp-subset.md`）

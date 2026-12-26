@@ -4,6 +4,7 @@
 
 ### Added
 
+- **动态 class 自动推导（v0.12，issue #2）**：`ClassInference` 从页面 `data`/`runtime`/`behavior` JS 与 `component` 页 `csharp.sources`/`@code` 的字符串字面量提取空白分隔的合法 class token，并与 `styleSheet` class 选择器（含嵌套规则）求交后加入 `UsedClasses`，自动保留运行期动态 class 对应规则；`extraClasses` 保持并集，无 `styleSheet` 时跳过；`PageBuildResult.InferredClasses`（排序）、`BuildResult.InferenceWarnings`（非致命，不影响 `--strict`）与 `REPORT.md` 每页 `- Inferred dynamic classes:` 提供可解释性；插值/拼接片段不拼接。新增 `ClassInferenceTests`（9 个用例，总计 171 tests）。
 - `tools/devtools-verify` 新增 `pigdesk` 场景：在微信开发者工具模拟器真实操作 `samples/pigdesk-mini`（选餐批文 → 记账/键盘 → 账本 → 专注/养成/我的 → 会员证 PNG 导出 → 档案/回执 → 睡眠弹层），0 异常；文档补充 PigDesk 示例可直接编译与验证说明（测试 AppID 仅本地 `--appid` 传入，不提交仓库）。
 
 ## 0.11.0 — 2026-12-26

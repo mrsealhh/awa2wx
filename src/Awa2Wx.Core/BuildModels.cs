@@ -18,6 +18,8 @@ public sealed class BuildResult
     public string? CSharpModulePath { get; init; }
     /// <summary>Non-fatal config diagnostics from <c>awa2wx.json</c> (unknown properties, empty csharp.sources, ...).</summary>
     public IReadOnlyList<ConfigWarning> ConfigWarnings { get; init; } = Array.Empty<ConfigWarning>();
+    /// <summary>Informational heuristic dynamic-class inference diagnostics (one per page with inferred classes). These are not config warnings and never trigger <c>--strict</c>.</summary>
+    public IReadOnlyList<string> InferenceWarnings { get; init; } = Array.Empty<string>();
     /// <summary>Resolved platform capability manifest (written to <c>capabilities.json</c>).</summary>
     public CapabilityManifest? Capabilities { get; init; }
     public string? CapabilityManifestPath { get; init; }
@@ -35,4 +37,6 @@ public sealed class PageBuildResult
     public int JsBytes { get; init; }
     public CompileStats Stats { get; init; } = new();
     public CssAnalysis? Css { get; init; }
+    /// <summary>Dynamic classes inferred from literal tokens in configured data/runtime/behavior JS and component C# sources that exist as selectors in the page styleSheet (sorted ordinal).</summary>
+    public IReadOnlyList<string> InferredClasses { get; init; } = Array.Empty<string>();
 }

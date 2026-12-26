@@ -151,7 +151,7 @@ __event: function (e) {
 - `@for` 仅支持单个带初始化器的循环变量声明；`@while` 最多 1000 次迭代；两者条件/递增表达式需为 probe 可校验的 C# 表达式。
 - `@switch` 仅支持常量 `case` 标签（字符串/数字/枚举/字符）与 `default`，可选 `break;`；不支持 `when`、范围 `..`、关系/类型/模式标签（明确报错）。每个分支条件独立求值选择器（未缓存选择器结果）。
 - 循环内模式绑定访问器未做每项缓存（见 5.4）；循环内成员对象事件调用接收者不能引用循环变量/局部变量；`async`/多参数 lambda 与循环内多语句块 lambda 仍报错。
-- 组件内动态 class 的 CSS 保留为启发式：仅扫描组件 C# 字符串字面量中的标识符 token，拼接出来的类名请写完整字面量或放入模板 class 属性。
+- 动态 class 的 CSS 保留为启发式：页面会在 `CssTools.Analyze` 前扫描 `data`/`runtime`/`behavior` JS 与组件页 `csharp.sources`/`@code` 的字符串字面量，与 `styleSheet` class 选择器求交后保留对应规则（v0.12，显式 `extraClasses` 仍并集生效）；仅按空白切分完整 token，插值/拼接片段（如 `$"tone-{state}"`、`` `tone-${state}` ``、`"tone-" + state`）不会被拼接推导，请写出完整字面量或放入 `extraClasses`。组件 WXSS 仍只扫描组件 C# 字符串字面量 token。
 
 ## 6. `<AppIcon>` 图标库
 
@@ -195,7 +195,8 @@ __event: function (e) {
 ## 8. CSS 抽取（`styleSheet`）
 
 - 全局 Token：**所有只包含 `--*` 自定义属性声明的顶层规则**都会写入 `app.wxss`；`:root` 会改写成 `page`，其他选择器（`.lens-root`、`.lens-root.dark`、`.root.dark` 等）原样保留。
-- 页内共享规则：按生成 WXML 中的 class + `extraClasses` 过滤顶层规则；只保留至少一个选择器命中的规则；跳过 `::-webkit-*`、`:root`、`html/body` 开头的选择器；忽略 `@media`、`@container`、`@supports` 等嵌套块；跳过 `@import`、`@theme`。
+- 页内共享规则：按生成 WXML 中的 class + `extraClasses` + 自动推导的动态 class 过滤顶层规则；只保留至少一个选择器命中的规则；跳过 `::-webkit-*`、`:root`、`html/body` 开头的选择器；忽略 `@media`、`@container`、`@supports` 等嵌套块；跳过 `@import`、`@theme`。
+- 动态 class 推导（v0.12）：扫描页面 `data`/`runtime`/`behavior` JS 字符串/模板字面量片段及 `component` 页 `csharp.sources` + `@code` 块字符串字面量，按空白切分合法类名 token，仅保留确实作为 class 选择器出现在 `styleSheet` 中（含嵌套规则内选择器；忽略声明值与字符串）的 token，在分析前加入 `UsedClasses`；无 `styleSheet` 则跳过。`PageBuildResult.InferredClasses`（排序）与 `BuildResult.InferenceWarnings`（非致命，不影响 `--strict`）/`REPORT.md` 的 `- Inferred dynamic classes: ...` 记录结果。插值/拼接片段不拼接，需要完整字面量或 `extraClasses`。
 - 被保留规则中 `animation` / `animation-name` 引用的 `@keyframes` 会被复制。
 - `pageWxss` 中的手写覆盖（移动端布局、`mp-*` 类、`sticky`、表格滚动等）原样追加在抽取规则之后。
 - 微信对 WXSS 有自己的限制与差异；未识别的属性不会报错，但可能在真机上被忽略，建议在开发者工具 / 真机复核。

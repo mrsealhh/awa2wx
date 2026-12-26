@@ -81,6 +81,8 @@ public static class Awa2WxCompiler
                 csharpSources.Add(new CSharpSourceFile(sourceRel, File.ReadAllText(full, Encoding.UTF8)));
             }
         }
+        var configuredCSharpSources = new List<CSharpSourceFile>(csharpSources);
+        var pageCodeSources = new Dictionary<string, List<CSharpSourceFile>>(StringComparer.Ordinal);
         var allMarkupPaths = new Dictionary<string, string>(markupPaths, StringComparer.Ordinal);
         foreach (ComponentWorkspace comp in components.Values.OrderBy(c => c.Tag, StringComparer.Ordinal))
         {
@@ -103,7 +105,9 @@ public static class Awa2WxCompiler
                 }
                 page.Component = doc.Namespace!.Trim() + "." + Path.GetFileNameWithoutExtension(page.Markup);
             }
-            csharpSources.AddRange(MarkupCSharpSynthesizer.Synthesize(doc, page.Component!, page.Markup, projectUsings));
+            List<CSharpSourceFile> synthesizedCode = MarkupCSharpSynthesizer.Synthesize(doc, page.Component!, page.Markup, projectUsings).ToList();
+            csharpSources.AddRange(synthesizedCode);
+            pageCodeSources[page.Name] = synthesizedCode;
         }
         foreach (ComponentWorkspace comp in components.Values.OrderBy(c => c.Tag, StringComparer.Ordinal))
         {
@@ -278,6 +282,8 @@ public static class Awa2WxCompiler
 
         // Phase 1: read, parse and compile everything in memory before touching output.
         var plans = new List<PagePlan>();
+        var csharpTokenCache = new Dictionary<CSharpSourceFile, HashSet<string>>();
+        var inferenceWarnings = new List<string>();
         string? globalTokensCss = null;
         string? globalStyleSource = null;
         foreach (PageConfig page in project.Pages)
@@ -310,21 +316,6 @@ public static class Awa2WxCompiler
             var warnings = new List<string>();
             string wxml = new WxmlEmitter(stats, warnings, componentBindings).Emit(ast);
 
-            CssAnalysis? css = null;
-            if (styleSheetPath != null)
-            {
-                string appCss = File.ReadAllText(styleSheetPath, Encoding.UTF8);
-                css = CssTools.Analyze(appCss, stats.UsedClasses);
-                if (globalTokensCss == null)
-                {
-                    globalTokensCss = css.TokensCss;
-                    globalStyleSource = page.StyleSheet;
-                }
-            }
-
-            string overrideWxss = pageWxssPath != null ? File.ReadAllText(pageWxssPath, Encoding.UTF8) : string.Empty;
-            string pageWxss = BuildPageWxss(css, page, overrideWxss);
-
             string behavior;
             if (!string.IsNullOrWhiteSpace(page.Component))
             {
@@ -338,6 +329,44 @@ public static class Awa2WxCompiler
             string pageJs = "// " + GeneratedHeader + "\n" + behavior;
             string? dataJs = dataPath != null ? File.ReadAllText(dataPath, Encoding.UTF8) : null;
             string runtime = runtimePath != null ? File.ReadAllText(runtimePath, Encoding.UTF8) : string.Empty;
+
+            CssAnalysis? css = null;
+            IReadOnlyList<string> inferredClasses = Array.Empty<string>();
+            if (styleSheetPath != null)
+            {
+                string appCss = File.ReadAllText(styleSheetPath, Encoding.UTF8);
+                var jsInferenceSources = new List<string>();
+                if (dataJs != null) jsInferenceSources.Add(dataJs);
+                if (runtime.Length > 0) jsInferenceSources.Add(runtime);
+                if (string.IsNullOrWhiteSpace(page.Component)) jsInferenceSources.Add(behavior);
+                var csharpInferenceSources = new List<CSharpSourceFile>();
+                if (!string.IsNullOrWhiteSpace(page.Component))
+                {
+                    csharpInferenceSources.AddRange(configuredCSharpSources);
+                    if (pageCodeSources.TryGetValue(page.Name, out List<CSharpSourceFile>? codeSources))
+                    {
+                        csharpInferenceSources.AddRange(codeSources);
+                    }
+                }
+                inferredClasses = InferPageClasses(appCss, jsInferenceSources, csharpInferenceSources, csharpTokenCache);
+                foreach (string inferredClass in inferredClasses)
+                {
+                    stats.UsedClasses.Add(inferredClass);
+                }
+                if (inferredClasses.Count > 0)
+                {
+                    inferenceWarnings.Add($"page '{page.Name}': inferred {inferredClasses.Count} dynamic class(es) from literals (heuristic; interpolated/concatenated names may still require extraClasses): {string.Join(", ", inferredClasses)}");
+                }
+                css = CssTools.Analyze(appCss, stats.UsedClasses);
+                if (globalTokensCss == null)
+                {
+                    globalTokensCss = css.TokensCss;
+                    globalStyleSource = page.StyleSheet;
+                }
+            }
+
+            string overrideWxss = pageWxssPath != null ? File.ReadAllText(pageWxssPath, Encoding.UTF8) : string.Empty;
+            string pageWxss = BuildPageWxss(css, page, overrideWxss);
             string runtimeFileName = runtimePath != null ? Path.GetFileName(runtimePath) : string.Empty;
 
             string title = string.IsNullOrWhiteSpace(page.Title) ? page.Name : page.Title;
@@ -355,6 +384,7 @@ public static class Awa2WxCompiler
                 Stats = stats,
                 Css = css,
                 Warnings = warnings,
+                InferredClasses = inferredClasses,
             });
         }
 
@@ -496,6 +526,7 @@ public static class Awa2WxCompiler
                 JsBytes = Encoding.UTF8.GetByteCount(plan.Js),
                 Stats = plan.Stats,
                 Css = plan.Css,
+                InferredClasses = plan.InferredClasses,
             });
         }
 
@@ -571,6 +602,7 @@ public static class Awa2WxCompiler
             CSharp = csharpResult,
             CSharpModulePath = csharpModuleRel,
             ConfigWarnings = project.Warnings.ToArray(),
+            InferenceWarnings = inferenceWarnings.ToArray(),
             Capabilities = capabilityManifest,
             CapabilityManifestPath = Path.Combine(mpDir, "capabilities.json"),
         };
@@ -667,6 +699,38 @@ public static class Awa2WxCompiler
         return "const __rt = require(" + JsonSerializer.Serialize(runtimeRequire) + ");\n" +
             "const __types = require(" + JsonSerializer.Serialize(typesRequire) + ");\n" +
             "Component(__rt.createComponent(() => new __types[" + JsonSerializer.Serialize(comp.FullName) + "]()));\n";
+    }
+
+    /// <summary>
+    /// Infers dynamic classes for a page by intersecting literal tokens from data/runtime/behavior
+    /// JS and component C#/@code sources with class selectors present in its styleSheet.
+    /// Only matched tokens are returned (sorted ordinal); C# source token extraction is cached
+    /// across pages so large generated data files are parsed once per build.
+    /// </summary>
+    private static IReadOnlyList<string> InferPageClasses(
+        string appCss,
+        IReadOnlyList<string> jsSources,
+        IReadOnlyList<CSharpSourceFile> csharpSources,
+        Dictionary<CSharpSourceFile, HashSet<string>> csharpTokenCache)
+    {
+        HashSet<string> styleClasses = ClassInference.ExtractStyleSheetClasses(appCss);
+        if (styleClasses.Count == 0) return Array.Empty<string>();
+        var candidates = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string js in jsSources)
+        {
+            if (string.IsNullOrEmpty(js)) continue;
+            candidates.UnionWith(ClassInference.ExtractJavaScriptClasses(js));
+        }
+        foreach (CSharpSourceFile source in csharpSources)
+        {
+            if (!csharpTokenCache.TryGetValue(source, out HashSet<string>? tokens))
+            {
+                tokens = ClassInference.ExtractCSharpClasses(source.Text);
+                csharpTokenCache[source] = tokens;
+            }
+            candidates.UnionWith(tokens);
+        }
+        return ClassInference.MatchClasses(candidates, styleClasses);
     }
 
     /// <summary>
@@ -1445,6 +1509,7 @@ public static class Awa2WxCompiler
             {
                 sb.AppendLine($"- CSS: no styleSheet configured; page WXSS `{r.WxssBytes} B`");
             }
+            sb.AppendLine($"- Inferred dynamic classes: {(r.InferredClasses.Count > 0 ? string.Join(", ", r.InferredClasses) : "none")}");
             sb.AppendLine(plan.Config.Component != null
                 ? $"- Behavior: C# component `{plan.Config.Component}` -> generated `pages/{plan.Config.Name}/{plan.Config.Name}.js` ({r.JsBytes} B)"
                 : $"- Behavior: `{plan.Config.Behavior}` -> `pages/{plan.Config.Name}/{plan.Config.Name}.js` ({r.JsBytes} B)");
@@ -1538,6 +1603,7 @@ public static class Awa2WxCompiler
         public string RuntimeFileName { get; init; } = string.Empty;
         public CompileStats Stats { get; init; } = new();
         public CssAnalysis? Css { get; init; }
+        public IReadOnlyList<string> InferredClasses { get; init; } = Array.Empty<string>();
         public List<string> Warnings { get; init; } = new();
     }
 

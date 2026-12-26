@@ -132,7 +132,7 @@
 | `title` | 否 | 页面 `.json` 的 `navigationBarTitleText`；默认用 `name` |
 | `markup` | 是 | `.awaui` 源文件 → 生成 `<name>.wxml`；标签与属性见 [supported-subset.md](supported-subset.md#1-元素与标签映射) |
 | `styleSheet` | 否 | AwAUI 风格样式表（如 `app.css`）；用于抽取 `:root` / `.lens-root.dark` Token 与按可达 class 过滤共享规则 |
-| `extraClasses` | 否 | 运行期动态生成、但 WXML 静态扫描不到的 class（如 `insight-card tone-positive`），用于让 CSS 抽取保留对应规则 |
+| `extraClasses` | 否 | 运行期动态生成、但 WXML 静态扫描不到的 class（如 `insight-card tone-positive`）或拼接/插值片段，用于让 CSS 抽取保留对应规则；完整字面量中的动态 class 已可由 v0.12 自动推导（见下方「动态 class 推导」） |
 | `pageWxss` | 否 | 追加到共享规则之后的 WXSS（移动端布局覆盖、`mp-*` 等自有类） |
 | `behavior` | 二选一 | 页面逻辑 JS（`Page({...})`），原样复制为 `pages/<name>/<name>.js` |
 | `component` | 二选一 | C# 页面组件全名（如 `TodoMini.TodoPage`）；与 `behavior` 互斥，配置后自动生成 Page 行为并调用 `createPage()` |
@@ -143,12 +143,23 @@
 ### 样式抽取规则
 
 1. `styleSheet` 中**所有只包含 CSS 自定义属性（`--*`）声明的顶层规则**都会进入 `app.wxss` 作为全局 Token：`:root` 会改写为 `page`，其他选择器（如 `.lens-root`、`.lens-root.dark`、`.root.dark`、`.theme[data-theme="dark"]`）原样保留。
-2. 对每个页面，只保留选择器中包含「WXML 使用到的 class ∪ `extraClasses`」的顶层规则；同时过滤掉 `::-webkit-*`、`@media`、`@import`、`@theme` 等小程序不需要/不支持的顶层块。
+2. 对每个页面，只保留选择器中包含「WXML 使用到的 class ∪ `extraClasses` ∪ 自动推导的动态 class」的顶层规则；同时过滤掉 `::-webkit-*`、`@media`、`@import`、`@theme` 等小程序不需要/不支持的顶层块。
 3. 规则中 `animation` 引用到的 `@keyframes` 会被一并保留。
 4. `pageWxss` 位于共享规则之后，可覆盖桌面样式，实现移动端布局。
 5. 取第一个配置了 `styleSheet` 的页面作为全局 Token 来源；多页面共享同一设计系统时保持简单。
 
-> 为什么需要 `extraClasses`？WXML 里像 `class="@ins.toneClass"` 这样的动态 class 无法在编译期从模板直接看到；把运行期会出现的 class 列在 `extraClasses` 中，抽取器才能保留 `.insight-card.tone-positive` 等规则。未来版本会从 data/runtime 自动推导。
+#### 动态 class 推导（v0.12，启发式）
+
+不再需要为每个运行期 class 手写 `extraClasses`：在 `CssTools.Analyze` 之前，编译器会按页收集候选类名并与该页 `styleSheet` 中的 class 选择器求交：
+
+- **JS 页面**（`behavior`）及任意页面配置的 `data` / `runtime` JS：扫描字符串字面量、模板字面量文本片段（含插值表达式里的字符串）；忽略注释与正则字面量，不解析未加引号的对象键。
+- **`component` 页面**：扫描 `csharp.sources` 全部 C# 源文件中的字符串字面量（普通/逐字/原始字符串）与插值字符串的文本片段，以及该页 `.awaui` 中 `@code` 块（经合成源）；忽略注释与标识符。按构建缓存每个 C# 源的 token，避免大文件重复解析。
+- 字面量内容按**空白**切分为 token，只保留合法类名 `[A-Za-z_][A-Za-z0-9_-]*`；仅当 token 确实作为 class 选择器出现在 `styleSheet` 中（含嵌套规则/`@media` 块内的选择器，忽略声明值与字符串，如 `url(...)`/`content:"..."`）时，才加入 `UsedClasses` 并保留匹配规则。`extraClasses` 仍按原样并集生效。
+- 页面未配置 `styleSheet` 时完全跳过推导，不产生任何效果。
+- **限制**：不会拼接插值/字符串拼接片段，例如 `$"tone-{state}"`、`` `tone-${state}` ``、`"tone-" + state` 只会产生片段 `tone-`，不会推导成 `tone-warning`；请写出完整字面量（如 `"tone-warning"`/`"tone-" + ...` 的分支完整常量）或把最终类名放入 `extraClasses`。按空白分词的带标点/拼接文本不会被拆分推断。
+- **可解释性与诊断**：`PageBuildResult.InferredClasses` 按 ordinal 排序记录每页推导出的类列表；`BuildResult.InferenceWarnings` 记录每页一条非致命启发式提示（不是 `ConfigWarnings`，**不会**触发 `--strict`）；`REPORT.md` 每页输出 `- Inferred dynamic classes: ...`（无则 `none`）。
+
+> 为什么仍需要 `extraClasses`？WXML 里像 `class="@ins.toneClass"` 这样的动态 class 无法在编译期从模板直接看到；完整字面量现在会自动推导并保留 `.insight-card.tone-positive` 等规则，但拼接/插值得到的类名、或来自外部运行时/非字面量的类名仍需在 `extraClasses` 中列出。
 
 ## JS 模式（`behavior / runtime / data`）契约
 
@@ -169,6 +180,7 @@ JS 模式仍可用，但 v0.4 起推荐使用 C# `component` 模式。awa2wx **�
 - **未知字段默认只是警告**：顶层、`window`、`pages[i]`、`components[i]`、`csharp`、`markup` 中出现未识别字段时，加载/构建继续，但会记录带 JSON 路径与近似拼写建议的警告，例如 `pages[0].markupx: Unknown property 'markupx'. Did you mean 'markup'?`。`$schema` 是已知字段，静默接受。
 - **语义警告**：配置了 `csharp` 但 `csharp.sources` 为空数组时给出 `csharp.sources` 警告（非严格模式下不阻止构建）。
 - **警告展示**：`BuildResult.ConfigWarnings`（`ConfigWarning.Path` / `Message`）；`REPORT.md` 在存在警告时输出 `## Config warnings` 章节；CLI `build`/`dev` 在控制台打印 `config warning: ...`。
+- **动态 class 推导诊断**：`BuildResult.InferenceWarnings` 与 `PageBuildResult.InferredClasses` 是独立的启发式信息/警告列表，与 `ConfigWarnings` 分离；推导结果不会使 `--strict` 失败（`--strict` 只汇总配置警告）。
 - **严格模式**：`awa2wx build/dev ... --strict`，或核心 API `Awa2WxProject.Load(dir, strict: true)` / `Awa2WxCompiler.Build(..., strict: true)`，把所有配置警告汇总为 `CompileException`（列出每条路径与信息），在写盘前失败。不加 `--strict` 时旧配置与未知字段保持向后兼容。
 
 ## CLI

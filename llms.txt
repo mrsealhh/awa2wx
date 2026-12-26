@@ -1,10 +1,11 @@
 # awa2wx
 
 > AwAUI `.awaui` + C# (restricted subset) -> WeChat Mini Program (WXML/WXSS/JS/JSON), with local preview/build report/Node tests.
-> Current version: v0.11.0. Goal: write C# once and compile it to run in WeChat Mini Program.
+> Current version: v0.11.0 (v0.12 dynamic class inference slice on branch). Goal: write C# once and compile it to run in WeChat Mini Program.
 
-## Capabilities (v0.11.0)
+## Capabilities (v0.11.0 + v0.12 slice)
 - `.awaui` markup subset -> WXML/WXSS (elements, `@if`/`@foreach`/`@for`/`@while`/`@switch`, inline `@{ ... }` blocks, events, `<AppIcon>`, `<Chart>`, `<slot>`).
+- Dynamic class inference (v0.12, issue #2): before `CssTools.Analyze`, page `data`/`runtime`/`behavior` JS string/template literal chunks and `component` page `csharp.sources` + `@code` C# string literals are tokenized on whitespace, intersected with `styleSheet` class selectors (nested rules included), and matched tokens are added to `UsedClasses` (explicit `extraClasses` still unions). `PageBuildResult.InferredClasses` (sorted), `BuildResult.InferenceWarnings` (informational, never fails `--strict`), `REPORT.md` `- Inferred dynamic classes:`. No `styleSheet` => skipped. Limits: interpolation/concatenation fragments are never joined (`$"tone-{state}"`, `` `tone-${state}` ``, `"tone-" + state` need full literals or `extraClasses`), JS unquoted object keys not scanned, punctuation-embedded tokens not split.
 - `@code { ... }` blocks in `.awaui` compile as partial C# components (with `#line` diagnostics, `[State] _field` property wrappers, nested type flattening, `AwAUI.UI.Component` lifecycle, `Invalidate()`).
 - C# template expressions lowering for `@code` pages / `"csharpTemplates": true`: top-level expressions + `@if` pattern binders (single-eval cache), nested `@foreach`/`@for`/`@while` wrappers, `@switch` -> `wx:if/elif/else`, inline `@{ ... }` blocks (top-level/branch/loop, lazy branch execution, `__tplRefresh`), block/input/async event lambdas, loop member-object calls.
 - C# -> JS subset: named arguments, C# 12 collection expressions `[...]`/`[..items]`, ranges/indices `a[^1]`/`a[1..3]`, user `Exception` subclasses, `throw` expressions, patterns/`switch` expressions, `?.`, local functions, `with`, async/await + Task, `out var`/`TryParse`/`TryGetValue`, `StringComparer`-aware `Dictionary`/`HashSet`/`SortedSet`/`SortedDictionary`/LINQ (`ThenBy*`, `Distinct`, `OrderBy*`, `Contains`, `ToDictionary`, `GroupBy`), `Array.Empty/Sort/IndexOf`, `Enumerable.Range/Repeat`, `string.Compare`, `Uri.Escape/UnescapeDataString`, `double.IsNaN/IsInfinity`.
@@ -32,7 +33,7 @@
 - Roadmap: https://github.com/mrsealhh/awa2wx/blob/main/docs/roadmap.md
 
 ## Key commands
-- Verify everything (162 tests + 8 samples + Node regressions): `./scripts/verify.ps1` (Windows) or `sh scripts/verify.sh`
+- Verify everything (171 tests + 8 samples + Node regressions): `./scripts/verify.ps1` (Windows) or `sh scripts/verify.sh`
 - Build sample: `dotnet run --project src/Awa2Wx.Cli -- build samples/notes-mini --out artifacts/notes` (`--strict` rejects config warnings)
 - Analyze markup: `dotnet run --project src/Awa2Wx.Cli -- analyze --json page.awaui`
 - Inspect config: `dotnet run --project src/Awa2Wx.Cli -- inspect samples/awalens-mini --json`

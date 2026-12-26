@@ -151,7 +151,7 @@ __event: function (e) {
 - `@for` 仅支持单个带初始化器的循环变量声明；`@while` 最多 1000 次迭代；两者条件/递增表达式需为 probe 可校验的 C# 表达式。
 - `@switch` 仅支持常量 `case` 标签（字符串/数字/枚举/字符）与 `default`，可选 `break;`；不支持 `when`、范围 `..`、关系/类型/模式标签（明确报错）。每个分支条件独立求值选择器（未缓存选择器结果）。
 - 循环内模式绑定访问器未做每项缓存（见 5.4）；循环内成员对象事件调用接收者不能引用循环变量/局部变量；`async`/多参数 lambda 与循环内多语句块 lambda 仍报错。
-- 组件内动态 class 的 CSS 保留为启发式：仅扫描组件 C# 字符串字面量中的标识符 token，拼接出来的类名请写完整字面量或放入模板 class 属性。
+- 动态 class 的 CSS 保留为启发式：页面会在 `CssTools.Analyze` 前扫描 `data`/`runtime`/`behavior` JS 与组件页 `csharp.sources`/`@code` 的字符串字面量，与 `styleSheet` class 选择器求交后保留对应规则（v0.12，显式 `extraClasses` 仍并集生效）；仅按空白切分完整 token，插值/拼接片段（如 `$"tone-{state}"`、`` `tone-${state}` ``、`"tone-" + state`）不会被拼接推导，请写出完整字面量或放入 `extraClasses`。组件 WXSS 仍只扫描组件 C# 字符串字面量 token。
 
 ## 6. `<AppIcon>` 图标库
 
@@ -202,7 +202,8 @@ __event: function (e) {
   - 与嵌套规则并列的声明保留在父规则中（按声明顺序合并到父规则）；只有嵌套子规则、没有自身声明的父选择器不输出空规则。
   - 嵌套在规则内的 `@media` 中可直接写声明（作用于外层选择器）或继续嵌套规则/`&` 选择器。
 - `@media` 支持（v0.12）：顶层与规则内嵌套的 `@media <condition> { ... }` 都会保留条件并输出 `@media ... { ... }`；内部规则同样参与可达 class 过滤，媒体块内没有任何规则命中时整个块被丢弃；媒体块内引用的 `@keyframes` 若被保留规则引用会提升到共享规则区顶部输出；媒体块内的嵌套 `@media` 保持结构嵌套（条件不做合并）。
-- 页内共享规则：按生成 WXML 中的 class + `extraClasses` 过滤每个扁平原规则；只保留至少一个选择器命中的规则；跳过 `::-webkit-*`、包含 `:root`、`html`/`body` 开头以及不含 class 的选择器（媒体块内同样适用）。
+- 页内共享规则：按生成 WXML 中的 class + `extraClasses` + 自动推导的动态 class 过滤每个扁平原规则；只保留至少一个选择器命中的规则；跳过 `::-webkit-*`、包含 `:root`、`html`/`body` 开头以及不含 class 的选择器（媒体块内同样适用）。
+- 动态 class 推导（v0.12，Issue #2）：扫描页面 `data`/`runtime`/`behavior` JS 字符串/模板字面量片段及 `component` 页 `csharp.sources` + `@code` 块字符串字面量，按空白切分合法类名 token，仅保留确实作为 class 选择器出现在 `styleSheet` 中（含嵌套规则内选择器；忽略声明值与字符串）的 token，在分析前加入 `UsedClasses`；无 `styleSheet` 则跳过。`PageBuildResult.InferredClasses`（排序）与 `BuildResult.InferenceWarnings`（非致命，不影响 `--strict`）/`REPORT.md` 的 `- Inferred dynamic classes: ...` 记录结果。插值/拼接片段不拼接，需要完整字面量或 `extraClasses`。
 - 被保留规则（含 `@media` 内保留规则）中 `animation` / `animation-name` 引用的 `@keyframes` / `@-webkit-keyframes` 会被复制，未被引用的关键帧丢弃。
 - 其他 at-rule（`@import`、`@theme`、`@supports`、`@layer`、`@container`、`@font-face` 等）：**不会静默吞掉**——安全跳过整个 at-rule，在 `CssAnalysis.Diagnostics` 记录 `warning` / `css-unsupported-at-rule` 诊断（包含 at-rule 文本），并在构建报告 `REPORT.md` 的 `## CSS diagnostics` 章节列出；不会写入 WXSS。当前这些 at-rule 的块内容不做内部扁平化或降级。
 - `pageWxss` 中的手写覆盖（移动端布局、`mp-*` 类、`sticky`、表格滚动等）原样追加在抽取规则之后（不经过嵌套/`@media` 处理）。

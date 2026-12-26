@@ -1,13 +1,20 @@
 # 路线图
 
-## v0.12.0 — CssTools 嵌套 CSS & `@media`（Issue #4）
+## v0.12.0 — CssTools 嵌套 CSS & `@media`（Issue #4）+ 动态 class 推导（Issue #2）（当前版本）
 
+### CssTools 嵌套 CSS & `@media`
 - [x] **嵌套 CSS 扁平化**：递归规则树解析任意深度嵌套；后代、`&`（hover/子代/复合/反向/相邻）、多选择器笛卡尔积展开为 WXSS 标准选择器；并列声明保留在父规则；Token 仅顶层抽取；嵌套 `@media` 中的裸声明归属外层选择器。
 - [x] **`@media` 支持**：顶层与规则内嵌套媒体块逐条执行可达 class 过滤，无命中规则时整块丢弃；媒体块内被引用 `@keyframes` 提升保留；预览 `ToPreviewCss` 兼容扁平规则与媒体块。
-- [x] **at-rule 诊断（Issue #4 完成）**：`@supports`/`@layer`/`@container`/`@import`/`@theme` 等不支持 at-rule 安全跳过并记录 `CssAnalysis.Diagnostics`（`warning` / `css-unsupported-at-rule`），`REPORT.md` 输出 `## CSS diagnostics`，不再静默吞掉。
-- [x] **测试/文档**：新增 `tests/Awa2Wx.Tests/CssNestedTests.cs`（9 用例：嵌套/`&`/多选择器/嵌套媒体/顶层媒体过滤/token+keyframes/诊断/扁平回归/预览/端到端构建）；更新 `docs/supported-subset.md`、`docs/architecture.md`、README；全量 171 tests + 8 samples + `scripts/verify.ps1` 全绿（`awalens-mini` 因支持 `@media` 新增 4 个媒体块，属预期修复）。
+- [x] **at-rule 诊断**：`@supports`/`@layer`/`@container`/`@import`/`@theme` 等不支持 at-rule 安全跳过并记录 `CssAnalysis.Diagnostics`（`warning` / `css-unsupported-at-rule`），`REPORT.md` 输出 `## CSS diagnostics`，不再静默吞掉。
+- [x] **测试/文档**：`tests/Awa2Wx.Tests/CssNestedTests.cs`（9 用例）；更新 `docs/supported-subset.md`、`docs/architecture.md`、README；`awalens-mini` 因支持 `@media` 新增 4 个媒体块属预期修复。
 
-## v0.11.0 — 原生 WXML 容器标签（PR #12，上一版本）
+### 动态 class 推导
+- [x] **页面动态 class 自动推导**：新增 `src/Awa2Wx.Core/ClassInference.cs`，在 `CssTools.Analyze` 前收集页面候选 class（`data`/`runtime`/`behavior` JS 字符串/模板字面量片段；`component` 页全部 `csharp.sources` 与 markup `@code` 块合成的 C# 源中的普通/逐字/原始/插值字符串字面量），与 `styleSheet` class 选择器（忽略注释、声明值、字符串，兼容嵌套规则/`@media` 块）求交；仅匹配项加入 `UsedClasses`，`extraClasses` 保持并集，无 `styleSheet` 时跳过；C# 源 token 按构建缓存
+- [x] **可解释性/诊断**：`PageBuildResult.InferredClasses`（ordinal 排序）、`BuildResult.InferenceWarnings`（每页一条启发式提示，独立于 `ConfigWarnings`，不会触发 `--strict`）、`REPORT.md` 每页 `- Inferred dynamic classes: ...` / `none`
+- [x] **测试/文档**：`tests/Awa2Wx.Tests/ClassInferenceTests.cs`（9 个用例）；更新 `docs/configuration.md`、`docs/supported-subset.md`、`docs/architecture.md`、README/AGENTS/llms.txt
+- [ ] 限制：不拼接插值/字符串拼接片段（`$"tone-{state}"`、`` `tone-${state}` ``、`"tone-" + state` 不会推导为 `tone-warning`），不做表达式求值或跨变量传播；未加引号的 JS 对象键不扫描；字面量按空白分词（带标点/拼接文本不拆分）；仍需完整字面量或 `extraClasses` 覆盖动态拼接类名；组件 WXSS 继续使用既有组件 C# token 启发式
+
+## v0.11.0 — 原生 WXML 容器标签（PR #12）
 
 - [x] 内建标签 `textarea`/`label`/`swiper`/`swiper-item`/`picker`（含属性和 children 规则、textarea 子内容明确报错）；新增事件 `linechange`/`keyboardheightchange`/`animationfinish`/`transition`/`cancel`/`columnchange`
 - [x] 浏览器预览 `wxml-shim.js` 修复自闭合 `<textarea />` HTML 解析问题，保留 `label`/`swiper`/`picker` 结构与基础交互（结构性预览，不模拟微信原生轮播/选择器弹层）
@@ -246,9 +253,8 @@
 - [x] **自定义组件 M2（v0.7）**：slot/children（默认/命名）、组件事件零参 lambda/带参调用包装、有状态浏览器预览、外部组件 `csharpTemplates`；剩余：ref/out props、组件 CSS 动态 class 推导、真实小程序多实例隔离
 - [ ] 组件 M2 剩余项：带参/async lambda、slot fallback、ref/out 活对象 prop、组件 CSS 动态 class 自动推导、真实 DevTools 多实例验证
 - [ ] 更多 `.awaui` 标签/属性（textarea、form、label、swiper、picker、rich-text）
-- [x] CssTools 嵌套规则 / `@media` / 兼容性诊断（v0.12，Issue #4）
-- [ ] CssTools `rpx` 转换与更多 CSS 兼容诊断
-- [ ] 自动从 data/runtime 推导动态 class
+- [x] CssTools 嵌套规则 / `@media` / 兼容性诊断（v0.12，Issue #4；`rpx` 转换与更多诊断待做）
+- [x] **自动从 data/runtime/C# 推导动态 class（v0.12，Issue #2）**：扫描 `data`/`runtime`/`behavior` JS 字面量与 `component` 页 `csharp.sources`/`@code` C# 字符串字面量，按空白切分合法 class token 并与 `styleSheet` class 选择器（含嵌套规则/@media）求交，命中项加入 `UsedClasses`；`extraClasses` 仍并集生效；无 `styleSheet` 跳过；`PageBuildResult.InferredClasses`（排序）、`BuildResult.InferenceWarnings`（非致命，不影响 `--strict`）与 `REPORT.md` 可解释；插值/拼接片段不拼接，需完整字面量或 `extraClasses`（见 `docs/configuration.md`）
 - [ ] 预览器增强：多页切换、更多 WXML 事件、错误浮层、热刷新
 
 ### 自绘与高频交互（Canvas 桥）

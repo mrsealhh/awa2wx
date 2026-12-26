@@ -95,6 +95,15 @@ public sealed class ComponentSlotInfo
                     case MarkupForEach forEach:
                         Walk(forEach.Children);
                         break;
+                    case MarkupFor forNode:
+                        Walk(forNode.Children);
+                        break;
+                    case MarkupWhile whileNode:
+                        Walk(whileNode.Children);
+                        break;
+                    case MarkupSwitch switchNode:
+                        foreach (MarkupSwitchSection section in switchNode.Sections) Walk(section.Children);
+                        break;
                 }
             }
         }

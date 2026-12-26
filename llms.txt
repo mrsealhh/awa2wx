@@ -1,16 +1,19 @@
 # awa2wx
 
 > AwAUI `.awaui` + C# (restricted subset) -> WeChat Mini Program (WXML/WXSS/JS/JSON), with local preview/build report/Node tests.
-> Current version: v0.7.0. Goal: write C# once and compile it to run in WeChat Mini Program.
+> Current version: v0.10.0. Goal: write C# once and compile it to run in WeChat Mini Program.
 
-## Capabilities (v0.7.0)
-- `.awaui` markup subset -> WXML/WXSS (elements, `@if`/`@foreach`, events, `<AppIcon>`, `<Chart>`, `<slot>`).
+## Capabilities (v0.10.0)
+- `.awaui` markup subset -> WXML/WXSS (elements, `@if`/`@foreach`/`@for`/`@while`/`@switch`, inline `@{ ... }` blocks, events, `<AppIcon>`, `<Chart>`, `<slot>`).
 - `@code { ... }` blocks in `.awaui` compile as partial C# components (with `#line` diagnostics, `[State] _field` property wrappers, nested type flattening, `AwAUI.UI.Component` lifecycle, `Invalidate()`).
-- C# template expressions lowering for `@code` pages / `"csharpTemplates": true`: top-level expressions + `@if` pattern binders, nested `@foreach` wrappers, inline `@{ ... }` statement blocks (`__tplRefresh`), block/input event lambdas (M2).
-- C# -> JS subset: classes/records/structs/enums, patterns/`switch` expressions, `?.`, local functions, `with`, async/await + Task, `out var`/`TryParse`/`TryGetValue`, LINQ (incl. `SelectMany`/`GroupBy`/`ToDictionary`/`Single`/`ElementAt`), `List`/`Dictionary`/`HashSet`, BCL `DateTime`/`TimeSpan`/`StringBuilder`/`Regex`/`Convert`/`Stopwatch`/`Guid`/`Enum`, `System.Text.Json` (`JsonSerializer`/`JsonDocument`), `Wx.*` bridge.
+- C# template expressions lowering for `@code` pages / `"csharpTemplates": true`: top-level expressions + `@if` pattern binders (single-eval cache), nested `@foreach`/`@for`/`@while` wrappers, `@switch` -> `wx:if/elif/else`, inline `@{ ... }` blocks (top-level/branch/loop, lazy branch execution, `__tplRefresh`), block/input/async event lambdas, loop member-object calls.
+- C# -> JS subset: named arguments, C# 12 collection expressions `[...]`/`[..items]`, ranges/indices `a[^1]`/`a[1..3]`, user `Exception` subclasses, `throw` expressions, patterns/`switch` expressions, `?.`, local functions, `with`, async/await + Task, `out var`/`TryParse`/`TryGetValue`, `StringComparer`-aware `Dictionary`/`HashSet`/`SortedSet`/`SortedDictionary`/LINQ (`ThenBy*`, `Distinct`, `OrderBy*`, `Contains`, `ToDictionary`, `GroupBy`), `Array.Empty/Sort/IndexOf`, `Enumerable.Range/Repeat`, `string.Compare`, `Uri.Escape/UnescapeDataString`, `double.IsNaN/IsInfinity`.
+- BCL: `DateTime`/`DateTimeOffset`/`DateOnly`/`TimeOnly`/`TimeSpan` (incl. `ParseExact`), `StringBuilder`/`Regex`/`Convert`/`Stopwatch`/`Guid`/`Enum`, `System.Text.Json` (`JsonSerializer`/`JsonDocument`/`JsonElement` + new types), `Encoding.UTF8`/Base64, `Wx.*` bridge (incl. `NotifyForeground`/`RequestSubscribeMessage`/`ExportCardPng`/`ChooseTextFile`), `Awa2Wx.Capabilities.Supports` compile-time folding, platform `target`/`capabilities` -> `capabilities.json`.
 - `<Chart Data="..." Height="220" Kind="bar|line|pie|donut" ShowLegend="true" @ontap="OnTap" />` -> generated `awa-chart` Canvas 2D component + `runtime/awa2wx-canvas.js` + browser preview canvas.
 - Custom components M2: `components/<Tag>.awaui` auto-discovery or `awa2wx.json.components`, `components/<kebab>/*` output + `usingComponents`, props/`TriggerEvent`/`createComponent` lifecycle, slot/children (default + named), component event lambdas (`__evt_cN`), stateful browser preview (preview instances persist across parent setData).
 - `awa2wx.json.assets`: static asset files/directories copied verbatim into miniprogram and preview roots.
+- Config DX: `schema/awa2wx.schema.json` (draft 2020-12, supports `"$schema"`); unknown top-level/nested config keys emit path + did-you-mean `ConfigWarning`s (shown in `BuildResult.ConfigWarnings`, `REPORT.md`, CLI) unless `--strict` / `Load(dir, strict: true)` / `Build(..., strict: true)` turns them into `CompileException`.
+- CLI machine-readable output: `awa2wx analyze --json` (version/summary/files[]: elements, ifs, foreaches, events/eventsByType, codeBlocks, tags/customTags/classNames, csharpExpressions/helperCalls, migrationEstimate/Notes) and `awa2wx inspect <projectDir> [--json]` (resolved config summary).
 - `awa2wx import <sourceDir> --out <targetDir>` scaffolds an awa2wx project + `IMPORT_REPORT.md` + `import-manifest.json` with honest gap mapping.
 
 ## Entry points
@@ -19,7 +22,8 @@
 - CONTRIBUTING.md: https://github.com/mrsealhh/awa2wx/blob/main/CONTRIBUTING.md
 
 ## Docs
-- Configuration: https://github.com/mrsealhh/awa2wx/blob/main/docs/configuration.md
+- Configuration + JSON Schema: https://github.com/mrsealhh/awa2wx/blob/main/docs/configuration.md (schema: `schema/awa2wx.schema.json`)
+- Platform capabilities (target/capabilities/`capabilities.json`): https://github.com/mrsealhh/awa2wx/blob/main/docs/capabilities.md
 - `.awaui` subset + `<Chart>` + template expressions: https://github.com/mrsealhh/awa2wx/blob/main/docs/supported-subset.md
 - C# -> JS subset + BCL + out var: https://github.com/mrsealhh/awa2wx/blob/main/docs/csharp-subset.md
 - Custom components: https://github.com/mrsealhh/awa2wx/blob/main/docs/components.md
@@ -28,8 +32,10 @@
 - Roadmap: https://github.com/mrsealhh/awa2wx/blob/main/docs/roadmap.md
 
 ## Key commands
-- Verify everything (105 tests + 7 samples + Node regressions): `./scripts/verify.ps1` (Windows) or `sh scripts/verify.sh`
-- Build sample: `dotnet run --project src/Awa2Wx.Cli -- build samples/notes-mini --out artifacts/notes`
+- Verify everything (149 tests + 8 samples + Node regressions): `./scripts/verify.ps1` (Windows) or `sh scripts/verify.sh`
+- Build sample: `dotnet run --project src/Awa2Wx.Cli -- build samples/notes-mini --out artifacts/notes` (`--strict` rejects config warnings)
+- Analyze markup: `dotnet run --project src/Awa2Wx.Cli -- analyze --json page.awaui`
+- Inspect config: `dotnet run --project src/Awa2Wx.Cli -- inspect samples/awalens-mini --json`
 - Import project: `dotnet run --project src/Awa2Wx.Cli -- import path/to/AwAUIProject --out dist/imported`
 - Local preview: `dotnet run --project src/Awa2Wx.Cli -- dev samples/notes-mini --out dist/notes --port 5173 --open`
 - DevTools automation (optional; local AppID + CLI token required, never committed): `tools/devtools-verify/verify.mjs --scenario awalens|todo|notes|basic`
@@ -40,14 +46,16 @@
 - `samples/chart-mini` — `<Chart>` bar/line/pie Canvas 2D charts.
 - `samples/component-mini` — auto-discovered custom components + slots/children + event lambdas + stateful preview + `usingComponents`.
 - `samples/pigdesk-mini` — full PigDesk port: one C# template-driven page + 46 SVG assets (`assets` config) + full-flow `verify.js`.
+- `samples/awalens-logic-mini` — real copied AwaLens.Core MIT logic (11 unmodified upstream files) compiled to JS, with 32 view members x 6 scenarios `.NET` parity (`expected.json`, 0 diff), pivot/insights/time-series + `<Chart>`.
+- v0.10 language/components: user-defined ``out`` params, tuples/deconstruction (``var (a,b)``/swap/``foreach (var (k,v) in dict)``), ``AwAUI.UI.State<T>``/``Reactive.Batch``/``PreferencesStore`` shims; custom components M3 (per-instance C# state, async/typed event lambdas + inferred detail types, slot fallback, dynamic-class CSS heuristic).
 - `samples/todo-mini` — minimal C# component; `samples/hello-mini` — minimal JS starter.
 
 ## Hard boundaries
 - Not a full .NET runtime in the mini program; restricted C# subset; unsupported syntax raises `CompileException` (never silent downgrade).
 - Do not hand-edit `artifacts/`, `dist/`, or generated output; edit sources/templates/samples.
 - Keep the syntax fast path in `CSharpEmitter.EmitObjectCreation` for large object/collection initializers (prevents ~196s compile times).
-- Repo stays code-focused: no screenshots/media/archives/`nupkg`/build outputs committed; no real AppID/secrets/tokens committed (samples use `touristappid`, pass `--appid` locally).
+- Repo stays code-focused: no screenshots/media/archives/`nupkg`/build outputs committed; no real AppID/secrets/tokens committed (samples use `touristappid`, pass `--appid` locally). Release assets: only installer packages (`.nupkg` for awa2wx), no screenshots or auxiliary assets.
 - Component M2 limits: no slot fallback content, no parameterized/`async () =>` component lambdas or `@foreach` variable capture, object props are JSON values not live refs, real mini-program shares one module-level C# instance per component type (preview isolates per instance).
-- Template lowering limits: `@for`/`@while`/`@switch` markup control flow, `@{ ... }` inside `@foreach`, multi-param/`async` lambdas, event wrappers capturing template variables, `@if` pattern binders with nested subpatterns.
-- BCL limits: no `DateTimeOffset`/`DateOnly`/`TimeOnly`, `SortedSet`, custom `JsonConverter`, `BigInteger`, file IO/network; `JsonSerializer` supports only the staged options.
+- Template lowering limits: multi-param/`async`/multi-statement loop lambdas, loop member receivers depending on loop vars, per-item loop pattern-binder caching (top-level cached), `@switch` `when`/range/type patterns, `@for` multi-variable declarations, nested subpattern binders.
+- Language/BCL limits: no generics/overloads/interfaces (beyond `AwAUI.UI.Component` and BCL `Exception` subclasses), no tuples/deconstruction, no user-defined `out`/`ref`/`in` params, no first-class `Range`/`Index`, no custom `IComparer<T>`, no `State<T>`/`Computed`/`Inject` source-generator semantics, no `BigInteger`/custom `JsonConverter`/streaming JSON/file IO/network; `JsonSerializer` supports only staged options.
 - Do not commit new worktree directories inside the repo; use `F:\gitlab\awa2wx-worktrees\<name>`.

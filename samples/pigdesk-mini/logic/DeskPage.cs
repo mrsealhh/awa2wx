@@ -260,12 +260,12 @@ public sealed partial class DeskPage : AwAUI.UI.Component
             if (alert == 2)
             {
                 Hint(_club.Sleep.Notify ? "午休时间到，醒来后请确认。" : "午休计时结束，稍后请确认起床时间。");
-                _ = Wx.VibrateShort();
+                _ = Wx.NotifyForeground("午休时间到", "醒来后请确认起床时间。");
             }
             else if (alert == 1)
             {
                 Hint("到点啦，记得早点休息。");
-                _ = Wx.VibrateShort();
+                _ = Wx.NotifyForeground("就寝提醒", "到点啦，记得早点休息。");
             }
             Save();
         }
@@ -2764,4 +2764,133 @@ public sealed partial class DeskPage : AwAUI.UI.Component
     }
 
     public void OpenSettingsFromPet() => GoTab("mine");
+
+    // ------------------------------------------------------------------ export / migration bridges
+
+    public async Task ExportReceiptAsync()
+    {
+        Item? entry = CurrentEntry();
+        if (entry == null) return;
+        string title = entry.Type == Kind.Meal ? "用餐批文" : "签章回执";
+        string subtitle = KindInfo.Office(entry.Type) + " · " + entry.When.ToString("yyyy-MM-dd HH:mm");
+        string body = "事项：" + entry.Title + "\n结果：" + ReceiptResult + "\n备注：" + ReceiptNote;
+        string fileName = "pigdesk-receipt-" + entry.When.ToString("yyyyMMdd-HHmm") + ".png";
+        string path = await Wx.ExportCardPng(title, subtitle, body, fileName, true);
+        if (string.IsNullOrEmpty(path))
+        {
+            Explain("回执图片生成失败，请稍后重试。");
+            return;
+        }
+        Hint("回执图片已保存。");
+    }
+
+    public async Task ExportMemberCardAsync()
+    {
+        string subtitle = "猪事管理局 · 证件办理处";
+        string body = "姓名：" + _club.Name + "\n会员编号：" + _club.Number +
+            "\n签发日期：" + _club.Joined.ToString("yyyy.MM.dd") +
+            "\n发证机关：猪事管理局\n印章与条码均为虚构俱乐部装饰。";
+        string path = await Wx.ExportCardPng("猪事俱乐部会员证", subtitle, body, "pigdesk-member-card.png", true);
+        if (string.IsNullOrEmpty(path))
+        {
+            Explain("会员证图片生成失败，请稍后重试。");
+            return;
+        }
+        Hint("会员证图片已保存。");
+    }
+
+    public async Task ExportAnnualAsync()
+    {
+        AnnualReport report = Annual;
+        string subtitle = _club.Name + " · " + _year + " 年";
+        string body = "年度称号：" + report.Title +
+            "\n归档回执：" + report.Count + " 份" +
+            "\n获批用餐：" + report.Meals + " 次" +
+            "\n最常吃的菜：" + AnnualFavoriteText +
+            "\n专注时长：" + AnnualFocusText +
+            "\n累计支出：" + AnnualSpendingText +
+            "\n摸鱼时长：" + AnnualRestText +
+            "\n累计睡眠：" + AnnualSleepText +
+            "\n夜晚数：" + report.Nights + " 晚 · 午休 " + report.NapCount + " 次";
+        string path = await Wx.ExportCardPng("年度趣味报告", subtitle, body, "pigdesk-annual-" + _year + ".png", true);
+        if (string.IsNullOrEmpty(path))
+        {
+            Explain("年度报告图片生成失败，请稍后重试。");
+            return;
+        }
+        Hint("年度报告图片已保存。");
+    }
+
+    public async Task ExportSaveClipboardAsync()
+    {
+        await Wx.SetClipboard(Serialize());
+        Hint("存档文本已复制到剪贴板。");
+    }
+
+    public async Task ImportFromClipboardAsync()
+    {
+        string text = await Wx.GetClipboard();
+        ApplyImportedText(text);
+    }
+
+    public async Task ImportFromFileAsync()
+    {
+        string text = await Wx.ChooseTextFile("txt,json,save");
+        ApplyImportedText(text);
+    }
+
+    public void ApplyImportedText(string text)
+    {
+        if (text == null || text.Trim().Length == 0)
+        {
+            Explain("未选择存档文件或剪贴板为空。");
+            return;
+        }
+        string trimmed = text.Trim();
+        Club? loaded = null;
+        try
+        {
+            if (trimmed.StartsWith("{"))
+            {
+                loaded = PigImport.ParseLegacy(trimmed);
+            }
+            else if (trimmed.StartsWith("PIGDESK1"))
+            {
+                loaded = ParseClub(trimmed);
+            }
+            else
+            {
+                loaded = null;
+            }
+        }
+        catch (Exception)
+        {
+            loaded = null;
+        }
+        if (loaded == null || loaded.Menu.Count == 0)
+        {
+            Explain("存档格式不正确，无法导入。");
+            return;
+        }
+        _club = loaded;
+        _focusActive = false;
+        _focusPaused = false;
+        _restActive = false;
+        _restPaused = false;
+        _focusTask = "";
+        _restCarriedSeconds = 0;
+        _entryId = "";
+        _sheet = "";
+        _trail.Clear();
+        _period = Period.Week;
+        _anchor = DateTime.Today;
+        _bucket = -1;
+        _limit = 20;
+        _todayKey = DateTime.Today.ToString("yyyy-MM-dd");
+        if (_club.Pig.LastMeal == DateTime.MinValue) _club.Pig.LastMeal = DateTime.Now;
+        _club.Pig.ImportHistory(_club.Entries);
+        RestoreBookmark(DateTime.Now);
+        Save();
+        Hint("存档已导入。");
+    }
 }

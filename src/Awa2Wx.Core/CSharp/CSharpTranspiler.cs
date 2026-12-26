@@ -36,6 +36,24 @@ public static class CSharpTranspiler
                 public static System.Threading.Tasks.Task<bool> ShowModal(string title, string content) { return null; }
                 public static System.Threading.Tasks.Task<string> Request(string url) { return null; }
                 public static System.Threading.Tasks.Task<string> Request(string url, string method, string body) { return null; }
+                public static System.Threading.Tasks.Task<string> ExportCardPng(string title, string subtitle, string body, string fileName, bool saveToAlbum) { return null; }
+                public static System.Threading.Tasks.Task<string> ChooseTextFile(string extensionsCsv) { return null; }
+                public static System.Threading.Tasks.Task<bool> RequestSubscribeMessage(string templateId) { return null; }
+                public static System.Threading.Tasks.Task NotifyForeground(string title, string content) { return null; }
+            }
+
+            /// <summary>Compile-time capability queries: Supports(...) is folded to a boolean by awa2wx.</summary>
+            public static class Capabilities
+            {
+                public static bool Supports(string capability) { return false; }
+            }
+
+            /// <summary>Host capabilities that are not available on WeChat unless the target profile provides them.</summary>
+            public static class Platform
+            {
+                public static System.Threading.Tasks.Task NotifyBackground(string title, string content) { return null; }
+                public static void SetFloatingPet(bool enabled) { }
+                public static void SetTray(bool enabled) { }
             }
         }
         """;
@@ -149,6 +167,7 @@ public static class CSharpTranspiler
             Code = code,
             Types = metadata,
             TypeNames = new HashSet<string>(metadata.Select(m => m.FullName), StringComparer.Ordinal),
+            CapabilityUsages = emitter.CapabilityUsages.ToList(),
         };
     }
 
@@ -207,11 +226,23 @@ public static class CSharpTranspiler
             if (baseType.SpecialType == SpecialType.System_Object || full == "System.ValueType") continue;
             // AwAUI compatibility base: semantics only, no JS extends (runtime maps lifecycle methods by name).
             if (full is "AwAUI.UI.Component" or "AwaUI.UI.Component") continue;
+            // BCL exception subclassing: JS classes extend Error (constructor base(...) forwards the message).
+            if (IsExceptionType(baseType)) continue;
             if (!ctx.SourceTypes.Contains(baseType, SymbolEqualityComparer.Default))
             {
-                throw new CompileException($"Type '{type.ToDisplayString()}' inherits external base type '{full}', which is not supported yet. Only classes defined in the compiled sources (or AwAUI.UI.Component in @code) can be inherited.");
+                throw new CompileException($"Type '{type.ToDisplayString()}' inherits external base type '{full}', which is not supported yet. Only classes defined in the compiled sources (AwAUI.UI.Component in @code, or BCL exception types) can be inherited.");
             }
         }
+    }
+
+    private static bool IsExceptionType(ITypeSymbol? type)
+    {
+        for (ITypeSymbol? t = type; t != null; t = t.BaseType)
+        {
+            if (t.ToDisplayString() == "System.Exception") return true;
+            if (t.SpecialType == SpecialType.System_Object) break;
+        }
+        return false;
     }
 
     private static CSharpTypeMetadata BuildMetadata(TranspileContext ctx, INamedTypeSymbol type)

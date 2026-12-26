@@ -443,8 +443,13 @@
                         <image class="seal-art" src="/assets/seal.svg" mode="aspectFit" />
                     </div>
 
-                    <div class="tap action plain" @onclick="OpenRenameMine">
-                        <text>修改会员昵称</text>
+                    <div class="row actions">
+                        <div class="tap action plain" @onclick="OpenRenameMine">
+                            <text>修改会员昵称</text>
+                        </div>
+                        <div class="tap action tonal" @onclick="ExportMemberCardAsync">
+                            <text>保存会员证图片</text>
+                        </div>
                     </div>
 
                     <div class="col mine-links">
@@ -532,7 +537,23 @@
                             <text>@BedtimeLabel</text>
                         </div>
                     }
-                    <text class="detail footnote">专注结束、午休与就寝提醒仅在小程序运行时以页面提示呈现，退出小程序后不会唤醒；数据保存在本机微信缓存中。</text>
+
+                    <div class="row section">
+                        <text class="title">存档与迁移</text>
+                    </div>
+                    <div class="row actions">
+                        <div class="tap action plain" @onclick="ExportSaveClipboardAsync">
+                            <text>复制存档文本</text>
+                        </div>
+                        <div class="tap action plain" @onclick="ImportFromClipboardAsync">
+                            <text>从剪贴板导入</text>
+                        </div>
+                    </div>
+                    <div class="tap action plain" @onclick="ImportFromFileAsync">
+                        <text>从文件导入存档</text>
+                    </div>
+                    <text class="detail">支持 pigdesk-mini 备份文本与 PigDesk 旧版 prototype.json（PascalCase JSON）；文件可通过微信聊天记录选择。</text>
+                    <text class="detail footnote">专注结束、午休与就寝提醒仅在小程序运行时以页面提示与震动呈现，退出小程序后不会唤醒；数据保存在本机微信缓存中。</text>
                 </div>
             }
 
@@ -767,6 +788,9 @@
                                         <text>收好回执</text>
                                     </div>
                                 }
+                                <div class="tap action plain" @onclick="ExportReceiptAsync">
+                                    <text>保存图片</text>
+                                </div>
                             </div>
                         </div>
                     }
@@ -801,8 +825,13 @@
                                 </div>
                                 <image class="seal-art" src="/assets/seal.svg" mode="aspectFit" />
                             </div>
-                            <div class="tap action tonal" @onclick="OpenRenameMine">
-                                <text>修改会员昵称</text>
+                            <div class="row actions">
+                                <div class="tap action tonal" @onclick="OpenRenameMine">
+                                    <text>修改会员昵称</text>
+                                </div>
+                                <div class="tap action plain" @onclick="ExportMemberCardAsync">
+                                    <text>保存会员证图片</text>
+                                </div>
                             </div>
                         </div>
                     }
@@ -968,6 +997,9 @@
                                     <div class="stretch"></div>
                                     <image class="signed" src="/assets/annual-seal.svg" mode="aspectFit" />
                                 </div>
+                            </div>
+                            <div class="tap action tonal" @onclick="ExportAnnualAsync">
+                                <text>保存年度报告图片</text>
                             </div>
                         </div>
                     }

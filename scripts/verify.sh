@@ -29,6 +29,8 @@ echo "==> build samples/component-mini (custom components + usingComponents)"
 dotnet run --project src/Awa2Wx.Cli -c "$CONFIG" --no-build -- build samples/component-mini --out artifacts/component
 echo "==> build samples/pigdesk-mini (PigDesk phone-port, templates + assets)"
 dotnet run --project src/Awa2Wx.Cli -c "$CONFIG" --no-build -- build samples/pigdesk-mini --out artifacts/pigdesk
+echo "==> build samples/awalens-logic-mini (real AwaLens.Core logic + .NET parity)"
+dotnet run --project src/Awa2Wx.Cli -c "$CONFIG" --no-build -- build samples/awalens-logic-mini --out artifacts/awalens-logic
 echo "==> node regression"
 node samples/awalens-mini/verify.js artifacts/sample/miniprogram
 node samples/hello-mini/verify.js artifacts/hello/miniprogram
@@ -37,4 +39,5 @@ node samples/notes-mini/verify.js artifacts/notes/miniprogram
 node samples/chart-mini/verify.js artifacts/chart/miniprogram
 node samples/component-mini/verify.js artifacts/component/miniprogram
 node samples/pigdesk-mini/verify.js artifacts/pigdesk/miniprogram
+node samples/awalens-logic-mini/verify.js artifacts/awalens-logic/miniprogram
 echo "All checks passed. Sample preview: artifacts/sample/preview/index.html"

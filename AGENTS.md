@@ -1,7 +1,7 @@
 # AGENTS.md — awa2wx 项目入口（人类 + AI 协作者）
 
 > **先读这一页**。目标：用最短上下文让 Agent 能定位代码、做修改、跑验证、不破坏边界。
-> 仓库：`awa2wx`（AwAUI `.awaui` + C# → 微信小程序 WXML/WXSS/JS/JSON）。当前版本 `0.7.0`。
+> 仓库：`awa2wx`（AwAUI `.awaui` + C# → 微信小程序 WXML/WXSS/JS/JSON）。当前版本 `0.10.0`。
 
 ## 1. 一句话与成功标准
 
@@ -25,6 +25,11 @@ dotnet test Awa2Wx.slnx -c Release
 # 构建单个示例
 dotnet run --project src/Awa2Wx.Cli -- build samples/awalens-mini --out artifacts/sample
 node samples/awalens-mini/verify.js artifacts/sample/miniprogram
+
+# 配置/审计辅助（v0.8 DX）
+dotnet run --project src/Awa2Wx.Cli -- inspect samples/awalens-mini --json
+dotnet run --project src/Awa2Wx.Cli -- analyze --json samples/awalens-mini/pages/Overview.awaui
+dotnet run --project src/Awa2Wx.Cli -- build samples/awalens-mini --strict --out artifacts/sample-strict
 ```
 
 可选真实验证（需微信开发者工具 + 测试 AppID + CLI token，见 `tools/devtools-verify/README.md`）：
@@ -42,7 +47,9 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 
 | 路径 | 职责 | 改动时优先看 |
 | --- | --- | --- |
-| `src/Awa2Wx.Core/Awa2WxCompiler.cs` | 构建编排：配置校验、自定义组件发现/编译、C# 编译、WXML/WXSS/JS 写出、多页预览、报告 | `Build`、`DiscoverComponents`、`GenerateComponentBehavior`、`EmitPreviewPage` |
+| `src/Awa2Wx.Core/Configuration.cs` | `awa2wx.json` 模型、`$schema` 忽略、未知字段检测（JSON path + 拼写建议）、语义警告、`Load(dir, strict)` | `Awa2WxProject.Load`、`CollectUnknownPropertyWarnings` |
+| `src/Awa2Wx.Core/Capabilities.cs` | 能力 profile（target/overrides/warnings）、`capabilities.json` manifest、usage 记录、mapped/degraded/rejected 定义 | `CapabilityProfile`、`CapabilityIds`、`CapabilityUsage` |
+| `src/Awa2Wx.Core/Awa2WxCompiler.cs` | 构建编排：配置校验/警告透传、自定义组件发现/编译、C# 编译、WXML/WXSS/JS 写出、多页预览、报告（含 Config warnings） | `Build(..., strict)`、`DiscoverComponents`、`GenerateComponentBehavior`、`EmitPreviewPage` |
 | `src/Awa2Wx.Core/Components.cs` | 自定义组件命名（kebab/lowerCamel）、`ComponentBinding`/props 绑定与 `ComponentSlotInfo` slot 分析 | `ComponentNaming`、`ComponentBinding`、`ComponentSlotInfo.Analyze` |
 | `src/Awa2Wx.Core/AwauiParser.cs` | `.awaui` 子集 AST 解析 | 元素/属性/`@if`/`@foreach`/插值 |
 | `src/Awa2Wx.Core/WxmlEmitter.cs` | AST → WXML；`span` 降级、事件、`wx:key`、AppIcon | `EmitElement`、`EmitEvent`、`DeriveKey` |
@@ -53,33 +60,37 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 | `src/Awa2Wx.Core/CSharp/MarkupCSharpSynthesizer.cs` | `@code` 块 → 带 `#line` 的 partial class 源 + `[State]` 属性包装源 | `Synthesize` |
 | `src/Awa2Wx.Core/CSharp/AwauiPrelude.cs` / `AwAUI.Prelude` 逻辑 | `AwAUI.StateAttribute`、`InputEvent`、`AwAUI.UI.Component`（`OnMount/TriggerEvent`）stub | 只做语义编译，不生成 JS |
 | `src/Awa2Wx.Core/Templates/TemplateLowering.cs` | 模板 C# 表达式/条件/循环包装/事件 lambda → 生成 `__tpl_*`/`__loop_N` 源 + lowered AST（支持嵌套循环、模式绑定、内联 `@{}`、块 lambda） | 模板模式、Roslyn probe、`.awaui:line` 报错 |
-| `src/Awa2Wx.Core/Templates/ComponentEventLowering.cs` | 自定义组件事件 lambda/带参调用 → 生成 `__evt_cN()` 包装（`__bindings` 注册、`<markup>.evt.g.cs`） | 组件事件包装、`partial` 要求、错误诊断 |
+| `src/Awa2Wx.Core/Templates/ComponentEventLowering.cs` | 自定义组件事件 lambda/带参调用 → 生成 `__evt_cN(...)` 包装（`__bindings` 注册、`<markup>.evt.g.cs`）；`ComponentEventDetailResolver` 扫描子组件 `TriggerEvent("evt", payload)` 解析 detail 类型 | 组件事件包装（零参/async/带参）、类型推断、`partial` 要求、错误诊断 |
 | `src/Awa2Wx.Core/Templates/ComponentEventLowering.cs` | 自定义组件标签上的 `@on<event>` 零参 lambda / 带参调用 → 父组件 `__evt_cN()` 包装（`<markup>.evt.g.cs`，走 `__bindings`）；在 TemplateLowering 之前运行 | C# probe、partial 校验、`.awaui:line` 报错 |
-| `src/Awa2Wx.Core/Templates/csharp-runtime.js` | C# JS 运行时：`List`/`Dictionary`/LINQ/`CsString`/Math/`Task`/`wx`/`createPage`/`createComponent`/`emit`/`syncPage` | `createPage`、`createComponent`、`toPlain`、`wxApi` |
+| `src/Awa2Wx.Core/Templates/csharp-runtime.js` | C# JS 运行时：`List`/`Dictionary`/LINQ/`CsString`/Math/`Task`/`wx`/`platform`/`createPage`/`createComponent`（支持工厂函数按小程序实例隔离 C# 对象）/`emit`/`syncPage`；`wx.ExportCardPng/NotifyForeground/RequestSubscribeMessage/ChooseTextFile` 能力桥接 | `createPage`、`createComponent`（工厂/旧对象两模式）、`toPlain`、`wxApi` |
 | `src/Awa2Wx.Core/Templates/wxml-shim.js` | 浏览器预览版 WXML 解释器（`wx:if/for`、`{{}}`、`bindtap/bindinput`）+ v0.7 有状态自定义组件运行时（`Component()`、实例表按节点路径持久化、props observer、slot/命名 slot、`triggerEvent` 派发）；无预览定义时回退 `<div class="awa-component">` 占位 | 仅预览用，非小程序运行时 |
 | `src/Awa2Wx.Core/Templates/awa2wx-canvas.js` | 纯 Canvas 2D 图表渲染器：`render/hitTest/tooltipText/drawTooltip/normalize/computeLayout` | 仅渲染逻辑，勿在组件/预览重复实现 |
 | `src/Awa2Wx.Core/Templates/awa-chart.{js,wxml,wxss,json}` | `<Chart>` 生成的 `awa-chart` 小程序组件模板（`createSelectorQuery` + DPR + tooltip） | 组件属性 `chartData/height/kind/showLegend` |
 | `src/Awa2Wx.Core/Templates/preview-boot.js` | 预览启动（加载页面模块 + shim） | 占位符 `__PAGE_MODULE__` |
 | `src/Awa2Wx.Core/Scaffolding.cs` | `awa2wx init` starter 模板（JS 模式与 `--csharp` 组件模式） | 修改 starter 后同步 `samples/hello-mini` 可重生成 |
 | `src/Awa2Wx.Core/IconLibrary.cs` | CSS mask 图标集（base64 SVG） | `Templates` 通过 `app.wxss` 输出 |
-| `src/Awa2Wx.Core/ProjectAudit.cs` | `awa2wx analyze` 审计 | — |
+| `src/Awa2Wx.Core/ProjectAudit.cs` | `awa2wx analyze` 审计 + `--json` 结构化 DTO（`CreateReport`/`ToJson`） | 新字段需同步 `schema/awa2wx.schema.json` 与 `ConfigDxTests` |
 | `src/Awa2Wx.Core/Import/ProjectImporter.cs` | `awa2wx import`：有界扫描、页面/样式/C# 筛选、组件绑定/JS 占位、骨架生成、构建尝试 | 筛选规则、页面预检、配置写出 |
 | `src/Awa2Wx.Core/Import/ImportReport.cs` | `IMPORT_REPORT.md` + `import-manifest.json` 模型与报告生成 | Gap → Issue 映射、blocker 明细 |
-| `src/Awa2Wx.Cli/Program.cs` | `init/build/dev/serve/import/analyze` 命令 | 命令参数 |
+| `src/Awa2Wx.Cli/Program.cs` | `init/build/dev/serve/import/analyze/inspect` 命令（build/dev 支持 `--strict`，analyze/inspect 支持 `--json`） | 命令参数 |
+| `schema/awa2wx.schema.json` | `awa2wx.json` JSON Schema（draft 2020-12）：全部配置字段、默认值、类型/pattern/enum，`$schema` 可用 | `target`/`capabilities` 字段已纳入；新增配置字段时同步更新 |
+| `docs/capabilities.md` | 平台能力适配：capability 配置、编译期折叠/拒绝、`Wx` 桥接、`capabilities.json`、AwA.Arc 手工映射表 | 新增桥接/能力时同步 |
 | `src/Awa2Wx.Cli/PreviewServer.cs` | `TcpListener` 静态预览服务器（无管理员依赖） | 开发用途 |
 | `samples/awalens-mini/` | **旗舰示例**：C# 控制器 `logic/OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs`；无 JS behavior/runtime/data | 页面绑定范式 |
 | `samples/notes-mini/` | `@code` C# 组件示例（`Notes.awaui` 内嵌 C# + 模板表达式） | 模板 lowering 回归 |
 | `samples/chart-mini/` | Canvas 2D 图表示例：`ChartPage.cs` + `ChartModels.cs` + `<Chart>`（柱状/折线/饼图）→ `awa-chart` 组件；`verify.js` 执行组件与渲染器 | `<Chart>` 属性/`awa2wx-canvas.js` 回归 |
-| `samples/component-mini/` | 自定义组件 M2 示例：`components/StatBadge.awaui`（含 `<slot>`）、`FilterChip.awaui`（自动发现）+ `pages/Home.awaui`（slot child、`() => OnPick('stat')`、`() => _ = RefreshAsync()`）+ `logic/HomePage.cs`（`partial`）；`verify.js` 覆盖静态 WXML、组件 `createComponent` 运行、事件包装与预览有状态 smoke | `usingComponents`/props/slot/事件 lambda/有状态预览回归 |
+| `samples/component-mini/` | 自定义组件 M3 示例：`components/StatBadge.awaui`（`<slot>` fallback、独立 `Taps` 状态）、`FilterChip.awaui`（自动发现）+ `pages/Home.awaui`（slot child、`() => OnPick('stat')`、`(e) => OnPick(e)`、`() => _ = RefreshAsync()`、`async () => { await ... }`）+ `logic/HomePage.cs`（`partial`）；`verify.js` 覆盖静态 WXML、双实例 `createComponent` 隔离运行、事件包装、动态 class CSS 与预览有状态 smoke | `usingComponents`/props/slot+fallback/事件 lambda/多实例隔离/有状态预览回归 |
 | `samples/pigdesk-mini/` | **PigDesk（猪事办）手机版完整移植**：`pages/Desk.awaui` 单页五页签/弹层 + `logic/PigModels.cs`、`logic/DeskPage.cs` + 46 个 SVG 资源（`assets` 配置）；`verify.js` 回归选餐/记账/账本/计时/睡眠/养成/设置/持久化 | 模板 lowering/资产复制/定时刷新/`Guid`/本地时间回归 |
+| `samples/awalens-logic-mini/` | **真实 AwaLens.Core 逻辑示例（v0.10）**：字节级复制上游 `AwaLens.Core`（MIT，commit `0744bff`）11 个纯逻辑源码（`Contracts`/`TimeSeriesContracts`/`CellParsers`/`CsvParser`/`CsvImportImpl`/`LensTextImpl`/`DatasetBuilder`/`InsightsBuilder`/`QueryImpl`/`TimeSeriesImpl`/`TimeSeriesMathImpl`）+ `AwaLensSamples.cs`（替换依赖反射/嵌入资源的 `SampleCatalog`，内嵌与上游逐字节一致的 `orders.csv`/`saas.csv`）+ `logic/LensLogicPage.cs`；`expected.json` 由 .NET 上游项目运行同一页面类生成，`verify.js` 对 6 场景 × 32 视图成员 deepEqual + 导出类型/`CsvParser`/`<Chart>` 渲染断言 | 真实业务逻辑编译 parity/交错数组/目标类型 `new()`/`ThrowIfNull`/`Math.Round` 重载/元素 `++--`/字符串 Trim 字符集/DateTime 值键/`Ticks` 边界 |
 | `samples/todo-mini/` | 最小 C# 组件示例（`TodoPage.cs` + `TodoModels.cs`） | C# 子集示例 |
 | `samples/hello-mini/` | 最小 JS starter（无 C#） | `awa2wx init` 产物 |
 | `tools/snapshot-to-cs/snapshot_to_csharp.py` | AwaLens 快照 JS/JSON → 强类型 C# 数据 | 重新生成 `SnapshotData.cs` |
 | `tools/devtools-verify/verify.mjs` | 可选 DevTools 模拟器自动化（`basic/awalens/todo/notes`） | 依赖 `miniprogram-automator` |
 | `docs/csharp-subset.md` | **C# 子集支持范围、差异、限制（扩展 C# 前必读）** | — |
+| `docs/capabilities.md` | 平台能力适配（target/capabilities、桥接 API、AwA.Arc 手工映射） | — |
 | `docs/supported-subset.md` | `.awaui` 语法子集与 CSS 抽取规则 | — |
 | `docs/configuration.md` | `awa2wx.json` 配置规范 | — |
-| `docs/components.md` | 自定义组件（v0.7 M2）：配置/自动发现、props、slot/children、事件契约（含 lambda 包装）、`createComponent` 生命周期、有状态预览、限制 | — |
+| `docs/components.md` | 自定义组件（v0.10 M3）：配置/自动发现、props、slot/children+fallback、事件契约（零参/async/带参数 lambda + detail 类型推断）、每实例 `createComponent` 状态、动态 class CSS 保留、有状态预览、限制 | — |
 | `docs/import.md` | `awa2wx import` 用法、自动化范围与 gap 映射 | — |
 | `docs/architecture.md` | 数据流、各层设计、扩展点 | — |
 | `docs/roadmap.md` | 已完成/下一步/非目标 | — |
@@ -107,16 +118,16 @@ awa2wx.json
 
 ## 5. 当前能力与明确边界
 
-**可用（v0.7.0）**
+**可用（v0.10.0）**
 - `.awaui`: `div/span/text/input/scroll-view/image/button`、`@if/else if/else`、`@foreach`、`@key`、`@expr`/`@(expr)`、`@onclick/@oninput/...`、`<AppIcon>`；`<Chart Data="..." Height="220" Kind="bar|line|pie|donut" ShowLegend="true" @ontap="Method" />` → `<awa-chart>` 组件 + `runtime/awa2wx-canvas.js`（仅使用图表时写出，页面 `.json` 自动 `usingComponents`，预览用 `<canvas>` 绘制）。
-- 模板表达式：普通页面仍是 JS 兼容子集；**含 `@code` 的页面**或 `"csharpTemplates": true` 的组件页走 `TemplateLowering.cs`：顶层 C# 表达式/`@if` 生成 `__tpl_*`/`__tpl_cond_*`，`@if` 模式绑定变量生成匹配/绑定访问器，嵌套 `@foreach`（任意层级）生成 `__loop_N` 包装项（成员透传 + 每项 helper/条件/class 计算），内联 `@{ ... }` 语句块生成字段 + `__tplRefresh`（runtime `toViewData` hook），事件 lambda/块 lambda 生成 `__evt_*` 包装（`__bindings`），`e => ...` 输入 lambda 适配 `AwAUI.InputEvent`；`@for/@while/@switch`、循环内语句块/同名迭代变量、多参数/async lambda、嵌套子模式绑定等显式报 `.awaui:line` 错误。
+- 模板表达式：普通页面仍是 JS 兼容子集；**含 `@code` 的页面**或 `"csharpTemplates": true` 的组件页走 `TemplateLowering.cs`：顶层 C# 表达式/`@if` 生成 `__tpl_*`/`__tpl_cond_*`，`@if` 模式绑定变量生成匹配/绑定访问器（顶层每次 refresh 单次求值缓存），`@foreach`/`@for`/`@while` 生成 `__loop_N` 包装项（成员透传 + 每项 eager 快照的表达式/条件/key/局部块），`@switch` lower 为 `wx:if`/`wx:elif`/`wx:else`，内联 `@{ ... }` 语句块支持顶层/分支/循环体（分支惰性执行、循环按项字段），事件 lambda/块 lambda 生成 `__evt_*` 包装（`__bindings`，可捕获模式变量/块局部，支持顶层 `async` 块 lambda），`e => ...` 输入 lambda 适配 `AwAUI.InputEvent`，循环内成员对象调用 `() => Store.Delete(item.Id)` 生成 `data-arg` 派发包装；同名嵌套迭代变量、多参数/循环内 `async` lambda、嵌套子模式绑定、`@switch` `when`/范围标签、循环内依赖循环变量的成员接收者等显式报 `.awaui:line` 错误。
 - `@code` 块：自动合成 partial C# 组件（`MarkupCSharpSynthesizer`），`[State] _field` → PascalCase 属性，嵌套类型扁平化 `Outer_Inner`，`AwAUI.UI.Component` prelude stub + `OnMount/OnUnmount` 生命周期，`#line` 映射错误到 `.awaui` 行。
-- 自定义组件（v0.7 M2）：`components/<Tag>.awaui` 或 `awa2wx.json.components`；大写未知标签自动发现；`components/<kebab>/<kebab>.{wxml,wxss,js,json}` + 页面/组件 `usingComponents`（含嵌套/传递依赖）；`__props` → `Component.properties`（observer 写回 C# 实例 + `syncPage`）；`TriggerEvent(name[, detail])` → `__cs.emit` → `triggerEvent`；`createComponent` 生命周期 `attached/ready/detached` 映射 `OnLoad/OnShow/OnMount/OnReady/OnUnload/OnUnmount`。**M2**：组件 `<slot>` / `<slot name="x">`（命名 slot 自动 `"options": {"multipleSlots": true}`）与父级 children（保留父级作用域；无 slot / 错误命名 / fallback / 页面 `<slot>` 明确报错）；组件标签上 `@on<event>="() => OnPick('stat')"`、`() => _ = AsyncCall()`、`OnPick('stat')` → `__evt_cN()` 包装（`<markup>.evt.g.cs`，需 `partial` C# 类；JS behavior 页面仍仅纯方法名；带参/`async () =>`/捕获 `@foreach` 变量报错）；预览打包组件 WXML/JS/WXSS（`__AWUI_COMPONENT_DEFS`、`__previewRequireFresh`），`wxml-shim.js` 真实渲染组件并持久化实例状态（props/slots/嵌套/生命周期/`triggerEvent`，移除时 detach；无定义时占位回退）；`ComponentConfig.CSharpTemplates` 支持外部组件 opt-in 模板 lowering。仍有限制：slot fallback、ref/out 活对象 prop、组件 CSS 动态 class、真实小程序同一组件多实例共享模块级 C# 实例（预览按实例隔离）；见 `docs/components.md`。
-- C# 子集：class/struct/record/static class/enum；字段/自动属性/计算属性/构造/方法（含 C# 12 primary constructor）/继承与 `override`/局部函数/方法组；if/for/foreach/while/do/switch（自动 `break`）/try-catch/throw（异常构造映射 `Error`，`ex.Message`→`.message`，`throw;` 重抛）；`?.`/`?[]`、`switch` 表达式与模式匹配（常量/关系/属性/类型/声明/`var`/`not`/`and`/`or`/`_`）、record `with`、nullable `.HasValue/.Value`、字符串插值/格式化、lambda、LINQ 子集、`List<T>`（含 capacity 构造）/`Dictionary<K,V>`、`async/await`、`Task.Delay/FromResult/CompletedTask/WhenAll`、`Wx.*` 桥（`ShowToast/ShowLoading/HideLoading/SetStorage/GetStorage/RemoveStorage/SetClipboard/GetClipboard/VibrateShort/ShowModal/Request`）。
+- 自定义组件（v0.10 M3）：`components/<Tag>.awaui` 或 `awa2wx.json.components`；大写未知标签自动发现；`components/<kebab>/<kebab>.{wxml,wxss,js,json}` + 页面/组件 `usingComponents`（含嵌套/传递依赖）；`__props` → `Component.properties`（observer 写回当前实例的 C# 对象 + `syncPage`）；`TriggerEvent(name[, detail])` → `__cs.emit` → `triggerEvent`；组件 JS 用 `Component(__rt.createComponent(() => new __types[...]()))`，运行时按微信组件实例隔离 C# 对象（props/data/事件/生命周期/`triggerEvent`），旧对象形式仍兼容；生命周期 `attached/ready/detached` 映射 `OnLoad/OnShow/OnMount/OnReady/OnUnload/OnUnmount`。**M3**：组件 `<slot>` / `<slot name="x">` 支持 fallback 内容（WXML 输出 `<slot>fallback</slot>`，走模板 lowering/组件作用域；禁止嵌套 `<slot>`；预览保证渲染 fallback，真实 WXML 是否渲染取决于基础库，未真机验证）与父级 children（保留父级作用域；无 slot / 错误命名 / 页面 `<slot>` 明确报错）；组件标签上 `@on<event>` 支持零参/`async` lambda（`async () => { await ...; }`、`async () => await ...`）、带参数 lambda（`(e) => Handler(e)`，扫描子组件 `TriggerEvent("evt", payload)` 经 Roslyn 推断 detail 类型 string/数值/bool/枚举/源码 class/object；无 payload 事件为 `object`；未知/冲突/不支持/显式类型不匹配带 `.awaui:line` 报错）、`OnPick('stat')` → `__evt_cN(...)` 包装（`<markup>.evt.g.cs`，需 `partial` C# 类；JS behavior 页面仍仅纯方法名；多参数/捕获 `@foreach` 变量仍报错）；组件 WXSS 抽取前启发式加入组件 C# 字符串字面量 class token（动态 class 规则保留）；预览打包组件 WXML/JS/WXSS（`__AWUI_COMPONENT_DEFS`、`__previewRequireFresh`），`wxml-shim.js` 真实渲染组件并持久化实例状态（props/slots+fallback/嵌套/生命周期/`triggerEvent`，移除时 detach；无定义时占位回退）；`ComponentConfig.CSharpTemplates` 支持外部组件 opt-in 模板 lowering。仍有限制：捕获 `@foreach` 变量的组件事件 lambda、多参数 lambda、ref/out/活对象 prop、外部 JS `Component` behavior、真机/DevTools 验证；见 `docs/components.md`。
+- C# 子集：class/struct/record/static class/enum；字段/自动属性/计算属性/构造/方法（含 C# 12 primary constructor）/继承与 `override`/局部函数/方法组；if/for/foreach/while/do/switch（自动 `break`）/try-catch/throw（异常构造映射 `Error`，`ex.Message`→`.message`，`throw;` 重抛，用户 `Exception` 子类与 `throw` 表达式）；命名实参、C# 12 集合表达式 `[...]`、范围/索引 `{ a[^1] }`/`a[1..3]`、`?.`/`?[]`、`switch` 表达式与模式匹配（常量/关系/属性/类型/声明/`var`/`not`/`and`/`or`/`_`）、record `with`、nullable `.HasValue/.Value`、字符串插值/格式化、lambda、LINQ（含 `SelectMany/GroupBy/ToDictionary/ThenBy*/Single/ElementAt/Contains/Reverse/Concat` 与 `StringComparer` 重载）、`List<T>`/`Dictionary<K,V>`/`HashSet<T>`/`SortedSet<T>`/`SortedDictionary<K,V>`、`Array.Empty/Sort/IndexOf`、`Enumerable.Range/Repeat`、`async/await`、`Task.Delay/FromResult/CompletedTask/WhenAll`、`Wx.*` 桥（含 `Wx.NotifyForeground/RequestSubscribeMessage/ExportCardPng/ChooseTextFile` 等 v0.9 能力桥与 `Capabilities.Supports` 编译期折叠）。
 - 生命周期：`OnLoad(options)`（query 参数传入）、`OnShow`、`OnReady`、`OnHide`、`OnUnload`；异步方法在首个 `await` 前写入的状态会立即 flush 到页面，resolve 后再 sync。
 - `awa2wx import`（v0.6）：从已有 AwAUI 项目生成可构建骨架 + `IMPORT_REPORT.md` + `import-manifest.json`，如实列出 `@code`/模板表达式/图表/`Platform` 等 blocker 与自动构建结果（见 `docs/import.md`）。
 - BCL / 运行时（v0.6）：`DateTime`/`TimeSpan`/`StringBuilder`/`Regex`/`Convert`/`Stopwatch`、`out var`/`out _` 的 `TryParse`（int/long/short/byte/sbyte/uint/ulong/double/float/decimal/bool/DateTime）与 `Dictionary.TryGetValue`、`List.Insert/RemoveAll`、`Task.WhenAll`、`Wx.Request`；详见 `docs/csharp-subset.md`。
-- 不支持（**必须明确抛 `CompileException`**）：方法重载、泛型方法/泛型类型、接口实现/外部基类（`AwAUI.UI.Component` stub 除外）、用户自定义 `out`/`ref` 参数、`State<T>`/`Computed`/`Inject` 源生成器语义、`JsonSerializer`/文件 IO/网络、`DateTime` 时区与 `ParseExact`、元组、范围 `..`、`typeof`、`throw` 表达式、`yield`/`using var`、record 值相等/`ToString` 合成、模板 `@for/@while/@switch`、循环内 `@{...}`/同名嵌套迭代变量、多参数/async lambda、事件包装捕获模板变量、嵌套子模式绑定；组件 slot fallback、组件事件带参/`async () =>` lambda 或捕获 `@foreach` 变量、对象引用按活引用传递、真实小程序多实例独立状态。
+- 不支持（**必须明确抛 `CompileException`**）：方法重载、泛型方法/泛型类型、接口实现/外部基类（`AwAUI.UI.Component` stub 与 BCL `Exception` 子类除外）、用户自定义 `out`/`ref`/`in` 参数、`State<T>`/`Computed`/`Inject` 源生成器语义、文件 IO/网络、`BigInteger`、自定义 `JsonConverter`/流式 JSON、`DateTime` 完整时区/日历、元组/解构、`Range`/`Index` 一等值、集合/LINQ 自定义 `IComparer<T>`、`yield`/`using var`、record 值相等/`ToString` 合成、同名嵌套迭代变量、多参数/循环内 `async` lambda、循环内多语句块 lambda、`@switch` `when`/范围/类型模式标签、循环内依赖循环变量的成员接收者、嵌套子模式绑定；循环内模式绑定未做每项缓存（顶层已缓存）；组件事件捕获 `@foreach` 变量或多参数 lambda（带参/`async` lambda 已由 M3 支持，需可推断 detail 类型）、对象引用按活引用传递、动态拼接类名的组件 CSS。
 
 **非目标（不要尝试）**
 - 把 .NET/NativeAOT 二进制或完整 AwAUI C# 引擎塞进小程序。
@@ -150,7 +161,7 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 
 ## 7. 验证清单（提交前）
 
-- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（105 tests + 7 samples + Node 回归）
+- [ ] `./scripts/verify.ps1`（或 `sh scripts/verify.sh`）全绿（149 tests + 8 samples + Node 回归）
 - [ ] 新增语言/语法特性有失败用例（验证不支持的报错）与成功用例
 - [ ] 涉及 UI 输出时检查 `artifacts/sample/REPORT.md` 包体变化，保持主包 < 2MB
 - [ ] 涉及模板/CSS/事件时更新对应 docs（`supported-subset.md` / `configuration.md` / `csharp-subset.md`）
@@ -171,7 +182,8 @@ python tools/snapshot-to-cs/snapshot_to_csharp.py samples/awalens-mini/data/snap
 ## 9. 文档索引
 
 - [README.md](README.md) 快速开始与示例
-- [docs/configuration.md](docs/configuration.md) `awa2wx.json` / 样式与组件契约
+- [docs/configuration.md](docs/configuration.md) `awa2wx.json` / 样式与组件契约 / JSON Schema / 配置诊断与 `--strict`
+- [schema/awa2wx.schema.json](schema/awa2wx.schema.json) `awa2wx.json` JSON Schema（draft 2020-12）
 - [docs/import.md](docs/import.md) `awa2wx import` 导入已有 AwAUI 项目与差距报告
 - [docs/supported-subset.md](docs/supported-subset.md) `.awaui` 子集与 CSS 规则
 - [docs/csharp-subset.md](docs/csharp-subset.md) C# → JS 子集、差异、异步与 `Wx` 桥

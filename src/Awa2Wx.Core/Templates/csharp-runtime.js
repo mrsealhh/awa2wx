@@ -26,7 +26,8 @@
 
   function fmt(v, spec) {
     if (!spec) return str(v);
-    if (v instanceof CsDateTime || v instanceof CsTimeSpan || v instanceof CsStringBuilder) return v.ToString(spec);
+    if (v instanceof CsDateTime || v instanceof CsDateTimeOffset || v instanceof CsDateOnly || v instanceof CsTimeOnly
+        || v instanceof CsTimeSpan || v instanceof CsStringBuilder) return v.ToString(spec);
     if (typeof v === 'boolean' || typeof v === 'string' || v === null || v === undefined) return str(v);
     var n = Number(v);
     if (!isFinite(n)) return String(v);
@@ -34,6 +35,11 @@
     if (m) {
       var kind = m[1].toUpperCase();
       var digits = m[2] ? parseInt(m[2], 10) : 2;
+      if (kind === 'R') {
+        if (!isFinite(n)) return String(n);
+        var rs = String(n);
+        return rs.replace(/e([+-]?)(\d+)/i, function (_, sign, expDigits) { return 'E' + (sign || '+') + expDigits; });
+      }
       if (kind === 'N') {
         try {
           return n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -86,6 +92,8 @@
     if (Array.isArray(x) || typeof x === 'string') return x;
     if (x instanceof List) return x._a;
     if (x instanceof HashSet) return x._s;
+    if (x instanceof SortedSet) return x._a;
+    if (x instanceof SortedDictionary) return sdEntries(x);
     if (x instanceof Grouping) return x._a;
     if (x instanceof Dictionary) {
       var entries = [];
@@ -118,10 +126,69 @@
     return set(obj, key, fn(get(obj, key)));
   }
 
+  // Tuple values are JS arrays with non-enumerable Item1..ItemN / named aliases so JSON and
+  // toPlain keep the array shape while generated code can still read .Item1 aliases.
+  function tuple(items, names) {
+    var a = Array.isArray(items) ? items.slice() : [];
+    Object.defineProperty(a, '__csTuple', { value: true, enumerable: false, configurable: true });
+    for (var i = 0; i < a.length; i++) {
+      (function (idx) {
+        function alias(key) {
+          if (!key || key === 'length') return;
+          try {
+            Object.defineProperty(a, key, {
+              get: function () { return a[idx]; },
+              set: function (v) { a[idx] = v; },
+              enumerable: false,
+              configurable: true
+            });
+          } catch (_) { /* ignore non-configurable aliases */ }
+        }
+        alias('Item' + (idx + 1));
+        if (names && names[idx]) alias(String(names[idx]));
+      })(i);
+    }
+    return a;
+  }
+
+  function tupleEq(a, b) {
+    if (a === b) return true;
+    if (a === null || a === undefined || b === null || b === undefined) return false;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      var x = a[i];
+      var y = b[i];
+      if (Array.isArray(x) && Array.isArray(y) && x.__csTuple && y.__csTuple) {
+        if (!tupleEq(x, y)) return false;
+      } else if (x === y) {
+        continue;
+      } else if (typeof x === 'number' && typeof y === 'number' && x !== x && y !== y) {
+        continue; // double.NaN equals NaN through EqualityComparer<double>.Default
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function State(value) {
+    this.Value = value;
+  }
+  State.prototype.Peek = function () { return this.Value; };
+  State.prototype.Set = function (value) { this.Value = value; return value; };
+  State.prototype.Update = function (updater) { this.Value = updater(this.Value); return this.Value; };
+  State.prototype.ToString = function () { return str(this.Value); };
+
+  function batch(fn) {
+    return fn();
+  }
+
   function size(x) {
     if (x === null || x === undefined) return 0;
     if (x instanceof List) return x.Count;
     if (x instanceof HashSet) return x._s.size;
+    if (x instanceof SortedSet) return x._a.length;
+    if (x instanceof SortedDictionary) return x._m.size;
     if (x instanceof Grouping) return x._a.length;
     if (x instanceof Dictionary) return x.Count;
     if (typeof x.length === 'number') return x.length;
@@ -130,6 +197,70 @@
   }
 
   function idiv(a, b) { return Math.trunc(a / b); }
+
+  // Natural C#-like ordering used by SortedSet/SortedDictionary (numbers numeric, strings ordinal,
+  // date/time values chronological, bool false < true). Custom IComparer<T> is not supported.
+  function csCompare(a, b) {
+    if (a === b) return 0;
+    if (a === null || a === undefined) return -1;
+    if (b === null || b === undefined) return 1;
+    if (a instanceof CsDateTime && b instanceof CsDateTime) return a.CompareTo(b);
+    if (a instanceof CsTimeSpan && b instanceof CsTimeSpan) return a.CompareTo(b);
+    if (a instanceof CsDateTimeOffset && b instanceof CsDateTimeOffset) return a.CompareTo(b);
+    if (a instanceof CsDateOnly && b instanceof CsDateOnly) return a.CompareTo(b);
+    if (a instanceof CsTimeOnly && b instanceof CsTimeOnly) return a.CompareTo(b);
+    if (typeof a === 'number' && typeof b === 'number') return a < b ? -1 : (a > b ? 1 : 0);
+    if (typeof a === 'boolean' && typeof b === 'boolean') return a === b ? 0 : (a ? 1 : -1);
+    var sa = String(a), sb = String(b);
+    return sa < sb ? -1 : (sa > sb ? 1 : 0);
+  }
+  function isInfinity(v) {
+    return typeof v === 'number' && !isNaN(v) && (v === Infinity || v === -Infinity);
+  }
+
+  // ---- Range / Index helpers (C# 8 a[^1], a[1..3], a[..^1])
+  function seqLength(x) {
+    if (x === null || x === undefined) throw new TypeError('NullReferenceException: range/index receiver is null');
+    if (typeof x === 'string' || Array.isArray(x)) return x.length;
+    if (x instanceof List) return x._a.length;
+    if (x instanceof HashSet) return x._s.size;
+    if (x instanceof SortedSet) return x._a.length;
+    if (x instanceof Dictionary || x instanceof SortedDictionary) return x._m.size;
+    if (typeof x.length === 'number') return x.length;
+    return size(x);
+  }
+  function indexFromEnd(obj, fromEnd) {
+    var len = seqLength(obj);
+    var n = Number(fromEnd);
+    var idx = len - n;
+    if (!isFinite(n) || Math.floor(n) !== n || n < 0 || idx < 0 || idx >= len) {
+      throw new RangeError('ArgumentOutOfRangeException: Index was out of range.');
+    }
+    return idx;
+  }
+  function atIndex(obj, fromEnd) {
+    return get(obj, indexFromEnd(obj, fromEnd));
+  }
+  function throwIfNull(value, paramName) {
+    if (value === null || value === undefined) {
+      throw new Error("ArgumentNullException: Value cannot be null. (Parameter '" + (paramName || 'value') + "')");
+    }
+    return value;
+  }
+  function rangeSlice(obj, start, startFromEnd, end, endFromEnd) {
+    var len = seqLength(obj);
+    var s = startFromEnd ? len - Number(start) : Number(start);
+    var e;
+    if (end === undefined && !endFromEnd) e = len;
+    else e = endFromEnd ? len - Number(end) : Number(end);
+    if (!isFinite(s) || !isFinite(e) || Math.floor(s) !== s || Math.floor(e) !== e || s < 0 || e > len || s > e) {
+      throw new RangeError('ArgumentOutOfRangeException: Range is out of bounds.');
+    }
+    if (typeof obj === 'string') return obj.slice(s, e);
+    if (Array.isArray(obj)) return obj.slice(s, e);
+    if (obj instanceof List) return new List(obj._a.slice(s, e));
+    throw new TypeError('Range indexer is not supported for this receiver type.');
+  }
   function defaultValue(kind) {
     if (kind === 'number' || kind === 'int' || kind === 'long' || kind === 'double' || kind === 'float' || kind === 'decimal' || kind === 'short' || kind === 'byte') return 0;
     if (kind === 'boolean' || kind === 'bool') return false;
@@ -152,6 +283,32 @@
     return copy;
   }
 
+  function csValueKey(v) {
+    // Value types used as Dictionary/HashSet keys must compare by value, not by JS reference.
+    if (v instanceof CsDateTime) return "\u0000csdt:" + v._s + ":" + v._t;
+    if (v instanceof CsDateTimeOffset) return "\u0000csdto:" + v._utcS + ":" + v._utcT;
+    if (v instanceof CsDateOnly) return "\u0000csdo:" + v._y + ":" + v._m + ":" + v._d;
+    if (v instanceof CsTimeOnly) return "\u0000csto:" + v._ticks;
+    if (v instanceof CsTimeSpan) return "\u0000csts:" + v._ticks;
+    return v;
+  }
+  function csKeyNormalizer(comparer) {
+    if (!comparer || !comparer.__csIgnoreCase) return null;
+    return function (k) { return typeof k === 'string' ? k.toUpperCase() : csValueKey(k); };
+  }
+  function toComparerFn(cmp, def) {
+    if (!cmp) return def || csCompare;
+    if (typeof cmp === 'function') return cmp;
+    if (typeof cmp.Compare === 'function') return function (a, b) { return cmp.Compare(a, b); };
+    return def || csCompare;
+  }
+  function comparerEquals(cmp, a, b) {
+    if (!cmp) return a === b;
+    if (typeof cmp.Equals === 'function') return !!cmp.Equals(a, b);
+    if (typeof cmp.Compare === 'function') return cmp.Compare(a, b) === 0;
+    if (typeof cmp === 'function') return !!cmp(a, b);
+    return a === b;
+  }
   function List(items) {
     this._a = items ? items.slice() : [];
   }
@@ -179,6 +336,7 @@
     return removed;
   };
   List.prototype.ToArray = function () { return this._a.slice(); };
+  List.prototype.AsReadOnly = function () { return this._a; };
   List.prototype.Find = function (pred) {
     for (var i = 0; i < this._a.length; i++) if (pred(this._a[i])) return this._a[i];
     return null;
@@ -187,34 +345,83 @@
     for (var i = 0; i < this._a.length; i++) if (pred(this._a[i])) return i;
     return -1;
   };
-  List.prototype.Sort = function (cmp) {
-    if (cmp) this._a.sort(cmp);
-    else this._a.sort(function (a, b) { return a < b ? -1 : a > b ? 1 : 0; });
+  List.prototype.Sort = function (cmpOrIndex, countOrCmp, maybeCmp) {
+    if (typeof cmpOrIndex === 'number') {
+      var start = cmpOrIndex;
+      var count = typeof countOrCmp === 'number' ? countOrCmp : this._a.length - start;
+      var sub = this._a.slice(start, start + count).sort(toComparerFn(maybeCmp, csCompare));
+      for (var si = 0; si < sub.length; si++) this._a[start + si] = sub[si];
+      return;
+    }
+    this._a.sort(toComparerFn(cmpOrIndex, csCompare));
+  };
+  List.prototype.GetRange = function (index, count) {
+    index = Number(index);
+    count = Number(count);
+    if (index < 0 || count < 0 || index + count > this._a.length) throw new Error('ArgumentException: Index and count must refer to a valid range.');
+    return new List(this._a.slice(index, index + count));
   };
   List.prototype.Reverse = function () { this._a.reverse(); };
   List.prototype[Symbol.iterator] = function () { return this._a[Symbol.iterator](); };
 
-  function Dictionary(entries) {
+  function Dictionary(entries, comparer, source) {
     this._m = new Map();
+    this._cmp = comparer || null;
+    this._norm = csKeyNormalizer(this._cmp);
+    this._idx = new Map();
+    if (source !== undefined && source !== null) {
+      var self = this;
+      if (source instanceof Dictionary || source instanceof SortedDictionary) {
+        source._m.forEach(function (v, k) { self.Add(k, v); });
+      } else {
+        var srcArr = toArray(source);
+        for (var si = 0; si < srcArr.length; si++) {
+          var se = srcArr[si];
+          if (Array.isArray(se) && se.length >= 2) self.Add(se[0], se[1]);
+          else if (se && typeof se === 'object' && Object.prototype.hasOwnProperty.call(se, 'Key')) self.Add(se.Key, se.Value);
+          else throw new TypeError('ArgumentException: unsupported Dictionary source entry.');
+        }
+      }
+    }
     if (entries) {
-      for (var i = 0; i < entries.length; i++) this._m.set(entries[i][0], entries[i][1]);
+      for (var i = 0; i < entries.length; i++) this.SetItem(entries[i][0], entries[i][1]);
     }
   }
   Object.defineProperty(Dictionary.prototype, 'Count', { get: function () { return this._m.size; } });
   Object.defineProperty(Dictionary.prototype, 'Keys', { get: function () { return new List(Array.from(this._m.keys())); } });
   Object.defineProperty(Dictionary.prototype, 'Values', { get: function () { return new List(Array.from(this._m.values())); } });
+  Dictionary.prototype._keyOf = function (k) {
+    return this._norm ? this._norm(k) : csValueKey(k);
+  };
+  Dictionary.prototype._hasKey = function (k) {
+    return this._idx.has(this._keyOf(k));
+  };
+  Dictionary.prototype._realKey = function (k) {
+    return this._idx.get(this._keyOf(k));
+  };
   Dictionary.prototype.Add = function (k, v) {
-    if (this._m.has(k)) throw new Error('An item with the same key has already been added: ' + k);
+    if (this._hasKey(k)) throw new Error('An item with the same key has already been added: ' + k);
+    this.SetItem(k, v);
+  };
+  Dictionary.prototype.SetItem = function (k, v) {
+    var nk = this._keyOf(k);
+    if (this._idx.has(nk)) { this._m.set(this._idx.get(nk), v); return; }
     this._m.set(k, v);
+    this._idx.set(nk, k);
   };
-  Dictionary.prototype.SetItem = function (k, v) { this._m.set(k, v); };
   Dictionary.prototype.GetItem = function (k) {
-    if (!this._m.has(k)) throw new Error('Key not found: ' + k);
-    return this._m.get(k);
+    if (!this._hasKey(k)) throw new Error('Key not found: ' + k);
+    return this._m.get(this._realKey(k));
   };
-  Dictionary.prototype.ContainsKey = function (k) { return this._m.has(k); };
-  Dictionary.prototype.Remove = function (k) { return this._m.delete(k); };
-  Dictionary.prototype.Clear = function () { this._m.clear(); };
+  Dictionary.prototype.ContainsKey = function (k) { return this._hasKey(k); };
+  Dictionary.prototype.Remove = function (k) {
+    var nk = this._keyOf(k);
+    if (!this._idx.has(nk)) return false;
+    var orig = this._idx.get(nk);
+    this._idx.delete(nk);
+    return this._m.delete(orig);
+  };
+  Dictionary.prototype.Clear = function () { this._m.clear(); this._idx.clear(); };
   Dictionary.prototype[Symbol.iterator] = function () {
     var entries = [];
     this._m.forEach(function (v, k) { entries.push({ Key: k, Value: v }); });
@@ -226,23 +433,41 @@
     if (Array.isArray(x)) return x;
     if (x instanceof List) return x._a;
     if (x instanceof HashSet) return Array.from(x._s);
+    if (x instanceof SortedSet) return x._a.slice();
+    if (x instanceof SortedDictionary) return sdEntries(x);
     if (x instanceof Grouping) return x._a;
     if (typeof x === 'string') return x.split('');
     if (typeof x[Symbol.iterator] === 'function') return Array.from(x);
     return [];
   }
 
+  function sortWithCriteria(a, criteria) {
+    a.sort(function (x, y) {
+      for (var i = 0; i < criteria.length; i++) {
+        var c = criteria[i];
+        var kx = c.keyFn(x), ky = c.keyFn(y);
+        var r = c.cmp ? comparerCompare(c.cmp, kx, ky) : csCompare(kx, ky);
+        if (r !== 0) return c.desc ? -r : r;
+      }
+      return 0;
+    });
+    try { Object.defineProperty(a, '__sortCriteria', { value: criteria, enumerable: false, configurable: true }); } catch (_) { /* ignore */ }
+    return a;
+  }
+  function comparerCompare(cmp, a, b) {
+    if (!cmp) return csCompare(a, b);
+    if (typeof cmp === 'function') return cmp(a, b);
+    if (typeof cmp.Compare === 'function') return cmp.Compare(a, b);
+    return csCompare(a, b);
+  }
+
   var linq = {
     where: function (src, pred) { return toArray(src).filter(function (v, i) { return pred(v, i); }); },
     select: function (src, fn) { return toArray(src).map(function (v, i) { return fn(v, i); }); },
-    orderBy: function (src, keyFn, asc) {
-      var a = toArray(src).slice();
-      a.sort(function (x, y) {
-        var kx = keyFn(x), ky = keyFn(y);
-        var r = kx < ky ? -1 : kx > ky ? 1 : 0;
-        return asc === false ? -r : r;
-      });
-      return a;
+    orderBy: function (src, keyFn, comparer, ascending) {
+      if (arguments.length === 3 && typeof comparer === 'boolean') { ascending = comparer; comparer = undefined; }
+      var criteria = [{ keyFn: keyFn || function (x) { return x; }, cmp: comparer, desc: ascending === false }];
+      return sortWithCriteria(toArray(src).slice(), criteria);
     },
     count: function (src, pred) {
       var a = toArray(src);
@@ -308,10 +533,38 @@
     },
     toList: function (src) { return new List(toArray(src)); },
     toArray: function (src) { return toArray(src).slice(); },
-    distinct: function (src) {
+    distinct: function (src, comparer) {
       var a = toArray(src), out = [];
-      for (var i = 0; i < a.length; i++) if (out.indexOf(a[i]) < 0) out.push(a[i]);
+      if (!comparer) {
+        for (var i = 0; i < a.length; i++) if (out.indexOf(a[i]) < 0) out.push(a[i]);
+        return out;
+      }
+      for (var j = 0; j < a.length; j++) {
+        var seen = false;
+        for (var k = 0; k < out.length; k++) if (comparerEquals(comparer, out[k], a[j])) { seen = true; break; }
+        if (!seen) out.push(a[j]);
+      }
       return out;
+    },
+    range: function (start, count) {
+      count = Number(count);
+      if (!isFinite(count) || Math.floor(count) !== count || count < 0) throw new RangeError('ArgumentOutOfRangeException: count');
+      var out = [];
+      for (var i = 0; i < count; i++) out.push(Number(start) + i);
+      return out;
+    },
+    repeat: function (element, count) {
+      count = Number(count);
+      if (!isFinite(count) || Math.floor(count) !== count || count < 0) throw new RangeError('ArgumentOutOfRangeException: count');
+      var out = [];
+      for (var i = 0; i < count; i++) out.push(element);
+      return out;
+    },
+    thenBy: function (src, keyFn, comparer, ascending) {
+      if (arguments.length === 3 && typeof comparer === 'boolean') { ascending = comparer; comparer = undefined; }
+      var prev = src && src.__sortCriteria ? src.__sortCriteria : [];
+      var criteria = prev.concat([{ keyFn: keyFn || function (x) { return x; }, cmp: comparer, desc: ascending === false }]);
+      return sortWithCriteria(toArray(src).slice(), criteria);
     }
   };
 
@@ -358,17 +611,45 @@
   CsString.prototype.ToLowerInvariant = CsString.prototype.ToLower;
   CsString.prototype.ToUpper = function () { return this.value.toUpperCase(); };
   CsString.prototype.ToUpperInvariant = CsString.prototype.ToUpper;
+  function trimCharsArg(ch) {
+    var out = [];
+    function add(x) {
+      if (Array.isArray(x)) { for (var i = 0; i < x.length; i++) add(x[i]); }
+      else if (x !== undefined && x !== null) {
+        var s = String(x);
+        for (var j = 0; j < s.length; j++) out.push(s.charAt(j));
+      }
+    }
+    add(ch);
+    return out;
+  }
+  function trimArgsText(argsObj) {
+    if (argsObj.length === 0) return null;
+    return trimCharsArg(argsObj.length === 1 ? argsObj[0] : Array.prototype.slice.call(argsObj));
+  }
   CsString.prototype.Trim = function (ch) {
-    if (ch === undefined || ch === null) return this.value.trim();
-    var c = String(ch);
+    var chars = trimArgsText(arguments);
+    if (chars === null) return this.value.trim();
     var s = this.value;
     var a = 0, b = s.length;
-    while (a < b && c.indexOf(s.charAt(a)) >= 0) a++;
-    while (b > a && c.indexOf(s.charAt(b - 1)) >= 0) b--;
+    while (a < b && chars.indexOf(s.charAt(a)) >= 0) a++;
+    while (b > a && chars.indexOf(s.charAt(b - 1)) >= 0) b--;
     return s.slice(a, b);
   };
-  CsString.prototype.TrimStart = function () { return this.value.replace(/^\s+/, ''); };
-  CsString.prototype.TrimEnd = function () { return this.value.replace(/\s+$/, ''); };
+  CsString.prototype.TrimStart = function (ch) {
+    var chars = trimArgsText(arguments);
+    if (chars === null) return this.value.replace(/^\s+/, '');
+    var s = this.value, a = 0;
+    while (a < s.length && chars.indexOf(s.charAt(a)) >= 0) a++;
+    return s.slice(a);
+  };
+  CsString.prototype.TrimEnd = function (ch) {
+    var chars = trimArgsText(arguments);
+    if (chars === null) return this.value.replace(/\s+$/, '');
+    var s = this.value, b = s.length;
+    while (b > 0 && chars.indexOf(s.charAt(b - 1)) >= 0) b--;
+    return s.slice(0, b);
+  };
   CsString.prototype.Contains = function (x, cmp) {
     return isIgnoreCase(cmp)
       ? this.value.toLowerCase().indexOf(String(x).toLowerCase()) >= 0
@@ -428,6 +709,76 @@
   CsString.prototype.valueOf = function () { return this.value; };
   CsString.prototype.toString = function () { return this.value; };
 
+  function compareStrings(a, b, cmp) {
+    if (a === null || a === undefined) return (b === null || b === undefined) ? 0 : -1;
+    if (b === null || b === undefined) return 1;
+    a = String(a);
+    b = String(b);
+    var ignore;
+    if (typeof cmp === 'boolean') ignore = cmp;
+    else if (typeof cmp === 'number') ignore = (cmp === 1 || cmp === 3 || cmp === 5);
+    else ignore = false;
+    if (ignore) { a = a.toUpperCase(); b = b.toUpperCase(); }
+    return a < b ? -1 : (a > b ? 1 : 0);
+  }
+  function makeCsStringComparer(name, ignoreCase) {
+    return {
+      __csComparer: true,
+      __csIgnoreCase: !!ignoreCase,
+      Name: name,
+      Compare: function (a, b) { return compareStrings(a, b, ignoreCase ? 5 : 4); },
+      Equals: function (a, b) { return compareStrings(a, b, ignoreCase ? 5 : 4) === 0; }
+    };
+  }
+  var StringComparerApi = {
+    Ordinal: makeCsStringComparer('Ordinal', false),
+    OrdinalIgnoreCase: makeCsStringComparer('OrdinalIgnoreCase', true),
+    InvariantCulture: makeCsStringComparer('InvariantCulture', false),
+    InvariantCultureIgnoreCase: makeCsStringComparer('InvariantCultureIgnoreCase', true),
+    CurrentCulture: makeCsStringComparer('CurrentCulture', false),
+    CurrentCultureIgnoreCase: makeCsStringComparer('CurrentCultureIgnoreCase', true)
+  };
+
+  var RE_DIGIT = (function () { try { return /^\p{Nd}$/u; } catch (_) { return /^[0-9]$/; } })();
+  var RE_LETTER = (function () { try { return /^\p{L}$/u; } catch (_) { return /^[A-Za-z]$/; } })();
+  var RE_LETTER_OR_DIGIT = (function () { try { return /^[\p{L}\p{Nd}]$/u; } catch (_) { return /^[A-Za-z0-9]$/; } })();
+  var RE_WHITESPACE = /^[\t\n\v\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]$/;
+  function charOf(c) { return typeof c === 'string' ? c : String(c); }
+  function charMatch(c, re) { var s = charOf(c); return s.length === 1 && re.test(s); }
+  var CharApi = {
+    IsAsciiDigit: function (c) { var s = charOf(c); return s.length === 1 && s >= '0' && s <= '9'; },
+    IsAsciiLetter: function (c) { var s = charOf(c); return s.length === 1 && ((s >= 'A' && s <= 'Z') || (s >= 'a' && s <= 'z')); },
+    IsAsciiLetterOrDigit: function (c) { return CharApi.IsAsciiLetter(c) || CharApi.IsAsciiDigit(c); },
+    IsAsciiHexDigit: function (c) { var s = charOf(c); return s.length === 1 && /^[0-9A-Fa-f]$/.test(s); },
+    IsDigit: function (c) { return charMatch(c, RE_DIGIT); },
+    IsLetter: function (c) { return charMatch(c, RE_LETTER); },
+    IsLetterOrDigit: function (c) { return charMatch(c, RE_LETTER_OR_DIGIT); },
+    IsWhiteSpace: function (c) { return charMatch(c, RE_WHITESPACE); },
+    IsUpper: function (c) { var s = charOf(c); return s.length === 1 && s === s.toUpperCase() && s !== s.toLowerCase(); },
+    IsLower: function (c) { var s = charOf(c); return s.length === 1 && s === s.toLowerCase() && s !== s.toUpperCase(); },
+    IsControl: function (c) { var code = charOf(c).charCodeAt(0); return charOf(c).length === 1 && (code <= 0x1F || (code >= 0x7F && code <= 0x9F)); },
+    IsPunctuation: function (c) { return charMatch(c, /^[.,;:!?\-'"()\[\]{}<>\/\\@#$%^&*_+=|~`]$/); },
+    IsSymbol: function (c) { return charMatch(c, /^[+$^`|~<>=]$/); },
+    IsNumber: function (c) { return charMatch(c, RE_DIGIT); },
+    IsSeparator: function (c) { return charMatch(c, /^[\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]$/); },
+    ToLowerInvariant: function (c) { return charOf(c).toLowerCase(); },
+    ToUpperInvariant: function (c) { return charOf(c).toUpperCase(); },
+    ToLower: function (c) { return charOf(c).toLowerCase(); },
+    ToUpper: function (c) { return charOf(c).toUpperCase(); }
+  };
+
+  var UriApi = {
+    EscapeDataString: function (s) {
+      return encodeURIComponent(str(s)).replace(/[!'()*]/g, function (ch) {
+        return '%' + ch.charCodeAt(0).toString(16).toUpperCase();
+      });
+    },
+    UnescapeDataString: function (s) {
+      s = str(s);
+      try { return decodeURIComponent(s); } catch (_) { return s; }
+    }
+  };
+
   var StringApi = {
     IsNullOrEmpty: function (v) { return v === null || v === undefined || v === ''; },
     IsNullOrWhiteSpace: function (v) { return v === null || v === undefined || String(v).trim() === ''; },
@@ -436,7 +787,14 @@
       var arr = rest.length === 1 ? toArray(rest[0]) : rest;
       return arr.map(str).join(str(sep));
     },
-    Concat: function () { return cat.apply(null, arguments); }
+    Concat: function () { return cat.apply(null, arguments); },
+    Compare: function (a, b, cmp) { return compareStrings(a, b, cmp === undefined ? 4 : cmp); },
+    CompareOrdinal: function (a, b) { return compareStrings(a, b, 4); },
+    Equals: function (a, b, cmp) {
+      if (a === null || a === undefined) return b === null || b === undefined;
+      if (b === null || b === undefined) return false;
+      return compareStrings(a, b, cmp === undefined ? 4 : cmp) === 0;
+    }
   };
 
   function parseIntSafe(v) {
@@ -587,7 +945,236 @@
         }
         resolve('');
       });
+    },
+    NotifyForeground: function (title, content) {
+      return new Promise(function (resolve) {
+        var t = str(title);
+        var c = str(content);
+        var message = c ? t + ' · ' + c : t;
+        if (hasWx() && typeof wx.showToast === 'function') {
+          wx.showToast({ title: message, icon: 'none', duration: 2000, complete: function () { resolve(true); } });
+        } else {
+          resolve(true);
+        }
+        try {
+          if (hasWx() && typeof wx.vibrateShort === 'function') wx.vibrateShort({});
+        } catch (_) { /* vibration is best-effort */ }
+      });
+    },
+    RequestSubscribeMessage: function (templateId) {
+      return new Promise(function (resolve) {
+        var id = str(templateId).trim();
+        if (!id) { resolve(false); return; }
+        if (hasWx() && typeof wx.requestSubscribeMessage === 'function') {
+          wx.requestSubscribeMessage({
+            tmplIds: [id],
+            success: function (res) { resolve(!!(res && res[id] === 'accept')); },
+            fail: function () { resolve(false); },
+            complete: function () { /* success/fail already settled */ }
+          });
+          return;
+        }
+        resolve(false);
+      });
+    },
+    ChooseTextFile: function (extensionsCsv) {
+      return new Promise(function (resolve) {
+        var exts = str(extensionsCsv).split(',').map(function (s) { return s.trim().replace(/^\./, ''); }).filter(function (s) { return s.length > 0; });
+        if (hasWx() && typeof wx.chooseMessageFile === 'function') {
+          var opts = { count: 1, type: 'file' };
+          if (exts.length > 0) opts.extension = exts;
+          opts.success = function (res) {
+            var file = res && res.tempFiles && res.tempFiles[0];
+            if (!file) { resolve(''); return; }
+            var path = file.path || file.tempFilePath || '';
+            if (!path || !hasWx() || typeof wx.getFileSystemManager !== 'function') { resolve(''); return; }
+            try {
+              wx.getFileSystemManager().readFile({
+                filePath: path,
+                encoding: 'utf8',
+                success: function (r) { resolve(typeof r.data === 'string' ? r.data : ''); },
+                fail: function () { resolve(''); }
+              });
+            } catch (_) { resolve(''); }
+          };
+          opts.fail = function () { resolve(''); };
+          try { wx.chooseMessageFile(opts); } catch (_) { resolve(''); }
+          return;
+        }
+        if (typeof document !== 'undefined' && typeof FileReader !== 'undefined') {
+          try {
+            var input = document.createElement('input');
+            input.type = 'file';
+            if (exts.length > 0) input.accept = exts.map(function (e) { return '.' + e; }).join(',');
+            input.style.display = 'none';
+            input.onchange = function () {
+              var f = input.files && input.files[0];
+              if (!f) { resolve(''); return; }
+              var reader = new FileReader();
+              reader.onload = function () { resolve(typeof reader.result === 'string' ? reader.result : ''); };
+              reader.onerror = function () { resolve(''); };
+              reader.readAsText(f);
+            };
+            document.body.appendChild(input);
+            input.click();
+            return;
+          } catch (_) { resolve(''); return; }
+        }
+        resolve('');
+      });
+    },
+    ExportCardPng: function (title, subtitle, body, fileName, saveToAlbum) {
+      return new Promise(function (resolve) {
+        var t = str(title) || '猪事办 PigDesk';
+        var sub = str(subtitle);
+        var text = str(body);
+        var name = str(fileName) || 'pigdesk-card.png';
+        if (!/\.png$/i.test(name)) name += '.png';
+        var lines = wrapCardText(text, 24);
+        var width = 720;
+        var height = Math.max(480, 180 + lines.length * 38 + 170);
+        var draw = function (ctx) { drawCard(ctx, width, height, t, sub, lines); };
+        var fallback = function () { resolve(cardSvgDataUrl(width, height, t, sub, lines)); };
+        if (hasWx() && typeof wx.createOffscreenCanvas === 'function' && typeof wx.canvasToTempFilePath === 'function') {
+          try {
+            var canvas = wx.createOffscreenCanvas({ type: '2d', width: width, height: height });
+            var ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+            if (!ctx) { fallback(); return; }
+            draw(ctx);
+            wx.canvasToTempFilePath({
+              canvas: canvas,
+              x: 0, y: 0, width: width, height: height,
+              destWidth: width, destHeight: height,
+              fileType: 'png',
+              success: function (res) {
+                var path = res && res.tempFilePath ? String(res.tempFilePath) : '';
+                if (!path) { fallback(); return; }
+                if (saveToAlbum && typeof wx.saveImageToPhotosAlbum === 'function') {
+                  wx.saveImageToPhotosAlbum({
+                    filePath: path,
+                    success: function () { resolve(path); },
+                    fail: function () { resolve(path); }
+                  });
+                } else {
+                  resolve(path);
+                }
+              },
+              fail: function () { fallback(); }
+            });
+            return;
+          } catch (_) { fallback(); return; }
+        }
+        if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+          try {
+            var el = document.createElement('canvas');
+            el.width = width; el.height = height;
+            var c2 = el.getContext && el.getContext('2d');
+            if (!c2) { fallback(); return; }
+            draw(c2);
+            var url = el.toDataURL('image/png');
+            if (saveToAlbum) {
+              try {
+                var a = document.createElement('a');
+                a.href = url; a.download = name;
+                document.body.appendChild(a); a.click(); a.remove();
+              } catch (_) { /* download is best-effort */ }
+            }
+            resolve(url);
+            return;
+          } catch (_) { fallback(); return; }
+        }
+        fallback();
+      });
     }
+  };
+
+  function wrapCardText(text, maxChars) {
+    var out = [];
+    var raw = String(text === undefined || text === null ? '' : text).replace(/\r\n?/g, '\n');
+    var paras = raw.split('\n');
+    for (var p = 0; p < paras.length; p++) {
+      var line = paras[p];
+      if (line.length === 0) { out.push(''); continue; }
+      var i = 0;
+      while (i < line.length) {
+        out.push(line.slice(i, i + maxChars));
+        i += maxChars;
+      }
+    }
+    while (out.length > 0 && out[out.length - 1] === '') out.pop();
+    if (out.length === 0) out.push('');
+    return out;
+  }
+
+  function drawCard(ctx, width, height, title, subtitle, lines) {
+    ctx.fillStyle = '#fffbf1';
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = '#e0cfa8';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(10, 10, width - 20, height - 20);
+    ctx.fillStyle = '#203559';
+    ctx.font = 'bold 42px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(title, width / 2, 92);
+    ctx.fillStyle = '#6e624c';
+    ctx.font = '22px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    if (subtitle) ctx.fillText(subtitle, width / 2, 136);
+    ctx.strokeStyle = '#d9caab';
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.moveTo(52, 168);
+    ctx.lineTo(width - 52, 168);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#202e48';
+    ctx.textAlign = 'left';
+    ctx.font = '28px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    var y = 220;
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i]) ctx.fillText(lines[i], 60, y);
+      y += 38;
+    }
+    ctx.fillStyle = '#b4352a';
+    ctx.font = 'bold 22px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('猪事办 PigDesk', width - 60, height - 56);
+    ctx.strokeStyle = '#b4352a';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(width - 120, height - 130, 42, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#b4352a';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 20px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    ctx.fillText('准予', width - 120, height - 134);
+    ctx.fillText('归档', width - 120, height - 110);
+  }
+
+  function escapeXml(value) {
+    return String(value === undefined || value === null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  }
+
+  function cardSvgDataUrl(width, height, title, subtitle, lines) {
+    var out = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '">';
+    out += '<rect width="100%" height="100%" fill="#fffbf1"/><rect x="10" y="10" width="' + (width - 20) + '" height="' + (height - 20) + '" fill="none" stroke="#e0cfa8" stroke-width="4"/>';
+    out += '<text x="' + (width / 2) + '" y="92" text-anchor="middle" font-size="42" font-weight="bold" fill="#203559">' + escapeXml(title) + '</text>';
+    if (subtitle) out += '<text x="' + (width / 2) + '" y="136" text-anchor="middle" font-size="22" fill="#6e624c">' + escapeXml(subtitle) + '</text>';
+    out += '<line x1="52" y1="168" x2="' + (width - 52) + '" y2="168" stroke="#d9caab" stroke-width="2" stroke-dasharray="8 8"/>';
+    var y = 220;
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i]) out += '<text x="60" y="' + y + '" font-size="28" fill="#202e48">' + escapeXml(lines[i]) + '</text>';
+      y += 38;
+    }
+    out += '<text x="' + (width - 60) + '" y="' + (height - 56) + '" text-anchor="end" font-size="22" font-weight="bold" fill="#b4352a">猪事办 PigDesk</text></svg>';
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out);
+  }
+
+  var platformApi = {
+    NotifyBackground: function () { return Promise.resolve(false); },
+    SetFloatingPet: function () { return false; },
+    SetTray: function () { return false; }
   };
 
   function toPlain(v, stack) {
@@ -601,8 +1188,16 @@
     try {
       if (v instanceof List) {
         out = v._a.map(function (x) { return toPlain(x, stack); });
+      } else if (v instanceof State) {
+        out = toPlain(v.Value, stack);
       } else if (v instanceof HashSet) {
         out = Array.from(v._s).map(function (x) { return toPlain(x, stack); });
+      } else if (v instanceof SortedSet) {
+        out = v._a.map(function (x) { return toPlain(x, stack); });
+      } else if (v instanceof SortedDictionary) {
+        out = {};
+        var sdKeys = sdSortedKeys(v);
+        for (var sdi = 0; sdi < sdKeys.length; sdi++) out[String(sdKeys[sdi])] = toPlain(v._m.get(sdKeys[sdi]), stack);
       } else if (v instanceof Grouping) {
         out = v._a.map(function (x) { return toPlain(x, stack); });
       } else if (typeof CsJsonElement === 'function' && v instanceof CsJsonElement) {
@@ -614,6 +1209,12 @@
         out = v.map(function (x) { return toPlain(x, stack); });
       } else if (v instanceof CsDateTime) {
         out = v.ToString('o');
+      } else if (v instanceof CsDateTimeOffset) {
+        out = dtoIsoString(v);
+      } else if (v instanceof CsDateOnly) {
+        out = dateOnlyIso(v);
+      } else if (v instanceof CsTimeOnly) {
+        out = timeOnlyJsonString(v);
       } else if (v instanceof CsTimeSpan || v instanceof CsStringBuilder || v instanceof CsRegex) {
         out = v.ToString();
       } else if (v instanceof CsMatch) {
@@ -869,21 +1470,56 @@
   // Builds a WeChat Component({...}) configuration for a transpiled C# component class.
   // Public settable members become mini-program properties (lowerCamelCase keys) mapped onto
   // the C# instance; public methods become event handlers; lifetimes map to AwAUI hooks.
-  function createComponent(component, options) {
-    var cls = component.constructor;
+  // `source` is either a factory `() => new CSharpClass()` (one isolated C# instance per
+  // WeChat component instance) or a component object (legacy shared-instance mode).
+  function createComponent(source, options) {
+    var isFactory = typeof source === 'function';
+    var seed = isFactory ? source() : source;
+    var cls = seed && seed.constructor;
     var propList = (cls && cls.__props) || [];
     var methods = (cls && cls.__methods) || {};
     var bindings = (cls && cls.__bindings) || {};
-    var hostInstance = null;
+    var sharedState = null;
+    var anonState = null;
+    var hostStates = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+    var hostStateList = [];
 
-    component.triggerEvent = function (name, detail) {
-      if (hostInstance && typeof hostInstance.triggerEvent === 'function') {
-        return hostInstance.triggerEvent(name, detail);
+    function createState(host) {
+      var comp = isFactory ? source() : seed;
+      var st = { host: host || null, component: comp, awaMounted: false };
+      comp.triggerEvent = function (name, detail) {
+        var target = st.host;
+        if (target && typeof target.triggerEvent === 'function') {
+          return target.triggerEvent(name, detail);
+        }
+        return undefined;
+      };
+      return st;
+    }
+
+    if (!isFactory) sharedState = createState(null);
+
+    function stateFor(host) {
+      if (!isFactory) {
+        if (host) sharedState.host = host;
+        return sharedState;
       }
-      return undefined;
-    };
-    function setHost(host) {
-      if (host) hostInstance = host;
+      if (!host || typeof host !== 'object') {
+        if (!anonState) anonState = createState(null);
+        return anonState;
+      }
+      var found = hostStates ? hostStates.get(host) : null;
+      if (!found) {
+        for (var i = 0; i < hostStateList.length; i++) {
+          if (hostStateList[i].host === host) { found = hostStateList[i]; break; }
+        }
+      }
+      if (!found) {
+        found = createState(host);
+        if (hostStates) hostStates.set(host, found);
+        else hostStateList.push(found);
+      }
+      return found;
     }
 
     var config = {};
@@ -895,50 +1531,56 @@
         value: undefined,
         observer: function (newVal) {
           if (newVal !== undefined && newVal !== null) {
-            component[prop.name] = adaptPropValue(newVal, prop.type);
-            var host = this && typeof this.setData === 'function' ? this : hostInstance;
-            if (host) syncPage(host, component);
+            var host = this && typeof this.setData === 'function' ? this : null;
+            var st = stateFor(host || this);
+            st.component[prop.name] = adaptPropValue(newVal, prop.type);
+            var target = host || (isFactory ? null : st.host);
+            if (target) syncPage(target, st.component);
           }
         }
       };
     });
-    config.data = toViewData(component);
+    config.data = toViewData(seed);
 
     function resolveHost(candidate) {
       if (candidate && typeof candidate.setData === 'function') return candidate;
-      return hostInstance || candidate;
+      if (!isFactory) return sharedState.host || candidate;
+      return candidate;
     }
 
-    function makeHandler(name, params) {
+    function makeHandler(name) {
       return function (e) {
         var host = resolveHost(this);
-        setHost(host);
-        var fn = component[name];
+        var st = stateFor(host);
+        if (host) st.host = host;
+        var comp = st.component;
+        var fn = comp[name];
         if (typeof fn !== 'function') return undefined;
+        var params = methods[name] !== undefined ? methods[name] : bindings[name];
         var args = adaptEventArgs(e, params || []);
-        return invokeComponent(host, component, fn, args);
+        return invokeComponent(host, comp, fn, args);
       };
     }
 
     config.methods = {};
     Object.keys(methods).forEach(function (name) {
       if (isComponentLifecycle(name)) return;
-      config.methods[name] = makeHandler(name, methods[name]);
+      config.methods[name] = makeHandler(name);
     });
     Object.keys(bindings).forEach(function (name) {
       if (isComponentLifecycle(name)) return;
-      config.methods[name] = makeHandler(name, bindings[name]);
+      config.methods[name] = makeHandler(name);
     });
     config.methods.__event = function (e) {
       var host = resolveHost(this);
-      setHost(host);
-      return dispatchDatasetEvent(host, component, methods, bindings, e);
+      var st = stateFor(host);
+      if (host) st.host = host;
+      return dispatchDatasetEvent(host, st.component, methods, bindings, e);
     };
 
-    var awaMounted = false;
-
-    function applyInitialProps(host) {
+    function applyInitialProps(host, st) {
       if (!host || !host.properties || typeof host.properties !== 'object') return;
+      var comp = st.component;
       var props = host.properties;
       propList.forEach(function (prop) {
         var key = lowerFirst(prop.name);
@@ -946,50 +1588,58 @@
         if (Object.prototype.hasOwnProperty.call(props, key)) value = props[key];
         else if (Object.prototype.hasOwnProperty.call(props, prop.name)) value = props[prop.name];
         if (value !== undefined && value !== null) {
-          component[prop.name] = adaptPropValue(value, prop.type);
+          comp[prop.name] = adaptPropValue(value, prop.type);
         }
       });
     }
 
     config.lifetimes = {};
     config.lifetimes.attached = function () {
-      setHost(this);
-      component.__sync = function () { syncPage(hostInstance, component); };
-      applyInitialProps(this);
+      var host = this;
+      var st = stateFor(host);
+      st.host = host;
+      var comp = st.component;
+      comp.__sync = function () { syncPage(host, comp); };
+      applyInitialProps(host, st);
       var results = [];
-      var load = findLifecycle(component, 'OnLoad', 'onLoad');
-      if (load) results.push(invokeComponent(this, component, load, [{}]));
-      var show = findLifecycle(component, 'OnShow', 'onShow');
-      if (show) results.push(invokeComponent(this, component, show, [{}]));
+      var load = findLifecycle(comp, 'OnLoad', 'onLoad');
+      if (load) results.push(invokeComponent(host, comp, load, [{}]));
+      var show = findLifecycle(comp, 'OnShow', 'onShow');
+      if (show) results.push(invokeComponent(host, comp, show, [{}]));
       if (results.length === 0) {
-        syncPage(this, component);
+        syncPage(host, comp);
         return undefined;
       }
       return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));
     };
     config.lifetimes.ready = function () {
-      setHost(this);
+      var host = this;
+      var st = stateFor(host);
+      st.host = host;
+      var comp = st.component;
       var results = [];
-      if (!awaMounted && typeof component.OnMount === 'function') {
-        awaMounted = true;
-        results.push(invokeComponent(this, component, component.OnMount, []));
+      if (!st.awaMounted && typeof comp.OnMount === 'function') {
+        st.awaMounted = true;
+        results.push(invokeComponent(host, comp, comp.OnMount, []));
       }
-      var ready = findLifecycle(component, 'OnReady', 'onReady');
-      if (ready) results.push(invokeComponent(this, component, ready, []));
+      var ready = findLifecycle(comp, 'OnReady', 'onReady');
+      if (ready) results.push(invokeComponent(host, comp, ready, []));
       if (results.length === 0) {
-        syncPage(this, component);
+        syncPage(host, comp);
         return undefined;
       }
       return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));
     };
     config.lifetimes.detached = function () {
-      setHost(this);
+      var host = this;
+      var st = stateFor(host);
+      var comp = st.component;
       var results = [];
-      var unload = findLifecycle(component, 'OnUnload', 'onUnload');
-      if (unload) results.push(invokeComponent(this, component, unload, []));
-      if (typeof component.OnUnmount === 'function') results.push(invokeComponent(this, component, component.OnUnmount, []));
+      var unload = findLifecycle(comp, 'OnUnload', 'onUnload');
+      if (unload) results.push(invokeComponent(host, comp, unload, []));
+      if (typeof comp.OnUnmount === 'function') results.push(invokeComponent(host, comp, comp.OnUnmount, []));
       if (results.length === 0) {
-        syncPage(this, component);
+        syncPage(host, comp);
         return undefined;
       }
       return results.length === 1 ? results[0] : Promise.all(results.map(function (r) { return Promise.resolve(r); }));
@@ -1190,7 +1840,12 @@
     return tsFromTicks(secOfDay * TICKS_PER_SECOND + this._t);
   });
   dtGetter('Ticks', function () {
-    return (this._s + EPOCH_OFFSET_SECONDS) * TICKS_PER_SECOND + this._t;
+    // At modern dates Ticks (~6.4e17) exceeds 2^53, so the exact value cannot be represented.
+    // Floor the sub-second part to a 128-tick grid (still inside the same second, so it never
+    // crosses a second/day boundary) instead of letting IEEE rounding push 23:59:59.9999999
+    // up to next-day 00:00, which would break tick-based range endpoints.
+    var base = (this._s + EPOCH_OFFSET_SECONDS) * TICKS_PER_SECOND;
+    return base + Math.floor(this._t / 128) * 128;
   });
   dtGetter('Kind', function () { return this._kind; });
 
@@ -1236,7 +1891,16 @@
 
   function fracTicksString(dt) { return padInt(dt._t, 7); }
 
-  function formatDateCustom(dt, fmt) {
+  function formatOffsetMinutes(offsetMinutes, tokenCount) {
+    var sign = offsetMinutes < 0 ? '-' : '+';
+    var abs = Math.abs(Math.trunc(offsetMinutes));
+    var oh = Math.floor(abs / 60), om = abs % 60;
+    if (tokenCount <= 1) return sign + String(oh);
+    if (tokenCount === 2) return sign + padInt(oh, 2);
+    return sign + padInt(oh, 2) + ':' + padInt(om, 2);
+  }
+
+  function formatDateCustom(dt, fmt, offsetMinutes) {
     var p = dtParts(dt);
     var out = '';
     var i = 0;
@@ -1297,9 +1961,16 @@
           out += n >= 2 ? ampm : ampm.charAt(0);
           break;
         case 'K':
+          if (offsetMinutes !== undefined) {
+            out += offsetMinutes === 0 ? 'Z' : formatOffsetMinutes(offsetMinutes, 3);
+          }
           break;
         case 'z':
-          out += n >= 3 ? '+00:00' : (n === 2 ? '+0' : '+0');
+          if (offsetMinutes !== undefined) {
+            out += formatOffsetMinutes(offsetMinutes, n);
+          } else {
+            out += n >= 3 ? '+00:00' : (n === 2 ? '+0' : '+0');
+          }
           break;
         case 'g':
           out += 'A.D.';
@@ -1569,6 +2240,154 @@
   Object.defineProperty(CsTimeSpan, 'Zero', { get: function () { return tsFromTicks(0); }, enumerable: false });
   Object.defineProperty(CsTimeSpan, 'MinValue', { get: function () { return tsFromTicks(-9223372036854775808); }, enumerable: false });
   Object.defineProperty(CsTimeSpan, 'MaxValue', { get: function () { return tsFromTicks(9223372036854775807); }, enumerable: false });
+
+  function parseTimeSpanValue(text) {
+    if (typeof text !== 'string') return null;
+    var s = text.trim();
+    if (!s) return null;
+    var m = /^([+-])?(?:(\d+)\.)?(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,7}))?)?$/.exec(s);
+    if (!m) return null;
+    var neg = m[1] === '-';
+    var days = m[2] ? parseInt(m[2], 10) : 0;
+    var h = parseInt(m[3], 10), mi = parseInt(m[4], 10);
+    var sec = m[5] ? parseInt(m[5], 10) : 0;
+    if (h > 23 || mi > 59 || sec > 59) return null;
+    if (days > 10675199) return null;
+    var fracTicks = m[6] ? parseInt((m[6] + '0000000').slice(0, 7), 10) : 0;
+    var ticks = days * TICKS_PER_DAY + ((h * 3600 + mi * 60 + sec) * TICKS_PER_SECOND) + fracTicks;
+    if (ticks > 9223372036854775807) return null;
+    if (neg) ticks = -ticks;
+    return tsFromTicks(ticks);
+  }
+
+  function parseTimeSpanCustom(text, fmt) {
+    if (typeof text !== 'string' || typeof fmt !== 'string') return null;
+    var si = 0, neg = false;
+    if (text.charAt(0) === '-' || text.charAt(0) === '+') { neg = text.charAt(0) === '-'; si = 1; }
+    var days = 0, h = 0, mi = 0, sec = 0, fracTicks = 0;
+    function fail() { throw new Error('ts-parse-fail'); }
+    function readDigits(min, max) {
+      var start = si;
+      while (si < text.length && si - start < max && text.charAt(si) >= '0' && text.charAt(si) <= '9') si++;
+      var count = si - start;
+      if (count < min) fail();
+      return parseInt(text.slice(start, si), 10);
+    }
+    try {
+      var fi = 0;
+      while (fi < fmt.length) {
+        var ch = fmt.charAt(fi);
+        if (ch === "'" || ch === '"') {
+          var quote = ch; fi++;
+          while (fi < fmt.length && fmt.charAt(fi) !== quote) {
+            if (text.charAt(si) !== fmt.charAt(fi)) fail();
+            si++; fi++;
+          }
+          fi++;
+          continue;
+        }
+        if (ch === '\\') {
+          fi++;
+          if (fi < fmt.length) {
+            if (text.charAt(si) !== fmt.charAt(fi)) fail();
+            si++; fi++;
+          }
+          continue;
+        }
+        if (ch === '%') { fi++; continue; }
+        var j = fi;
+        while (j < fmt.length && fmt.charAt(j) === ch) j++;
+        var n = j - fi; fi = j;
+        var val;
+        switch (ch) {
+          case 'd':
+            val = n === 1 ? readDigits(1, 8) : readDigits(n, 8);
+            days = val;
+            break;
+          case 'h':
+            val = n === 1 ? readDigits(1, 2) : readDigits(2, 2);
+            h = val;
+            break;
+          case 'm':
+            val = n === 1 ? readDigits(1, 2) : readDigits(2, 2);
+            mi = val;
+            break;
+          case 's':
+            val = n === 1 ? readDigits(1, 2) : readDigits(2, 2);
+            sec = val;
+            break;
+          case 'f': {
+            var fstart = si;
+            readDigits(n, n);
+            fracTicks = parseInt((text.slice(fstart, si) + '0000000').slice(0, 7), 10);
+            break;
+          }
+          case 'F': {
+            var ostart = si;
+            var fcount = 0;
+            while (si < text.length && fcount < n && text.charAt(si) >= '0' && text.charAt(si) <= '9') { si++; fcount++; }
+            if (fcount > 0) fracTicks = parseInt((text.slice(ostart, si) + '0000000').slice(0, 7), 10);
+            break;
+          }
+          default:
+            if (text.charAt(si) !== ch) fail();
+            si++;
+            break;
+        }
+      }
+      if (si !== text.length) return null;
+      if (h > 23 || mi > 59 || sec > 59 || days > 10675199) return null;
+      var ticks = days * TICKS_PER_DAY + ((h * 3600 + mi * 60 + sec) * TICKS_PER_SECOND) + fracTicks;
+      if (neg) ticks = -ticks;
+      return tsFromTicks(ticks);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function parseTimeSpanExactValue(text, format) {
+    if (Array.isArray(format)) {
+      for (var i = 0; i < format.length; i++) {
+        var one = parseTimeSpanExactValue(text, format[i]);
+        if (one !== null) return one;
+      }
+      return null;
+    }
+    if (typeof format !== 'string') return null;
+    if (format === 'c' || format === 't' || format === 'T' || format === 'g' || format === 'G') {
+      return parseTimeSpanValue(text);
+    }
+    return parseTimeSpanCustom(text, format);
+  }
+
+  CsTimeSpan.Parse = function (text) {
+    var ts = parseTimeSpanValue(text);
+    if (ts === null) throw new Error("FormatException: String '" + text + "' was not recognized as a valid TimeSpan.");
+    return ts;
+  };
+  CsTimeSpan.TryParse = function (text, setter, def) {
+    var ts = parseTimeSpanValue(text);
+    if (ts === null) {
+      if (setter) setter(def === undefined ? tsFromTicks(0) : def);
+      return false;
+    }
+    if (setter) setter(ts);
+    return true;
+  };
+  CsTimeSpan.ParseExact = function (text, format) {
+    var ts = parseTimeSpanExactValue(text, format);
+    if (ts === null) throw new Error("FormatException: String '" + text + "' was not recognized as a valid TimeSpan.");
+    return ts;
+  };
+  CsTimeSpan.TryParseExact = function (text, format, setter, def) {
+    var ts = parseTimeSpanExactValue(text, format);
+    if (ts === null) {
+      if (setter) setter(def === undefined ? tsFromTicks(0) : def);
+      return false;
+    }
+    if (setter) setter(ts);
+    return true;
+  };
 
   // ---- StringBuilder
 
@@ -1891,8 +2710,153 @@
     ToDateTime: function (v) {
       if (v instanceof CsDateTime) return v;
       return CsDateTime.Parse(v);
+    },
+    ToBase64String: function (bytes) { return base64Encode(bytes); },
+    FromBase64String: function (text) { return base64Decode(text); }
+  };
+
+  // ---- Encoding.UTF8 (manual UTF-8 codec, no TextEncoder/TextDecoder dependency)
+
+  function utf8Encode(value) {
+    if (value === null || value === undefined) throw new TypeError('ArgumentNullException: string is null');
+    var s = String(value);
+    var out = [];
+    for (var i = 0; i < s.length; i++) {
+      var code = s.charCodeAt(i);
+      if (code >= 0xD800 && code <= 0xDBFF) {
+        var next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+        if (next >= 0xDC00 && next <= 0xDFFF) {
+          code = 0x10000 + ((code - 0xD800) << 10) + (next - 0xDC00);
+          i++;
+        } else {
+          code = 0xFFFD;
+        }
+      } else if (code >= 0xDC00 && code <= 0xDFFF) {
+        code = 0xFFFD;
+      }
+      if (code < 0x80) out.push(code);
+      else if (code < 0x800) out.push(0xC0 | (code >> 6), 0x80 | (code & 0x3F));
+      else if (code < 0x10000) out.push(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
+      else out.push(0xF0 | (code >> 18), 0x80 | ((code >> 12) & 0x3F), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
+    }
+    return out;
+  }
+
+  function utf8ByteAt(bytes, i) {
+    if (i >= bytes.length) return -1;
+    var n = Number(bytes[i]);
+    if (!isFinite(n) || Math.floor(n) !== n || n < 0 || n > 255) return -1;
+    return n;
+  }
+
+  function utf8Decode(bytes) {
+    if (bytes === null || bytes === undefined) throw new TypeError('ArgumentNullException: bytes is null');
+    var out = '';
+    var i = 0;
+    var len = bytes.length >>> 0;
+    while (i < len) {
+      var b0 = utf8ByteAt(bytes, i);
+      if (b0 < 0) { out += '\uFFFD'; i++; continue; }
+      if (b0 < 0x80) { out += String.fromCharCode(b0); i++; continue; }
+      if (b0 >= 0xC2 && b0 <= 0xDF) {
+        var b1 = utf8ByteAt(bytes, i + 1);
+        if (b1 >= 0x80 && b1 <= 0xBF) {
+          out += String.fromCharCode(((b0 & 0x1F) << 6) | (b1 & 0x3F));
+          i += 2;
+        } else { out += '\uFFFD'; i++; }
+        continue;
+      }
+      if (b0 >= 0xE0 && b0 <= 0xEF) {
+        var c1 = utf8ByteAt(bytes, i + 1), c2 = utf8ByteAt(bytes, i + 2);
+        var lo = b0 === 0xE0 ? 0xA0 : 0x80;
+        var hi = b0 === 0xED ? 0x9F : 0xBF;
+        if (c1 >= lo && c1 <= hi && c2 >= 0x80 && c2 <= 0xBF) {
+          out += String.fromCharCode(((b0 & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F));
+          i += 3;
+        } else { out += '\uFFFD'; i++; }
+        continue;
+      }
+      if (b0 >= 0xF0 && b0 <= 0xF4) {
+        var d1 = utf8ByteAt(bytes, i + 1), d2 = utf8ByteAt(bytes, i + 2), d3 = utf8ByteAt(bytes, i + 3);
+        var dlo = b0 === 0xF0 ? 0x90 : 0x80;
+        var dhi = b0 === 0xF4 ? 0x8F : 0xBF;
+        if (d1 >= dlo && d1 <= dhi && d2 >= 0x80 && d2 <= 0xBF && d3 >= 0x80 && d3 <= 0xBF) {
+          var cp = ((b0 & 0x07) << 18) | ((d1 & 0x3F) << 12) | ((d2 & 0x3F) << 6) | (d3 & 0x3F);
+          cp -= 0x10000;
+          out += String.fromCharCode(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF));
+          i += 4;
+        } else { out += '\uFFFD'; i++; }
+        continue;
+      }
+      out += '\uFFFD';
+      i++;
+    }
+    return out;
+  }
+
+  var EncodingApi = {
+    UTF8: {
+      GetBytes: function (value) { return utf8Encode(value); },
+      GetByteCount: function (value) { return utf8Encode(value).length; },
+      GetString: function (bytes) { return utf8Decode(bytes); },
+      ToString: function () { return 'System.Text.UTF8Encoding'; }
     }
   };
+
+  // ---- Base64 (pure JS; standard alphabet, whitespace ignored when decoding)
+
+  var BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+  function base64ByteAt(bytes, i) {
+    var n = Number(bytes[i]);
+    if (!isFinite(n) || Math.floor(n) !== n || n < 0 || n > 255) throw new Error('ArgumentOutOfRangeException: byte value out of range.');
+    return n;
+  }
+
+  function base64Encode(bytes) {
+    if (bytes === null || bytes === undefined) throw new TypeError('ArgumentNullException: bytes is null');
+    var len = bytes.length >>> 0;
+    var out = '';
+    for (var i = 0; i < len; i += 3) {
+      var b0 = base64ByteAt(bytes, i);
+      var has1 = i + 1 < len, has2 = i + 2 < len;
+      var b1 = has1 ? base64ByteAt(bytes, i + 1) : 0;
+      var b2 = has2 ? base64ByteAt(bytes, i + 2) : 0;
+      out += BASE64_CHARS.charAt(b0 >> 2);
+      out += BASE64_CHARS.charAt(((b0 & 3) << 4) | (b1 >> 4));
+      out += has1 ? BASE64_CHARS.charAt(((b1 & 15) << 2) | (b2 >> 6)) : '=';
+      out += has2 ? BASE64_CHARS.charAt(b2 & 63) : '=';
+    }
+    return out;
+  }
+
+  function base64Decode(text) {
+    if (text === null || text === undefined) throw new TypeError('ArgumentNullException: text is null');
+    var s = String(text).replace(/[\t\n\r ]/g, '');
+    var invalid = function () {
+      return new Error('FormatException: The input is not a valid Base-64 string as it contains a non-base 64 character, more than two padding characters, or an illegal character among the padding characters.');
+    };
+    if (s.length === 0) return [];
+    if (s.length % 4 !== 0) throw invalid();
+    var out = [];
+    for (var i = 0; i < s.length; i += 4) {
+      var last = i + 4 === s.length;
+      var c0 = BASE64_CHARS.indexOf(s.charAt(i));
+      var c1 = BASE64_CHARS.indexOf(s.charAt(i + 1));
+      var ch2 = s.charAt(i + 2), ch3 = s.charAt(i + 3);
+      var pad2 = ch2 === '=', pad3 = ch3 === '=';
+      if (c0 < 0 || c1 < 0) throw invalid();
+      if ((pad2 || pad3) && !last) throw invalid();
+      if (pad2 && !pad3) throw invalid();
+      var c2 = pad2 ? 0 : BASE64_CHARS.indexOf(ch2);
+      var c3 = pad3 ? 0 : BASE64_CHARS.indexOf(ch3);
+      if (c2 < 0 || c3 < 0) throw invalid();
+      out.push((c0 << 2) | (c1 >> 4));
+      if (!pad2) out.push(((c1 & 15) << 4) | (c2 >> 2));
+      if (!pad3) out.push(((c2 & 3) << 6) | c3);
+    }
+    return out;
+  }
 
   // ---- Stopwatch
 
@@ -1928,23 +2892,39 @@
 
   // ---- bool/string TryParse & Dictionary.TryGetValue helpers (out value delivered via setter)
 
-  function tryParseInt(v, setter, def) {
+  function styleAllowsThousands(style) {
+    if (style === true) return true;
+    if (typeof style === 'number') return (style & 64) !== 0;
+    return false;
+  }
+  function stripThousands(s, allow) {
+    if (!allow) return s;
+    var m = /^([+-]?)(\d[\d,]*)(?:\.(\d*))?([eE][+-]?\d+)?$/.exec(s);
+    if (!m) return null;
+    var intPart = m[2];
+    if (intPart.charAt(intPart.length - 1) === ',' || intPart.indexOf(',,') >= 0) return null;
+    return m[1] + intPart.replace(/,/g, '') + (m[3] !== undefined ? '.' + m[3] : '') + (m[4] || '');
+  }
+  function tryParseInt(v, setter, def, style) {
     if (v === null || v === undefined) { if (setter) setter(def === undefined ? 0 : def); return false; }
     var s = String(v).trim();
-    if (!/^[+-]?\d+$/.test(s)) { if (setter) setter(def === undefined ? 0 : def); return false; }
-    var n = parseInt(s, 10);
+    var cleaned = stripThousands(s, styleAllowsThousands(style));
+    if (cleaned === null || !/^[+-]?\d+$/.test(cleaned)) { if (setter) setter(def === undefined ? 0 : def); return false; }
+    var n = parseInt(cleaned, 10);
     if (!isFinite(n)) { if (setter) setter(def === undefined ? 0 : def); return false; }
     if (setter) setter(n);
     return true;
   }
-  function tryParseNumber(v, setter, def) {
+  function tryParseNumber(v, setter, def, style) {
     if (v === null || v === undefined) { if (setter) setter(def === undefined ? 0 : def); return false; }
     var s = String(v).trim();
-    if (s === '' || !/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s)) {
+    if (s === '') { if (setter) setter(def === undefined ? 0 : def); return false; }
+    var cleaned = stripThousands(s, styleAllowsThousands(style));
+    if (cleaned === null || !/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(cleaned)) {
       if (setter) setter(def === undefined ? 0 : def);
       return false;
     }
-    var n = Number(s);
+    var n = Number(cleaned);
     if (isNaN(n)) { if (setter) setter(def === undefined ? 0 : def); return false; }
     if (setter) setter(n);
     return true;
@@ -1959,8 +2939,8 @@
   }
   function tryGetValue(dict, key, setter, def) {
     if (dict === null || dict === undefined) throw new TypeError('NullReferenceException: dictionary is null');
-    if (dict instanceof Dictionary) {
-      if (dict._m.has(key)) { if (setter) setter(dict._m.get(key)); return true; }
+    if (dict instanceof Dictionary || dict instanceof SortedDictionary) {
+      if (dict.ContainsKey(key)) { if (setter) setter(dict.GetItem(key)); return true; }
       if (setter) setter(def === undefined ? null : def);
       return false;
     }
@@ -2029,27 +3009,54 @@
     }
     return out;
   };
-  linq.groupBy = function (src, keySel, elemSel, resSel) {
-    var a = toArray(src), map = new Map();
-    for (var i = 0; i < a.length; i++) {
-      var v = a[i], k = keySel(v, i);
-      if (!map.has(k)) map.set(k, []);
-      map.get(k).push(elemSel ? elemSel(v, i) : v);
-    }
+  linq.groupBy = function (src, keySel, elemSel, resSel, comparer) {
+    var a = toArray(src);
     var groups = [];
-    map.forEach(function (items, k) { groups.push(new Grouping(k, items)); });
-    if (resSel) return groups.map(function (g) { return resSel(g.Key, g); });
-    return groups;
+    var useMap = !comparer;
+    var norm = null;
+    if (useMap) {
+      var map = new Map();
+      for (var i = 0; i < a.length; i++) {
+        var v = a[i], k = keySel(v, i);
+        if (!map.has(k)) map.set(k, { key: k, items: [] });
+        map.get(k).items.push(elemSel ? elemSel(v, i) : v);
+      }
+      map.forEach(function (g) { groups.push(g); });
+    } else {
+      norm = comparer.__csIgnoreCase ? function (k) { return typeof k === 'string' ? k.toUpperCase() : k; } : function (k) { return k; };
+      var indexMap = (comparer.__csComparer) ? new Map() : null;
+      for (var gi = 0; gi < a.length; gi++) {
+        var gv = a[gi], gk = keySel(gv, gi);
+        var found = null;
+        if (indexMap) {
+          var mk = norm(gk);
+          if (indexMap.has(mk)) found = indexMap.get(mk);
+        } else {
+          for (var gj = 0; gj < groups.length; gj++) {
+            if (comparerEquals(comparer, groups[gj].key, gk)) { found = groups[gj]; break; }
+          }
+        }
+        if (!found) {
+          found = { key: gk, items: [] };
+          if (indexMap) indexMap.set(norm(gk), found);
+          groups.push(found);
+        }
+        found.items.push(elemSel ? elemSel(gv, gi) : gv);
+      }
+    }
+    var result = groups.map(function (g) { return new Grouping(g.key, g.items); });
+    if (resSel) return result.map(function (g) { return resSel(g.Key, g); });
+    return result;
   };
-  linq.toDictionary = function (src, keySel, elemSel) {
-    var a = toArray(src), entries = [], seen = new Set();
+  linq.toDictionary = function (src, keySel, elemSel, comparer) {
+    var a = toArray(src);
+    var dict = new Dictionary([], comparer);
     for (var i = 0; i < a.length; i++) {
       var k = keySel(a[i], i);
-      if (seen.has(k)) throw new Error('An item with the same key has already been added: ' + k);
-      seen.add(k);
-      entries.push([k, elemSel ? elemSel(a[i], i) : a[i]]);
+      if (dict.ContainsKey(k)) throw new Error('An item with the same key has already been added: ' + k);
+      dict.Add(k, elemSel ? elemSel(a[i], i) : a[i]);
     }
-    return new Dictionary(entries);
+    return dict;
   };
   function defaultElement(a) {
     for (var i = 0; i < a.length; i++) {
@@ -2077,7 +3084,12 @@
     }
     return a[index];
   };
-  linq.contains = function (src, value) { return toArray(src).indexOf(value) >= 0; };
+  linq.contains = function (src, value, comparer) {
+    var a = toArray(src);
+    if (!comparer) return a.indexOf(value) >= 0;
+    for (var i = 0; i < a.length; i++) if (comparerEquals(comparer, a[i], value)) return true;
+    return false;
+  };
   linq.reverse = function (src) { return toArray(src).slice().reverse(); };
   linq.concat = function (src, second) { return toArray(src).concat(toArray(second)); };
   linq.skipWhile = function (src, pred) {
@@ -2103,67 +3115,87 @@
   }
 
   Dictionary.prototype.GetValueOrDefault = function (key, def) {
-    if (this._m.has(key)) return this._m.get(key);
+    if (this._hasKey(key)) return this._m.get(this._realKey(key));
     return def === undefined ? null : def;
   };
 
   // ---- HashSet<T> (JS Set backed, insertion ordered)
 
-  function HashSet(items) {
+  function HashSet(items, comparer) {
     this._s = new Set();
+    this._keys = new Map();
+    this._cmp = comparer || null;
+    this._ic = !!(comparer && comparer.__csIgnoreCase);
     if (items !== undefined && items !== null) {
       var a = toArray(items);
-      for (var i = 0; i < a.length; i++) this._s.add(a[i]);
+      for (var i = 0; i < a.length; i++) this.Add(a[i]);
     }
   }
+  HashSet.prototype._key = function (v) {
+    if (this._ic && typeof v === 'string') return v.toUpperCase();
+    return csValueKey(v);
+  };
+  HashSet.prototype._has = function (v) { return this._keys.has(this._key(v)); };
   Object.defineProperty(HashSet.prototype, 'Count', { get: function () { return this._s.size; }, enumerable: false, configurable: true });
   HashSet.prototype.Add = function (v) {
-    if (this._s.has(v)) return false;
+    var k = this._key(v);
+    if (this._keys.has(k)) return false;
+    this._keys.set(k, v);
     this._s.add(v);
     return true;
   };
-  HashSet.prototype.Remove = function (v) { return this._s.delete(v); };
-  HashSet.prototype.Contains = function (v) { return this._s.has(v); };
-  HashSet.prototype.Clear = function () { this._s.clear(); };
+  HashSet.prototype.Remove = function (v) {
+    var k = this._key(v);
+    if (!this._keys.has(k)) return false;
+    var orig = this._keys.get(k);
+    this._keys.delete(k);
+    return this._s.delete(orig);
+  };
+  HashSet.prototype.Contains = function (v) { return this._has(v); };
+  HashSet.prototype.Clear = function () { this._s.clear(); this._keys.clear(); };
   HashSet.prototype.UnionWith = function (other) {
     var a = toArray(other);
-    for (var i = 0; i < a.length; i++) this._s.add(a[i]);
+    for (var i = 0; i < a.length; i++) this.Add(a[i]);
   };
   HashSet.prototype.IntersectWith = function (other) {
-    var keep = new Set(toArray(other)), self = this._s;
-    Array.from(self).forEach(function (v) { if (!keep.has(v)) self.delete(v); });
+    var a = toArray(other), keep = new Set(), self = this;
+    for (var i = 0; i < a.length; i++) keep.add(self._key(a[i]));
+    Array.from(this._s).forEach(function (v) { if (!keep.has(self._key(v))) self.Remove(v); });
   };
   HashSet.prototype.ExceptWith = function (other) {
     var a = toArray(other);
-    for (var i = 0; i < a.length; i++) this._s.delete(a[i]);
+    for (var i = 0; i < a.length; i++) this.Remove(a[i]);
   };
   HashSet.prototype.SymmetricExceptWith = function (other) {
     var a = toArray(other);
     for (var i = 0; i < a.length; i++) {
-      if (this._s.has(a[i])) this._s.delete(a[i]);
-      else this._s.add(a[i]);
+      if (this._has(a[i])) this.Remove(a[i]);
+      else this.Add(a[i]);
     }
   };
   HashSet.prototype.IsSubsetOf = function (other) {
-    var o = new Set(toArray(other)), self = this._s, ok = true;
-    Array.from(self).forEach(function (v) { if (!o.has(v)) ok = false; });
+    var a = toArray(other), keep = new Set(), self = this;
+    for (var i = 0; i < a.length; i++) keep.add(self._key(a[i]));
+    var ok = true;
+    this._s.forEach(function (v) { if (!keep.has(self._key(v))) ok = false; });
     return ok;
   };
   HashSet.prototype.IsSupersetOf = function (other) {
-    var a = toArray(other), self = this._s;
-    for (var i = 0; i < a.length; i++) if (!self.has(a[i])) return false;
+    var a = toArray(other), self = this;
+    for (var i = 0; i < a.length; i++) if (!self._has(a[i])) return false;
     return true;
   };
   HashSet.prototype.Overlaps = function (other) {
-    var a = toArray(other), self = this._s;
-    for (var i = 0; i < a.length; i++) if (self.has(a[i])) return true;
+    var a = toArray(other), self = this;
+    for (var i = 0; i < a.length; i++) if (self._has(a[i])) return true;
     return false;
   };
   HashSet.prototype.SetEquals = function (other) {
-    var o = new Set(toArray(other));
-    if (o.size !== this._s.size) return false;
+    var a = toArray(other), keep = new Set(), self = this;
+    for (var i = 0; i < a.length; i++) keep.add(self._key(a[i]));
+    if (keep.size !== this._s.size) return false;
     var ok = true;
-    this._s.forEach(function (v) { if (!o.has(v)) ok = false; });
+    this._s.forEach(function (v) { if (!keep.has(self._key(v))) ok = false; });
     return ok;
   };
   HashSet.prototype.ToArray = function () { return Array.from(this._s); };
@@ -2414,6 +3446,12 @@
         out = v._a.map(function (x) { return toJsonValue(x, options, stack); });
       } else if (v instanceof HashSet) {
         out = Array.from(v._s).map(function (x) { return toJsonValue(x, options, stack); });
+      } else if (v instanceof SortedSet) {
+        out = v._a.map(function (x) { return toJsonValue(x, options, stack); });
+      } else if (v instanceof SortedDictionary) {
+        out = {};
+        var sdKeys = sdSortedKeys(v);
+        for (var sdi = 0; sdi < sdKeys.length; sdi++) out[String(sdKeys[sdi])] = toJsonValue(v._m.get(sdKeys[sdi]), options, stack);
       } else if (v instanceof Grouping) {
         out = v._a.map(function (x) { return toJsonValue(x, options, stack); });
       } else if (v instanceof CsJsonElement) {
@@ -2425,6 +3463,12 @@
         out = v.map(function (x) { return toJsonValue(x, options, stack); });
       } else if (v instanceof CsDateTime) {
         out = jsonDateTimeString(v);
+      } else if (v instanceof CsDateTimeOffset) {
+        out = dtoIsoString(v);
+      } else if (v instanceof CsDateOnly) {
+        out = dateOnlyIso(v);
+      } else if (v instanceof CsTimeOnly) {
+        out = timeOnlyJsonString(v);
       } else if (v instanceof CsTimeSpan || v instanceof CsStringBuilder || v instanceof CsRegex) {
         out = v.ToString();
       } else if (v instanceof CsMatch) {
@@ -2460,6 +3504,9 @@
     if (desc === 'int' || desc === 'number' || desc === 'enum') return 0;
     if (desc === 'guid') return GuidApi.Empty;
     if (desc === 'datetime') return CsDateTime.MinValue;
+    if (desc === 'dto') return dtoDefault();
+    if (desc === 'dateOnly') return dateOnlyDefault();
+    if (desc === 'timeOnly') return timeOnlyDefault();
     if (desc && typeof desc === 'object' && desc.kind === 'enum') return 0;
     return null;
   }
@@ -2506,6 +3553,9 @@
     }
     if (desc === 'guid') return GuidApi.Parse(String(v));
     if (desc === 'datetime') return CsDateTime.Parse(String(v));
+    if (desc === 'dto') return CsDateTimeOffset.Parse(String(v));
+    if (desc === 'dateOnly') return CsDateOnly.Parse(String(v));
+    if (desc === 'timeOnly') return CsTimeOnly.Parse(String(v));
     if (desc === 'enum') {
       if (typeof v === 'number') return v;
       var ne = Number(v);
@@ -2546,10 +3596,19 @@
         if (!Array.isArray(v)) throw new Error('JsonException: Expected a JSON array.');
         return new HashSet(v.map(function (x) { return convertJsonValue(x, desc.elem, options); }));
       }
+      if (desc.kind === 'sortedset') {
+        if (!Array.isArray(v)) throw new Error('JsonException: Expected a JSON array.');
+        return new SortedSet(v.map(function (x) { return convertJsonValue(x, desc.elem, options); }));
+      }
       if (desc.kind === 'dict') {
         if (typeof v !== 'object' || Array.isArray(v)) throw new Error('JsonException: Expected a JSON object.');
         var entries = Object.keys(v).map(function (k) { return [k, convertJsonValue(v[k], desc.val, options)]; });
         return new Dictionary(entries);
+      }
+      if (desc.kind === 'sorteddict') {
+        if (typeof v !== 'object' || Array.isArray(v)) throw new Error('JsonException: Expected a JSON object.');
+        var sdEntriesIn = Object.keys(v).map(function (k) { return [k, convertJsonValue(v[k], desc.val, options)]; });
+        return new SortedDictionary(sdEntriesIn);
       }
     }
     return v;
@@ -2602,13 +3661,13 @@
     s: 'yyyy-MM-ddTHH:mm:ss', t: 'HH:mm', T: 'HH:mm:ss', u: 'yyyy-MM-dd HH:mm:ss"Z"', y: 'yyyy MMMM', Y: 'yyyy MMMM'
   };
 
-  function parseExactOne(text, format) {
+  function parseExactParts(text, format, standardFormats) {
     if (typeof text !== 'string' || typeof format !== 'string') return null;
     var fmt = format;
-    if (/^[a-zA-Z]$/.test(fmt)) fmt = DATE_STANDARD_FORMATS[fmt] || fmt;
+    if (/^[a-zA-Z]$/.test(fmt)) fmt = (standardFormats && standardFormats[fmt]) || DATE_STANDARD_FORMATS[fmt] || fmt;
     var si = 0;
-    var y = 1, mo = 1, d = 1, h = 0, mi = 0, sec = 0, fracMs = 0;
-    var h12 = null, pm = null;
+    var y = 1, mo = 1, d = 1, h = 0, mi = 0, sec = 0, fracTicks = 0;
+    var h12 = null, pm = null, offsetMinutes = null;
     function readDigits(min, max) {
       var start = si;
       while (si < text.length && si - start < max && text.charAt(si) >= '0' && text.charAt(si) <= '9') si++;
@@ -2688,16 +3747,18 @@
             if (val === null) fail();
             sec = val;
             break;
-          case 'f':
+          case 'f': {
+            var frStart = si;
             val = readDigits(n, n);
             if (val === null) fail();
-            fracMs = parseFloat('0.' + text.slice(si - n, si)) * 1000;
+            fracTicks = parseInt((text.slice(frStart, si) + '0000000').slice(0, 7), 10);
             break;
+          }
           case 'F': {
             var fstart = si;
             var fcount = 0;
             while (si < text.length && fcount < n && text.charAt(si) >= '0' && text.charAt(si) <= '9') { si++; fcount++; }
-            if (fcount > 0) fracMs = parseFloat('0.' + text.slice(fstart, si)) * 1000;
+            if (fcount > 0) fracTicks = parseInt((text.slice(fstart, si) + '0000000').slice(0, 7), 10);
             break;
           }
           case 't': {
@@ -2713,18 +3774,30 @@
             break;
           }
           case 'K':
-            if (text.charAt(si) === 'Z' || text.charAt(si) === 'z') { si++; }
+            if (text.charAt(si) === 'Z' || text.charAt(si) === 'z') { offsetMinutes = 0; si++; }
             else if (text.charAt(si) === '+' || text.charAt(si) === '-') {
-              var off = readDigits(2, 2); if (off === null) fail();
+              var kSign = text.charAt(si) === '-' ? -1 : 1; si++;
+              var koff = readDigits(2, 2); if (koff === null) fail();
               if (text.charAt(si) === ':') si++;
-              if (readDigits(2, 2) === null) fail();
+              var kmm = readDigits(2, 2); if (kmm === null) fail();
+              offsetMinutes = kSign * (koff * 60 + kmm);
             }
             break;
-          case 'z':
-            if (text.charAt(si) === '+' || text.charAt(si) === '-') si++;
-            val = readDigits(2, 2); if (val === null) fail();
-            if (n >= 3 || text.charAt(si) === ':') { if (text.charAt(si) === ':') si++; if (readDigits(2, 2) === null) fail(); }
+          case 'z': {
+            var zch = text.charAt(si);
+            if (zch !== '+' && zch !== '-') fail();
+            var zs = zch === '-' ? -1 : 1; si++;
+            var zoh = n <= 2 ? readDigits(n === 1 ? 1 : 2, 2) : readDigits(2, 2);
+            if (zoh === null) fail();
+            var zom = 0;
+            if (n >= 3 || text.charAt(si) === ':') {
+              if (text.charAt(si) === ':') si++;
+              zom = readDigits(2, 2); if (zom === null) fail();
+            }
+            if (zoh > 14 || zom > 59 || (zoh === 14 && zom !== 0)) fail();
+            offsetMinutes = zs * (zoh * 60 + zom);
             break;
+          }
           case 'g':
             if (text.substr(si, 4).toUpperCase() === 'A.D.') { si += 4; }
             break;
@@ -2741,11 +3814,17 @@
         else if (pm === false) h = h12 === 12 ? 0 : h12;
         else h = h12 === 12 ? 12 : h12;
       }
-      var st = utcSTFromParts(y, mo, d, h, mi, sec, fracMs);
-      return csDateTimeST(st.s, st.t, 0);
+      var st = utcSTFromParts(y, mo, d, h, mi, sec, 0);
+      return { y: y, mo: mo, d: d, h: h, mi: mi, sec: sec, fracTicks: fracTicks, offsetMinutes: offsetMinutes, clockS: st.s };
     } catch (e) {
       return null;
     }
+  }
+
+  function parseExactOne(text, format) {
+    var parts = parseExactParts(text, format, null);
+    if (parts === null) return null;
+    return csDateTimeST(parts.clockS, parts.fracTicks, 0);
   }
 
   function parseExactDateTime(text, format) {
@@ -2774,16 +3853,1060 @@
     return true;
   };
 
+  // ---------------------------------------------------------------- BCL M3: DateTimeOffset / DateOnly / TimeOnly / SortedSet / SortedDictionary
+
+  function fracDigitsToTicks(digits) {
+    if (!digits) return 0;
+    var s = String(digits);
+    if (s.length >= 7) s = s.slice(0, 7);
+    else while (s.length < 7) s += '0';
+    return parseInt(s, 10) || 0;
+  }
+
+  function calendarPartsFromSeconds(sec) {
+    var d = new Date(Number(sec) * 1000);
+    return {
+      y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(),
+      h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds(), dow: d.getUTCDay()
+    };
+  }
+
+  function localOffsetMinutesForWall(y, mo, d, h, mi, s) {
+    var date = new Date(0);
+    date.setFullYear(y, mo - 1, d);
+    date.setHours(h || 0, mi || 0, s || 0, 0);
+    return -date.getTimezoneOffset();
+  }
+
+  function localOffsetMinutesAtUtcMs(ms) {
+    return -new Date(ms).getTimezoneOffset();
+  }
+
+  // ---- DateOnly (y/m/d value object, natural comparison)
+
+  function dateOnlyMake(y, mo, d) {
+    y = Number(y); mo = Number(mo); d = Number(d);
+    if (!isFinite(y) || !isFinite(mo) || !isFinite(d) || Math.floor(y) !== y || Math.floor(mo) !== mo || Math.floor(d) !== d) {
+      throw new Error('ArgumentOutOfRangeException: Year, Month and Day must be integers.');
+    }
+    utcSTFromParts(y, mo, d, 0, 0, 0, 0);
+    var o = Object.create(CsDateOnly.prototype);
+    o._y = y; o._m = mo; o._d = d;
+    return o;
+  }
+
+  function CsDateOnly(y, mo, d) {
+    if (arguments.length === 0) { this._y = 1; this._m = 1; this._d = 1; return; }
+    if (arguments.length !== 3) throw new Error('ArgumentException: unsupported DateOnly constructor.');
+    var o = dateOnlyMake(y, mo, d);
+    this._y = o._y; this._m = o._m; this._d = o._d;
+  }
+
+  function dateOnlyBaseSeconds() { return utcSecFromParts(1, 1, 1, 0, 0, 0); }
+  function dateOnlyClockSeconds(o) { return utcSecFromParts(o._y, o._m, o._d, 0, 0, 0); }
+  function dateOnlyDayNumber(o) { return Math.round((dateOnlyClockSeconds(o) - dateOnlyBaseSeconds()) / 86400); }
+
+  function dateOnlyFromDayNumber(n) {
+    n = Number(n);
+    if (!isFinite(n) || Math.floor(n) !== n || n < 0 || n > 3652058) throw new Error('ArgumentOutOfRangeException: Day number out of range.');
+    var sec = dateOnlyBaseSeconds() + n * 86400;
+    var p = calendarPartsFromSeconds(sec);
+    return dateOnlyMake(p.y, p.mo, p.d);
+  }
+
+  function dateOnlyFromDateTime(dt) {
+    if (!(dt instanceof CsDateTime)) throw new TypeError('ArgumentException: DateOnly.FromDateTime expects a DateTime.');
+    var p = dtParts(dt);
+    return dateOnlyMake(p.y, p.mo, p.day);
+  }
+
+  function dateOnlyGetter(name, fn) {
+    Object.defineProperty(CsDateOnly.prototype, name, { get: fn, enumerable: false, configurable: true });
+  }
+  dateOnlyGetter('Year', function () { return this._y; });
+  dateOnlyGetter('Month', function () { return this._m; });
+  dateOnlyGetter('Day', function () { return this._d; });
+  dateOnlyGetter('DayNumber', function () { return dateOnlyDayNumber(this); });
+  dateOnlyGetter('DayOfWeek', function () { return calendarPartsFromSeconds(dateOnlyClockSeconds(this)).dow; });
+  dateOnlyGetter('DayOfYear', function () {
+    var start = utcSecFromParts(this._y, 1, 1, 0, 0, 0);
+    return Math.floor((dateOnlyClockSeconds(this) - start) / 86400) + 1;
+  });
+
+  CsDateOnly.prototype.AddDays = function (v) {
+    v = Number(v);
+    if (!isFinite(v)) throw new Error('ArgumentException: AddDays value is not finite.');
+    return dateOnlyFromDayNumber(dateOnlyDayNumber(this) + Math.trunc(v));
+  };
+  CsDateOnly.prototype.AddMonths = function (months) {
+    months = Number(months);
+    if (!isFinite(months)) throw new Error('ArgumentException: AddMonths value is not finite.');
+    months = Math.trunc(months);
+    var total = this._y * 12 + (this._m - 1) + months;
+    var y = Math.floor(total / 12);
+    var m = total - y * 12 + 1;
+    if (y < 1 || y > 9999) throw new Error('ArgumentOutOfRangeException: The added months are out of range.');
+    var day = Math.min(this._d, daysInMonth(y, m));
+    return dateOnlyMake(y, m, day);
+  };
+  CsDateOnly.prototype.AddYears = function (years) {
+    years = Number(years);
+    if (!isFinite(years)) throw new Error('ArgumentException: AddYears value is not finite.');
+    return this.AddMonths(Math.trunc(years) * 12);
+  };
+  CsDateOnly.prototype.ToDateTime = function (time, kind) {
+    if (!(time instanceof CsTimeOnly)) throw new TypeError('ArgumentException: DateOnly.ToDateTime expects a TimeOnly.');
+    var secOfDay = Math.floor(time._ticks / TICKS_PER_SECOND);
+    var rem = time._ticks - secOfDay * TICKS_PER_SECOND;
+    var st = utcSTFromParts(this._y, this._m, this._d, 0, 0, 0, 0);
+    return csDateTimeST(st.s + secOfDay, rem, kind === undefined ? 0 : Number(kind));
+  };
+  CsDateOnly.prototype.Equals = function (other) {
+    return other instanceof CsDateOnly && other._y === this._y && other._m === this._m && other._d === this._d;
+  };
+  CsDateOnly.prototype.CompareTo = function (other) {
+    if (!(other instanceof CsDateOnly)) return 1;
+    if (this._y !== other._y) return this._y < other._y ? -1 : 1;
+    if (this._m !== other._m) return this._m < other._m ? -1 : 1;
+    return this._d < other._d ? -1 : (this._d > other._d ? 1 : 0);
+  };
+  function dateOnlyIso(o) {
+    return padInt(o._y, 4) + '-' + padInt(o._m, 2) + '-' + padInt(o._d, 2);
+  }
+  function formatDateOnlyValue(o, format) {
+    if (format === undefined || format === null || format === '') return formatDateOnlyValue(o, 'yyyy-MM-dd');
+    var fmt = format;
+    if (/^[a-zA-Z]$/.test(fmt)) {
+      switch (fmt) {
+        case 'd': fmt = 'MM/dd/yyyy'; break;
+        case 'D': fmt = 'dddd, MMMM d, yyyy'; break;
+        case 'o': case 'O': fmt = 'yyyy-MM-dd'; break;
+        case 'm': case 'M': fmt = 'MMMM d'; break;
+        case 'y': case 'Y': fmt = 'yyyy MMMM'; break;
+        default: break;
+      }
+    }
+    var dt = csDateTimeST(dateOnlyClockSeconds(o), 0, 0);
+    return formatDateCustom(dt, fmt);
+  }
+  CsDateOnly.prototype.ToString = function (format) { return formatDateOnlyValue(this, format); };
+  CsDateOnly.prototype.toString = CsDateOnly.prototype.ToString;
+  CsDateOnly.prototype.valueOf = function () { return dateOnlyDayNumber(this); };
+
+  function parseDateOnlyValue(text) {
+    if (typeof text !== 'string') return null;
+    var s = text.trim();
+    if (!s) return null;
+    var m = /^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/.exec(s);
+    if (m) {
+      try { return dateOnlyMake(+m[1], +m[2], +m[3]); } catch (_) { return null; }
+    }
+    var dt = parseDateTimeValue(s);
+    if (!dt) return null;
+    try { return dateOnlyFromDateTime(dt); } catch (_) { return null; }
+  }
+  function dateOnlyDefault() { return dateOnlyMake(1, 1, 1); }
+  Object.defineProperty(CsDateOnly, 'MinValue', { get: function () { return dateOnlyMake(1, 1, 1); }, enumerable: false });
+  Object.defineProperty(CsDateOnly, 'MaxValue', { get: function () { return dateOnlyMake(9999, 12, 31); }, enumerable: false });
+  Object.defineProperty(CsDateOnly, 'Today', { get: function () {
+    var now = new Date();
+    return dateOnlyMake(now.getFullYear(), now.getMonth() + 1, now.getDate());
+  }, enumerable: false });
+  CsDateOnly.FromDateTime = function (dt) { return dateOnlyFromDateTime(dt); };
+  CsDateOnly.FromDayNumber = function (n) { return dateOnlyFromDayNumber(n); };
+  CsDateOnly.Parse = function (text) {
+    var d = parseDateOnlyValue(text);
+    if (d === null) throw new Error("FormatException: String '" + text + "' was not recognized as a valid DateOnly.");
+    return d;
+  };
+  CsDateOnly.TryParse = function (text, setter, def) {
+    var d = parseDateOnlyValue(text);
+    if (d === null) { if (setter) setter(def === undefined ? dateOnlyDefault() : def); return false; }
+    if (setter) setter(d);
+    return true;
+  };
+  function parseDateOnlyExactValue(text, format) {
+    if (Array.isArray(format)) {
+      for (var i = 0; i < format.length; i++) {
+        var one = parseDateOnlyExactValue(text, format[i]);
+        if (one !== null) return one;
+      }
+      return null;
+    }
+    var dt = parseExactDateTime(text, format);
+    if (dt === null) return null;
+    try { return dateOnlyFromDateTime(dt); } catch (_) { return null; }
+  }
+  CsDateOnly.ParseExact = function (text, format) {
+    var d = parseDateOnlyExactValue(text, format);
+    if (d === null) throw new Error("FormatException: String '" + text + "' was not recognized as a valid DateOnly with format '" + format + "'.");
+    return d;
+  };
+  CsDateOnly.TryParseExact = function (text, format, setter, def) {
+    var d = parseDateOnlyExactValue(text, format);
+    if (d === null) { if (setter) setter(def === undefined ? dateOnlyDefault() : def); return false; }
+    if (setter) setter(d);
+    return true;
+  };
+  CsDateOnly.Compare = function (a, b) { return a.CompareTo(b); };
+
+  // ---- TimeOnly (ticks since midnight 0..863999999999, arithmetic wraps 24h)
+
+  function timeOnlyFromTicks(ticks) {
+    ticks = Number(ticks);
+    if (!isFinite(ticks) || Math.floor(ticks) !== ticks) throw new Error('ArgumentOutOfRangeException: Ticks must be an integer.');
+    if (ticks < 0 || ticks >= TICKS_PER_DAY) throw new Error('ArgumentOutOfRangeException: Ticks must be between 0 and 863999999999.');
+    var o = Object.create(CsTimeOnly.prototype);
+    o._ticks = ticks;
+    return o;
+  }
+
+  function CsTimeOnly(a, b, c, d) {
+    var n = arguments.length;
+    if (n === 0) { this._ticks = 0; return; }
+    if (n === 1) { var built = timeOnlyFromTicks(a); this._ticks = built._ticks; return; }
+    if (n < 2 || n > 4) throw new Error('ArgumentException: unsupported TimeOnly constructor.');
+    var h = Number(a), mi = Number(b), sec = n >= 3 ? Number(c) : 0, ms = n >= 4 ? Number(d) : 0;
+    if (Math.floor(h) !== h || Math.floor(mi) !== mi || Math.floor(sec) !== sec || Math.floor(ms) !== ms) throw new Error('ArgumentOutOfRangeException: TimeOnly components must be integers.');
+    if (h < 0 || h > 23 || mi < 0 || mi > 59 || sec < 0 || sec > 59 || ms < 0 || ms > 999) throw new Error('ArgumentOutOfRangeException: TimeOnly component out of range.');
+    this._ticks = ((h * 60 + mi) * 60 + sec) * TICKS_PER_SECOND + ms * TICKS_PER_MS;
+  }
+
+  function timeOnlyGetter(name, fn) {
+    Object.defineProperty(CsTimeOnly.prototype, name, { get: fn, enumerable: false, configurable: true });
+  }
+  timeOnlyGetter('Hour', function () { return Math.floor(this._ticks / (3600 * TICKS_PER_SECOND)); });
+  timeOnlyGetter('Minute', function () { return Math.floor(this._ticks / (60 * TICKS_PER_SECOND)) % 60; });
+  timeOnlyGetter('Second', function () { return Math.floor(this._ticks / TICKS_PER_SECOND) % 60; });
+  timeOnlyGetter('Millisecond', function () { return Math.floor(this._ticks / TICKS_PER_MS) % 1000; });
+  timeOnlyGetter('Ticks', function () { return this._ticks; });
+
+  function timeOnlyAddTicks(o, delta) {
+    delta = Math.round(Number(delta));
+    if (!isFinite(delta)) throw new Error('ArgumentException: TimeOnly.Add value is not finite.');
+    var t = (o._ticks + delta) % TICKS_PER_DAY;
+    if (t < 0) t += TICKS_PER_DAY;
+    return timeOnlyFromTicks(t);
+  }
+  CsTimeOnly.prototype.Add = function (span) {
+    if (!(span instanceof CsTimeSpan)) throw new TypeError('ArgumentException: TimeOnly.Add expects a TimeSpan.');
+    return timeOnlyAddTicks(this, span._ticks);
+  };
+  CsTimeOnly.prototype.AddHours = function (v) { return timeOnlyAddTicks(this, Number(v) * 3600 * TICKS_PER_SECOND); };
+  CsTimeOnly.prototype.AddMinutes = function (v) { return timeOnlyAddTicks(this, Number(v) * 60 * TICKS_PER_SECOND); };
+  CsTimeOnly.prototype.AddSeconds = function (v) { return timeOnlyAddTicks(this, Number(v) * TICKS_PER_SECOND); };
+  CsTimeOnly.prototype.ToTimeSpan = function () { return tsFromTicks(this._ticks); };
+  CsTimeOnly.prototype.Equals = function (other) { return other instanceof CsTimeOnly && other._ticks === this._ticks; };
+  CsTimeOnly.prototype.CompareTo = function (other) {
+    if (!(other instanceof CsTimeOnly)) return 1;
+    return this._ticks < other._ticks ? -1 : (this._ticks > other._ticks ? 1 : 0);
+  };
+
+  function formatTimeCustom(ticks, fmt) {
+    var totalSec = Math.floor(ticks / TICKS_PER_SECOND);
+    var frac = ticks - totalSec * TICKS_PER_SECOND;
+    var h = Math.floor(totalSec / 3600), mi = Math.floor(totalSec / 60) % 60, sec = totalSec % 60;
+    var fracStr = padInt(frac, 7);
+    var out = '';
+    var i = 0;
+    while (i < fmt.length) {
+      var ch = fmt.charAt(i);
+      if (ch === "'" || ch === '"') {
+        var quote = ch; i++;
+        while (i < fmt.length && fmt.charAt(i) !== quote) { out += fmt.charAt(i); i++; }
+        i++;
+        continue;
+      }
+      if (ch === '\\') { i++; if (i < fmt.length) out += fmt.charAt(i++); continue; }
+      if (ch === '%') { i++; continue; }
+      var j = i;
+      while (j < fmt.length && fmt.charAt(j) === ch) j++;
+      var n = j - i;
+      switch (ch) {
+        case 'H': out += n >= 2 ? padInt(h, 2) : String(h); break;
+        case 'h': { var h12 = h % 12; if (h12 === 0) h12 = 12; out += n >= 2 ? padInt(h12, 2) : String(h12); break; }
+        case 'm': out += n >= 2 ? padInt(mi, 2) : String(mi); break;
+        case 's': out += n >= 2 ? padInt(sec, 2) : String(sec); break;
+        case 'f': out += fracStr.substring(0, Math.min(n, 7)); break;
+        case 'F': out += fracStr.substring(0, Math.min(n, 7)).replace(/0+$/, ''); break;
+        case 't': { var ampm = h < 12 ? 'AM' : 'PM'; out += n >= 2 ? ampm : ampm.charAt(0); break; }
+        default: { for (var k = 0; k < n; k++) out += ch; break; }
+      }
+      i = j;
+    }
+    return out;
+  }
+  function formatTimeOnlyValue(o, format) {
+    if (format === undefined || format === null || format === '') return formatTimeOnlyValue(o, 'HH:mm');
+    var fmt = format;
+    if (/^[a-zA-Z]$/.test(fmt)) {
+      if (fmt === 't') fmt = 'HH:mm';
+      else if (fmt === 'T') fmt = 'HH:mm:ss';
+      else if (fmt === 'o' || fmt === 'O') fmt = 'HH:mm:ss.fffffff';
+      else fmt = 'HH:mm';
+    }
+    return formatTimeCustom(o._ticks, fmt);
+  }
+  function timeOnlyJsonString(o) {
+    var totalSec = Math.floor(o._ticks / TICKS_PER_SECOND);
+    var frac = o._ticks - totalSec * TICKS_PER_SECOND;
+    var h = Math.floor(totalSec / 3600), mi = Math.floor(totalSec / 60) % 60, sec = totalSec % 60;
+    var out = padInt(h, 2) + ':' + padInt(mi, 2) + ':' + padInt(sec, 2);
+    if (frac > 0) {
+      var f = padInt(frac, 7).replace(/0+$/, '');
+      if (f) out += '.' + f;
+    }
+    return out;
+  }
+  CsTimeOnly.prototype.ToString = function (format) { return formatTimeOnlyValue(this, format); };
+  CsTimeOnly.prototype.toString = CsTimeOnly.prototype.ToString;
+  CsTimeOnly.prototype.valueOf = function () { return this._ticks; };
+
+  function timeOnlyFromDateTime(dt) {
+    if (!(dt instanceof CsDateTime)) throw new TypeError('ArgumentException: TimeOnly.FromDateTime expects a DateTime.');
+    var secOfDay = ((dt._s % 86400) + 86400) % 86400;
+    return timeOnlyFromTicks(secOfDay * TICKS_PER_SECOND + dt._t);
+  }
+  function parseTimeOnlyValue(text) {
+    if (typeof text !== 'string') return null;
+    var s = text.trim();
+    var m = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,7}))?)?$/.exec(s);
+    if (!m) return null;
+    var h = parseInt(m[1], 10), mi = parseInt(m[2], 10), sec = m[3] ? parseInt(m[3], 10) : 0;
+    if (h > 23 || mi > 59 || sec > 59) return null;
+    return timeOnlyFromTicks(((h * 60 + mi) * 60 + sec) * TICKS_PER_SECOND + fracDigitsToTicks(m[4]));
+  }
+  function timeOnlyDefault() { return timeOnlyFromTicks(0); }
+  Object.defineProperty(CsTimeOnly, 'MinValue', { get: function () { return timeOnlyFromTicks(0); }, enumerable: false });
+  Object.defineProperty(CsTimeOnly, 'MaxValue', { get: function () { return timeOnlyFromTicks(TICKS_PER_DAY - 1); }, enumerable: false });
+  CsTimeOnly.FromDateTime = function (dt) { return timeOnlyFromDateTime(dt); };
+  CsTimeOnly.FromTimeSpan = function (span) {
+    if (!(span instanceof CsTimeSpan)) throw new TypeError('ArgumentException: TimeOnly.FromTimeSpan expects a TimeSpan.');
+    return timeOnlyFromTicks(span._ticks);
+  };
+  CsTimeOnly.Parse = function (text) {
+    var t = parseTimeOnlyValue(text);
+    if (t === null) throw new Error("FormatException: String '" + text + "' was not recognized as a valid TimeOnly.");
+    return t;
+  };
+  CsTimeOnly.TryParse = function (text, setter, def) {
+    var t = parseTimeOnlyValue(text);
+    if (t === null) { if (setter) setter(def === undefined ? timeOnlyDefault() : def); return false; }
+    if (setter) setter(t);
+    return true;
+  };
+  CsTimeOnly.Compare = function (a, b) { return a.CompareTo(b); };
+
+  // ---- DateTimeOffset (UTC instant + offset minutes; Ticks are local clock ticks)
+
+  function tsToOffsetMinutes(span) {
+    if (!(span instanceof CsTimeSpan)) throw new TypeError('ArgumentException: offset must be a TimeSpan.');
+    var t = span._ticks;
+    var ticksPerMinute = 60 * TICKS_PER_SECOND;
+    if (t % ticksPerMinute !== 0) throw new Error('ArgumentException: Offset must be specified in whole minutes.');
+    return dtoValidateOffsetMinutes(t / ticksPerMinute);
+  }
+  function dtoValidateOffsetMinutes(offsetMinutes) {
+    offsetMinutes = Number(offsetMinutes);
+    if (!isFinite(offsetMinutes) || Math.floor(offsetMinutes) !== offsetMinutes) throw new Error('ArgumentException: Offset must be specified in whole minutes.');
+    if (offsetMinutes < -840 || offsetMinutes > 840) throw new Error('ArgumentOutOfRangeException: Offset must be within plus or minus 14 hours.');
+    return offsetMinutes;
+  }
+  function dtoMake(utcS, utcT, offsetMinutes) {
+    offsetMinutes = dtoValidateOffsetMinutes(offsetMinutes);
+    utcS = Number(utcS);
+    utcT = Math.round(Number(utcT));
+    if (!isFinite(utcS) || !isFinite(utcT) || Math.floor(utcS) !== utcS) throw new Error('ArgumentOutOfRangeException: invalid DateTimeOffset value.');
+    while (utcT < 0) { utcT += TICKS_PER_SECOND; utcS -= 1; }
+    while (utcT >= TICKS_PER_SECOND) { utcT -= TICKS_PER_SECOND; utcS += 1; }
+    var minS = -EPOCH_OFFSET_SECONDS, maxS = 253402300799;
+    if (utcS < minS || utcS > maxS || (utcS === maxS && utcT > 9999999)) {
+      throw new Error('ArgumentOutOfRangeException: The UTC time represented is out of range of DateTimeOffset.');
+    }
+    var o = Object.create(CsDateTimeOffset.prototype);
+    o._utcS = utcS; o._utcT = utcT; o._o = offsetMinutes;
+    return o;
+  }
+  function dtoFromWallParts(y, mo, d, h, mi, sec, fracTicks, offsetMinutes) {
+    var st = utcSTFromParts(y, mo, d, h || 0, mi || 0, sec || 0, 0);
+    return dtoMake(st.s - offsetMinutes * 60, fracTicks || 0, offsetMinutes);
+  }
+  function dtoFromDateTimeOffset(dt, span) {
+    if (!(dt instanceof CsDateTime)) throw new TypeError('ArgumentException: DateTimeOffset constructor expects a DateTime.');
+    var off = tsToOffsetMinutes(span);
+    return dtoMake(dt._s - off * 60, dt._t, off);
+  }
+  function dtoFromDateTimeDefault(dt) {
+    if (!(dt instanceof CsDateTime)) throw new TypeError('ArgumentException: DateTimeOffset constructor expects a DateTime.');
+    if (dt._kind === 1) return dtoMake(dt._s, dt._t, 0);
+    var off = localOffsetMinutesForWallPartsFromClock(dt._s, dt._t);
+    return dtoMake(dt._s - off * 60, dt._t, off);
+  }
+  function localOffsetMinutesForWallPartsFromClock(clockS, clockT) {
+    var date = new Date(clockS * 1000);
+    return -date.getTimezoneOffset();
+  }
+  function dtoFromEpochMs(ms, offsetMinutes) {
+    var sec = Math.floor(ms / 1000);
+    var remMs = ms - sec * 1000;
+    return dtoMake(sec, Math.round(remMs * TICKS_PER_MS), offsetMinutes);
+  }
+
+  function CsDateTimeOffset(a, b, c, d, e, f, g, h) {
+    var n = arguments.length;
+    if (n === 0) { this._utcS = -EPOCH_OFFSET_SECONDS; this._utcT = 0; this._o = 0; return; }
+    var built;
+    if (n === 1) {
+      built = dtoFromDateTimeDefault(a);
+    } else if (n === 2) {
+      if (a instanceof CsDateTime) built = dtoFromDateTimeOffset(a, b);
+      else if (typeof a === 'number' && b instanceof CsTimeSpan) {
+        var off = tsToOffsetMinutes(b);
+        var wholeSec = Math.floor(a / TICKS_PER_SECOND);
+        var frac = Math.round(a - wholeSec * TICKS_PER_SECOND);
+        built = dtoMake(wholeSec - EPOCH_OFFSET_SECONDS - off * 60, frac, off);
+      } else throw new Error('ArgumentException: unsupported DateTimeOffset constructor.');
+    } else if (n === 7) {
+      var off7 = tsToOffsetMinutes(g);
+      built = dtoFromWallParts(a, b, c, d, e, f, 0, off7);
+    } else if (n === 8) {
+      var off8 = tsToOffsetMinutes(h);
+      var st8 = utcSTFromParts(a, b, c, d, e, f, g);
+      built = dtoMake(st8.s - off8 * 60, st8.t, off8);
+    } else {
+      throw new Error('ArgumentException: unsupported DateTimeOffset constructor.');
+    }
+    this._utcS = built._utcS; this._utcT = built._utcT; this._o = built._o;
+  }
+
+  function dtoLocalParts(dto) {
+    return calendarPartsFromSeconds(dto._utcS + dto._o * 60);
+  }
+  function dtoLocalDateTime(dto) {
+    var p = dtoLocalParts(dto);
+    var st = utcSTFromParts(p.y, p.mo, p.d, p.h, p.mi, p.s, 0);
+    return csDateTimeST(st.s, dto._utcT, 0);
+  }
+  function dtoUtcDateTime(dto) { return csDateTimeST(dto._utcS, dto._utcT, 1); }
+  function dtoGetter(name, fn) {
+    Object.defineProperty(CsDateTimeOffset.prototype, name, { get: fn, enumerable: false, configurable: true });
+  }
+  dtoGetter('Year', function () { return dtoLocalParts(this).y; });
+  dtoGetter('Month', function () { return dtoLocalParts(this).mo; });
+  dtoGetter('Day', function () { return dtoLocalParts(this).d; });
+  dtoGetter('Hour', function () { return dtoLocalParts(this).h; });
+  dtoGetter('Minute', function () { return dtoLocalParts(this).mi; });
+  dtoGetter('Second', function () { return dtoLocalParts(this).s; });
+  dtoGetter('Millisecond', function () { return Math.floor(this._utcT / TICKS_PER_MS); });
+  dtoGetter('DayOfWeek', function () { return dtoLocalParts(this).dow; });
+  dtoGetter('DayOfYear', function () {
+    var p = dtoLocalParts(this);
+    var start = utcSecFromParts(p.y, 1, 1, 0, 0, 0);
+    return Math.floor(((this._utcS + this._o * 60) - start) / 86400) + 1;
+  });
+  dtoGetter('Date', function () {
+    var p = dtoLocalParts(this);
+    var st = utcSTFromParts(p.y, p.mo, p.d, 0, 0, 0, 0);
+    return csDateTimeST(st.s, 0, 0);
+  });
+  dtoGetter('TimeOfDay', function () {
+    var p = dtoLocalParts(this);
+    return tsFromTicks(((p.h * 3600 + p.mi * 60 + p.s) * TICKS_PER_SECOND) + this._utcT);
+  });
+  dtoGetter('Ticks', function () {
+    return ((this._utcS + this._o * 60 + EPOCH_OFFSET_SECONDS) * TICKS_PER_SECOND) + this._utcT;
+  });
+  dtoGetter('UtcTicks', function () {
+    return ((this._utcS + EPOCH_OFFSET_SECONDS) * TICKS_PER_SECOND) + this._utcT;
+  });
+  dtoGetter('Offset', function () { return tsFromTicks(this._o * 60 * TICKS_PER_SECOND); });
+  dtoGetter('DateTime', function () { return dtoLocalDateTime(this); });
+  dtoGetter('UtcDateTime', function () { return dtoUtcDateTime(this); });
+  dtoGetter('LocalDateTime', function () {
+    var utcMs = this._utcS * 1000 + Math.floor(this._utcT / TICKS_PER_MS);
+    var localOff = localOffsetMinutesAtUtcMs(utcMs);
+    var p = calendarPartsFromSeconds(this._utcS + localOff * 60);
+    var st = utcSTFromParts(p.y, p.mo, p.d, p.h, p.mi, p.s, 0);
+    return csDateTimeST(st.s, this._utcT, 2);
+  });
+
+  function dtoAddTicks(dto, deltaTicks) {
+    deltaTicks = Math.round(Number(deltaTicks));
+    if (!isFinite(deltaTicks)) throw new Error('ArgumentException: invalid TimeSpan delta.');
+    var secPart = Math.floor(deltaTicks / TICKS_PER_SECOND);
+    var rem = deltaTicks - secPart * TICKS_PER_SECOND;
+    return dtoMake(dto._utcS + secPart, dto._utcT + rem, dto._o);
+  }
+  CsDateTimeOffset.prototype.AddDays = function (v) { return dtoAddTicks(this, Number(v) * TICKS_PER_DAY); };
+  CsDateTimeOffset.prototype.AddHours = function (v) { return dtoAddTicks(this, Number(v) * 3600 * TICKS_PER_SECOND); };
+  CsDateTimeOffset.prototype.AddMinutes = function (v) { return dtoAddTicks(this, Number(v) * 60 * TICKS_PER_SECOND); };
+  CsDateTimeOffset.prototype.AddSeconds = function (v) { return dtoAddTicks(this, Number(v) * TICKS_PER_SECOND); };
+  CsDateTimeOffset.prototype.AddMilliseconds = function (v) { return dtoAddTicks(this, Number(v) * TICKS_PER_MS); };
+  CsDateTimeOffset.prototype.AddTicks = function (v) { return dtoAddTicks(this, v); };
+  CsDateTimeOffset.prototype.AddMonths = function (months) {
+    months = Number(months);
+    if (!isFinite(months)) throw new Error('ArgumentException: AddMonths value is not finite.');
+    months = Math.trunc(months);
+    var p = dtoLocalParts(this);
+    var total = p.y * 12 + (p.mo - 1) + months;
+    var y = Math.floor(total / 12);
+    var m = total - y * 12 + 1;
+    if (y < 1 || y > 9999) throw new Error('ArgumentOutOfRangeException: The added months are out of range.');
+    var day = Math.min(p.d, daysInMonth(y, m));
+    var st = utcSTFromParts(y, m, day, p.h, p.mi, p.s, 0);
+    return dtoMake(st.s - this._o * 60, this._utcT, this._o);
+  };
+  CsDateTimeOffset.prototype.AddYears = function (years) {
+    years = Number(years);
+    if (!isFinite(years)) throw new Error('ArgumentException: AddYears value is not finite.');
+    return this.AddMonths(Math.trunc(years) * 12);
+  };
+  CsDateTimeOffset.prototype.Add = function (span) {
+    if (!(span instanceof CsTimeSpan)) throw new TypeError('ArgumentException: DateTimeOffset.Add expects a TimeSpan.');
+    return dtoAddTicks(this, span._ticks);
+  };
+  CsDateTimeOffset.prototype.Subtract = function (value) {
+    if (value instanceof CsTimeSpan) return dtoAddTicks(this, -value._ticks);
+    if (value instanceof CsDateTimeOffset) {
+      return tsFromTicks((this._utcS - value._utcS) * TICKS_PER_SECOND + (this._utcT - value._utcT));
+    }
+    throw new TypeError('ArgumentException: DateTimeOffset.Subtract expects a TimeSpan or DateTimeOffset.');
+  };
+  CsDateTimeOffset.prototype.ToOffset = function (span) {
+    var off = tsToOffsetMinutes(span);
+    return dtoMake(this._utcS, this._utcT, off);
+  };
+  CsDateTimeOffset.prototype.ToUniversalTime = function () { return dtoMake(this._utcS, this._utcT, 0); };
+  CsDateTimeOffset.prototype.ToLocalTime = function () {
+    var utcMs = this._utcS * 1000;
+    var off = localOffsetMinutesAtUtcMs(utcMs);
+    return dtoMake(this._utcS, this._utcT, off);
+  };
+  CsDateTimeOffset.prototype.ToUnixTimeSeconds = function () { return this._utcS; };
+  CsDateTimeOffset.prototype.ToUnixTimeMilliseconds = function () { return this._utcS * 1000 + Math.floor(this._utcT / TICKS_PER_MS); };
+  CsDateTimeOffset.prototype.Equals = function (other) {
+    return other instanceof CsDateTimeOffset && other._utcS === this._utcS && other._utcT === this._utcT;
+  };
+  CsDateTimeOffset.prototype.CompareTo = function (other) {
+    if (!(other instanceof CsDateTimeOffset)) return 1;
+    if (this._utcS !== other._utcS) return this._utcS < other._utcS ? -1 : 1;
+    return this._utcT < other._utcT ? -1 : (this._utcT > other._utcT ? 1 : 0);
+  };
+
+  var DTO_FORMAT_MAP = {
+    d: 'MM/dd/yyyy', D: 'dddd, MMMM d, yyyy', f: 'dddd, MMMM d, yyyy HH:mm', F: 'dddd, MMMM d, yyyy HH:mm:ss',
+    g: 'MM/dd/yyyy HH:mm', G: 'MM/dd/yyyy HH:mm:ss', m: 'MMMM d', M: 'MMMM d',
+    o: 'yyyy-MM-ddTHH:mm:ss.fffffffzzz', O: 'yyyy-MM-ddTHH:mm:ss.fffffffzzz',
+    s: 'yyyy-MM-ddTHH:mm:ss', t: 'HH:mm', T: 'HH:mm:ss', y: 'yyyy MMMM', Y: 'yyyy MMMM'
+  };
+  var DTO_STANDARD_FORMATS = {
+    d: 'MM/dd/yyyy', D: 'dddd, MMMM d, yyyy', f: 'dddd, MMMM d, yyyy HH:mm', F: 'dddd, MMMM d, yyyy HH:mm:ss',
+    g: 'MM/dd/yyyy HH:mm', G: 'MM/dd/yyyy HH:mm:ss', m: 'MMMM d', M: 'MMMM d',
+    o: 'yyyy-MM-ddTHH:mm:ss.fffffffzzz', O: 'yyyy-MM-ddTHH:mm:ss.fffffffzzz',
+    s: 'yyyy-MM-ddTHH:mm:ss', u: 'yyyy-MM-dd HH:mm:ss"Z"', t: 'HH:mm', T: 'HH:mm:ss',
+    y: 'yyyy MMMM', Y: 'yyyy MMMM', r: 'ddd, dd MMM yyyy HH:mm:ss "GMT"', R: 'ddd, dd MMM yyyy HH:mm:ss "GMT"'
+  };
+  function formatDateTimeOffset(dto, format) {
+    if (format === undefined || format === null || format === '') return formatDateTimeOffset(dto, 'MM/dd/yyyy HH:mm:ss zzz');
+    if (/^[a-zA-Z]$/.test(format)) {
+      if (format === 'u') return formatDateCustom(dtoLocalDateTime(dto.ToUniversalTime()), 'yyyy-MM-dd HH:mm:ss"Z"');
+      if (format === 'r' || format === 'R') return formatDateCustom(dtoLocalDateTime(dto.ToUniversalTime()), 'ddd, dd MMM yyyy HH:mm:ss "GMT"');
+      format = DTO_FORMAT_MAP[format] || format;
+    }
+    return formatDateCustom(dtoLocalDateTime(dto), format, dto._o);
+  }
+  function dtoIsoString(dto) {
+    var base = formatDateCustom(dtoLocalDateTime(dto), 'yyyy-MM-ddTHH:mm:ss');
+    if (dto._utcT > 0) {
+      var frac = padInt(dto._utcT, 7).replace(/0+$/, '');
+      if (frac) base += '.' + frac;
+    }
+    return base + formatOffsetMinutes(dto._o, 3);
+  }
+  CsDateTimeOffset.prototype.ToString = function (format) { return formatDateTimeOffset(this, format); };
+  CsDateTimeOffset.prototype.toString = CsDateTimeOffset.prototype.ToString;
+  CsDateTimeOffset.prototype.valueOf = function () { return this._utcS * 1000 + this._utcT / TICKS_PER_MS; };
+
+  function parseDateTimeOffsetValue(text) {
+    if (typeof text !== 'string') return null;
+    var s = text.trim();
+    if (!s) return null;
+    var m = /^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,7}))?)?)?\s*(Z|z|[+-]\d{2}:?\d{2})?$/.exec(s);
+    if (!m) return null;
+    var y = +m[1], mo = +m[2], d = +m[3];
+    var h = +(m[4] || 0), mi = +(m[5] || 0), sec = +(m[6] || 0);
+    var frac = fracDigitsToTicks(m[7]);
+    var off;
+    if (m[8] === undefined) {
+      off = localOffsetMinutesForWall(y, mo, d, h, mi, sec);
+    } else if (m[8] === 'Z' || m[8] === 'z') {
+      off = 0;
+    } else {
+      var os = m[8];
+      var sign = os.charAt(0) === '-' ? -1 : 1;
+      var digits = os.slice(1).replace(':', '');
+      var oh = parseInt(digits.slice(0, 2), 10), om = parseInt(digits.slice(2, 4), 10);
+      if (oh > 14 || om > 59 || (oh === 14 && om !== 0)) return null;
+      off = sign * (oh * 60 + om);
+    }
+    try {
+      var st = utcSTFromParts(y, mo, d, h, mi, sec, 0);
+      return dtoMake(st.s - off * 60, frac, off);
+    } catch (_) { return null; }
+  }
+  function dtoDefault() { return dtoMake(-EPOCH_OFFSET_SECONDS, 0, 0); }
+  Object.defineProperty(CsDateTimeOffset, 'MinValue', { get: function () { return dtoMake(-EPOCH_OFFSET_SECONDS, 0, 0); }, enumerable: false });
+  Object.defineProperty(CsDateTimeOffset, 'MaxValue', { get: function () { return dtoMake(253402300799, 9999999, 0); }, enumerable: false });
+  Object.defineProperty(CsDateTimeOffset, 'Now', { get: function () {
+    var nowMs = Date.now();
+    return dtoFromEpochMs(nowMs, localOffsetMinutesAtUtcMs(nowMs));
+  }, enumerable: false });
+  Object.defineProperty(CsDateTimeOffset, 'UtcNow', { get: function () { return dtoFromEpochMs(Date.now(), 0); }, enumerable: false });
+  CsDateTimeOffset.Parse = function (text) {
+    var d = parseDateTimeOffsetValue(text);
+    if (d === null) throw new Error("FormatException: String '" + text + "' was not recognized as a valid DateTimeOffset.");
+    return d;
+  };
+  CsDateTimeOffset.TryParse = function (text, setter, def) {
+    var d = parseDateTimeOffsetValue(text);
+    if (d === null) { if (setter) setter(def === undefined ? dtoDefault() : def); return false; }
+    if (setter) setter(d);
+    return true;
+  };
+  function parseDateTimeOffsetExactOne(text, format) {
+    var parts = parseExactParts(text, format, DTO_STANDARD_FORMATS);
+    if (parts === null) return null;
+    var off = parts.offsetMinutes;
+    if (off === null || off === undefined) {
+      if (format === 'u' || format === 'U' || format === 'r' || format === 'R') off = 0;
+      else off = localOffsetMinutesForWall(parts.y, parts.mo, parts.d, parts.h, parts.mi, parts.sec);
+    }
+    try {
+      return dtoMake(parts.clockS - off * 60, parts.fracTicks, off);
+    } catch (_) { return null; }
+  }
+  function parseDateTimeOffsetExactValue(text, format) {
+    if (Array.isArray(format)) {
+      for (var i = 0; i < format.length; i++) {
+        var one = parseDateTimeOffsetExactOne(text, format[i]);
+        if (one !== null) return one;
+      }
+      return null;
+    }
+    return parseDateTimeOffsetExactOne(text, format);
+  }
+  CsDateTimeOffset.ParseExact = function (text, format) {
+    var d = parseDateTimeOffsetExactValue(text, format);
+    if (d === null) throw new Error("FormatException: String '" + text + "' was not recognized as a valid DateTimeOffset with format '" + format + "'.");
+    return d;
+  };
+  CsDateTimeOffset.TryParseExact = function (text, format, setter, def) {
+    var d = parseDateTimeOffsetExactValue(text, format);
+    if (d === null) { if (setter) setter(def === undefined ? dtoDefault() : def); return false; }
+    if (setter) setter(d);
+    return true;
+  };
+  CsDateTimeOffset.Compare = function (a, b) { return a.CompareTo(b); };
+  CsDateTimeOffset.Equals = function (a, b) { return a.Equals(b); };
+  CsDateTimeOffset.Diff = function (a, b) { return a.Subtract(b); };
+  CsDateTimeOffset.AddSpan = function (a, span) { return a.Add(span); };
+  CsDateTimeOffset.SubtractSpan = function (a, span) { return a.Subtract(span); };
+
+  // ---- SortedSet<T> (natural ordering via csCompare, value equality)
+
+  function ssLowerBound(arr, v, compareFn) {
+    var lo = 0, hi = arr.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (compareFn(arr[mid], v) < 0) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  function SortedSet(items, comparer) {
+    this._a = [];
+    this._cmp = comparer || null;
+    if (items !== undefined && items !== null) {
+      var a = toArray(items);
+      for (var i = 0; i < a.length; i++) this.Add(a[i]);
+    }
+  }
+  SortedSet.prototype._compare = function (a, b) { return this._cmp ? this._cmp.Compare(a, b) : csCompare(a, b); };
+  Object.defineProperty(SortedSet.prototype, 'Count', { get: function () { return this._a.length; }, enumerable: false, configurable: true });
+  Object.defineProperty(SortedSet.prototype, 'Min', { get: function () {
+    if (!this._a.length) throw new Error('InvalidOperationException: Sequence contains no elements');
+    return this._a[0];
+  }, enumerable: false, configurable: true });
+  Object.defineProperty(SortedSet.prototype, 'Max', { get: function () {
+    if (!this._a.length) throw new Error('InvalidOperationException: Sequence contains no elements');
+    return this._a[this._a.length - 1];
+  }, enumerable: false, configurable: true });
+  SortedSet.prototype._bound = function (arr, v) {
+    var self = this;
+    return ssLowerBound(arr, v, function (x, y) { return self._compare(x, y); });
+  };
+  SortedSet.prototype.Add = function (v) {
+    var a = this._a, i = this._bound(a, v);
+    if (i < a.length && this._compare(a[i], v) === 0) return false;
+    a.splice(i, 0, v);
+    return true;
+  };
+  SortedSet.prototype.Remove = function (v) {
+    var a = this._a, i = this._bound(a, v);
+    if (i < a.length && this._compare(a[i], v) === 0) { a.splice(i, 1); return true; }
+    return false;
+  };
+  SortedSet.prototype.Contains = function (v) {
+    var a = this._a, i = this._bound(a, v);
+    return i < a.length && this._compare(a[i], v) === 0;
+  };
+  SortedSet.prototype.Clear = function () { this._a.length = 0; };
+  SortedSet.prototype.GetViewBetween = function (lowerValue, upperValue) {
+    if (this._compare(lowerValue, upperValue) > 0) throw new Error('ArgumentException: lowerValue is greater than upperValue.');
+    var out = new SortedSet(undefined, this._cmp);
+    for (var i = 0; i < this._a.length; i++) {
+      var v = this._a[i];
+      if (this._compare(v, lowerValue) >= 0 && this._compare(v, upperValue) <= 0) out.Add(v);
+    }
+    return out;
+  };
+  SortedSet.prototype.UnionWith = function (other) {
+    var a = toArray(other);
+    for (var i = 0; i < a.length; i++) this.Add(a[i]);
+  };
+  SortedSet.prototype.IntersectWith = function (other) {
+    var keep = new SortedSet(other, this._cmp);
+    var self = this;
+    this._a = this._a.filter(function (v) { return keep.Contains(v); });
+  };
+  SortedSet.prototype.ExceptWith = function (other) {
+    var drop = new SortedSet(other, this._cmp);
+    this._a = this._a.filter(function (v) { return !drop.Contains(v); });
+  };
+  SortedSet.prototype.SymmetricExceptWith = function (other) {
+    var a = toArray(other), result = new SortedSet(this._a, this._cmp);
+    for (var i = 0; i < a.length; i++) {
+      if (result.Contains(a[i])) result.Remove(a[i]);
+      else result.Add(a[i]);
+    }
+    this._a = result._a;
+  };
+  SortedSet.prototype.IsSubsetOf = function (other) {
+    var o = new SortedSet(other, this._cmp);
+    if (this._a.length > o._a.length) return false;
+    for (var i = 0; i < this._a.length; i++) if (!o.Contains(this._a[i])) return false;
+    return true;
+  };
+  SortedSet.prototype.IsSupersetOf = function (other) {
+    var a = toArray(other);
+    for (var i = 0; i < a.length; i++) if (!this.Contains(a[i])) return false;
+    return true;
+  };
+  SortedSet.prototype.IsProperSubsetOf = function (other) {
+    var o = new SortedSet(other, this._cmp);
+    return this._a.length < o._a.length && this.IsSubsetOf(o);
+  };
+  SortedSet.prototype.IsProperSupersetOf = function (other) {
+    var o = new SortedSet(other, this._cmp);
+    return this._a.length > o._a.length && this.IsSupersetOf(o);
+  };
+  SortedSet.prototype.Overlaps = function (other) {
+    var a = toArray(other);
+    for (var i = 0; i < a.length; i++) if (this.Contains(a[i])) return true;
+    return false;
+  };
+  SortedSet.prototype.SetEquals = function (other) {
+    var o = new SortedSet(other, this._cmp);
+    return this._a.length === o._a.length && this.IsSubsetOf(o);
+  };
+  SortedSet.prototype.RemoveWhere = function (pred) {
+    var kept = [], removed = 0;
+    for (var i = 0; i < this._a.length; i++) {
+      if (pred(this._a[i])) removed++;
+      else kept.push(this._a[i]);
+    }
+    this._a = kept;
+    return removed;
+  };
+  SortedSet.prototype.ToArray = function () { return this._a.slice(); };
+  SortedSet.prototype.ToList = function () { return new List(this._a.slice()); };
+  SortedSet.prototype[Symbol.iterator] = function () { return this._a[Symbol.iterator](); };
+
+  // ---- SortedDictionary<TKey,TValue> (sorted key iteration, insertion ordered map backing)
+
+  function sdSortedKeys(dict) {
+    var keys = Array.from(dict._m.keys());
+    if (dict._cmp) {
+      var cmp = dict._cmp;
+      keys.sort(function (a, b) { return cmp.Compare(a, b); });
+    } else {
+      keys.sort(csCompare);
+    }
+    return keys;
+  }
+  function sdEntries(dict) {
+    var keys = sdSortedKeys(dict);
+    var out = [];
+    for (var i = 0; i < keys.length; i++) out.push({ Key: keys[i], Value: dict._m.get(keys[i]) });
+    return out;
+  }
+  function SortedDictionary(source, comparer) {
+    this._m = new Map();
+    this._cmp = comparer || null;
+    this._norm = csKeyNormalizer(this._cmp);
+    this._idx = new Map();
+    if (source === undefined || source === null) return;
+    if (source instanceof SortedDictionary || source instanceof Dictionary) {
+      var self = this;
+      source._m.forEach(function (v, k) { self.SetItem(k, v); });
+      return;
+    }
+    var a = toArray(source);
+    for (var i = 0; i < a.length; i++) {
+      var e = a[i];
+      if (Array.isArray(e) && e.length >= 2) this.SetItem(e[0], e[1]);
+      else if (e && typeof e === 'object' && Object.prototype.hasOwnProperty.call(e, 'Key')) this.SetItem(e.Key, e.Value);
+      else throw new TypeError('ArgumentException: unsupported SortedDictionary initializer entry.');
+    }
+  }
+  Object.defineProperty(SortedDictionary.prototype, 'Count', { get: function () { return this._m.size; }, enumerable: false, configurable: true });
+  Object.defineProperty(SortedDictionary.prototype, 'Keys', {
+    get: function () { return new List(sdSortedKeys(this)); }, enumerable: false, configurable: true
+  });
+  Object.defineProperty(SortedDictionary.prototype, 'Values', {
+    get: function () {
+      var self = this;
+      return new List(sdSortedKeys(this).map(function (k) { return self._m.get(k); }));
+    }, enumerable: false, configurable: true
+  });
+  SortedDictionary.prototype._keyOf = function (k) {
+    return this._norm ? this._norm(k) : csValueKey(k);
+  };
+  SortedDictionary.prototype._hasKey = function (k) {
+    return this._idx.has(this._keyOf(k));
+  };
+  SortedDictionary.prototype._realKey = function (k) {
+    return this._idx.get(this._keyOf(k));
+  };
+  SortedDictionary.prototype.Add = function (k, v) {
+    if (this._hasKey(k)) throw new Error('ArgumentException: An item with the same key has already been added: ' + k);
+    this.SetItem(k, v);
+  };
+  SortedDictionary.prototype.SetItem = function (k, v) {
+    var nk = this._keyOf(k);
+    if (this._idx.has(nk)) { this._m.set(this._idx.get(nk), v); return; }
+    this._m.set(k, v);
+    this._idx.set(nk, k);
+  };
+  SortedDictionary.prototype.GetItem = function (k) {
+    if (!this._hasKey(k)) throw new Error('KeyNotFoundException: The given key ' + k + ' was not present in the dictionary.');
+    return this._m.get(this._realKey(k));
+  };
+  SortedDictionary.prototype.Remove = function (k) {
+    var nk = this._keyOf(k);
+    if (!this._idx.has(nk)) return false;
+    var orig = this._idx.get(nk);
+    this._idx.delete(nk);
+    return this._m.delete(orig);
+  };
+  SortedDictionary.prototype.Clear = function () { this._m.clear(); this._idx.clear(); };
+  SortedDictionary.prototype.ContainsKey = function (k) { return this._hasKey(k); };
+  SortedDictionary.prototype.ContainsValue = function (v) {
+    var found = false;
+    this._m.forEach(function (val) { if (val === v) found = true; });
+    return found;
+  };
+  SortedDictionary.prototype.GetValueOrDefault = function (key, def) {
+    if (this._hasKey(key)) return this._m.get(this._realKey(key));
+    return def === undefined ? null : def;
+  };
+  SortedDictionary.prototype[Symbol.iterator] = function () { return sdEntries(this)[Symbol.iterator](); };
+
+  // ---- System.Array helpers (Sort/IndexOf/Exists/FindIndex)
+
+  function arraySort(arr, comparer) {
+    arr.sort(toComparerFn(comparer, csCompare));
+  }
+  function arraySortRange(arr, index, length, comparer) {
+    index = Number(index);
+    length = Number(length);
+    if (index < 0 || length < 0 || index + length > arr.length) throw new RangeError('ArgumentException: Index and length out of range.');
+    var sub = arr.slice(index, index + length).sort(toComparerFn(comparer, csCompare));
+    for (var i = 0; i < sub.length; i++) arr[index + i] = sub[i];
+  }
+  function arraySortPairsRange(keys, items, index, length, comparer) {
+    index = Number(index);
+    length = Number(length);
+    if (index < 0 || length < 0 || index + length > keys.length) throw new RangeError('ArgumentException: Index and length out of range.');
+    var cmp = toComparerFn(comparer, csCompare);
+    var order = [];
+    for (var i = 0; i < length; i++) order.push(i);
+    order.sort(function (x, y) {
+      var r = cmp(keys[index + x], keys[index + y]);
+      return r !== 0 ? r : x - y;
+    });
+    var kCopy = keys.slice(index, index + length);
+    var vCopy = items.slice(index, index + length);
+    for (var j = 0; j < length; j++) {
+      keys[index + j] = kCopy[order[j]];
+      items[index + j] = vCopy[order[j]];
+    }
+  }
+  function arraySortPairs(keys, items, comparer) {
+    arraySortPairsRange(keys, items, 0, keys.length, comparer);
+  }
+  function arrayIndexOf(arr, value, start, count) {
+    if (!Array.isArray(arr)) arr = toArray(arr);
+    var s = start === undefined || start === null ? 0 : Number(start);
+    var c = count === undefined || count === null ? arr.length - s : Number(count);
+    for (var i = s; i < s + c && i < arr.length; i++) {
+      if (arr[i] === value) return i;
+    }
+    return -1;
+  }
+  function arrayExists(arr, pred) {
+    var a = toArray(arr);
+    for (var i = 0; i < a.length; i++) if (pred(a[i])) return true;
+    return false;
+  }
+  function arrayFindIndex(arr, pred) {
+    var a = toArray(arr);
+    for (var i = 0; i < a.length; i++) if (pred(a[i])) return i;
+    return -1;
+  }
+
+  // ---- AwAUI.Platform.PreferencesStore shim: synchronous memory cache + wx/localStorage sync persistence
+  var PREF_STORAGE_PREFIX = 'awa2wx.prefs.';
+  var prefsCache = {};
+  function prefsStorageGet(key) {
+    try {
+      if (typeof wx !== 'undefined' && wx && typeof wx.getStorageSync === 'function') {
+        var exists = true;
+        if (typeof wx.getStorageInfoSync === 'function') {
+          try {
+            var info = wx.getStorageInfoSync();
+            exists = !info || !info.keys || info.keys.indexOf(key) >= 0;
+          } catch (_) { /* assume present */ }
+        }
+        if (exists) return wx.getStorageSync(key);
+        return undefined;
+      }
+      if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function') {
+        var raw = localStorage.getItem(PREF_STORAGE_PREFIX + key);
+        return raw === null ? undefined : raw;
+      }
+    } catch (_) { }
+    return undefined;
+  }
+  function prefsStorageSet(key, value) {
+    try {
+      if (typeof wx !== 'undefined' && wx && typeof wx.setStorageSync === 'function') {
+        wx.setStorageSync(key, value);
+      } else if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.setItem === 'function') {
+        localStorage.setItem(PREF_STORAGE_PREFIX + key, value);
+      }
+    } catch (_) { }
+  }
+  function prefsStorageRemove(key) {
+    try {
+      if (typeof wx !== 'undefined' && wx && typeof wx.removeStorageSync === 'function') {
+        wx.removeStorageSync(key);
+      } else if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.removeItem === 'function') {
+        localStorage.removeItem(PREF_STORAGE_PREFIX + key);
+      }
+    } catch (_) { }
+  }
+  function prefsGetRaw(key) {
+    if (Object.prototype.hasOwnProperty.call(prefsCache, key)) return prefsCache[key];
+    var stored = prefsStorageGet(key);
+    if (stored !== undefined && stored !== null) {
+      prefsCache[key] = String(stored);
+      return prefsCache[key];
+    }
+    return undefined;
+  }
+  function prefsSetRaw(key, value) {
+    prefsCache[key] = value;
+    prefsStorageSet(key, value);
+  }
+  var prefsApi = {
+    GetString: function (key, def) {
+      var v = prefsGetRaw(key);
+      if (v === undefined) return def === undefined ? null : def;
+      return v;
+    },
+    SetString: function (key, value) { prefsSetRaw(key, str(value)); },
+    Get: function (key, def) { return prefsApi.GetString(key, def); },
+    Set: function (key, value) { prefsApi.SetString(key, value); },
+    GetInt: function (key, def) {
+      var v = prefsGetRaw(key);
+      if (v === undefined) return def === undefined ? 0 : def;
+      var n = parseInt(v, 10);
+      return isNaN(n) ? (def === undefined ? 0 : def) : n;
+    },
+    SetInt: function (key, value) { prefsSetRaw(key, String(Math.trunc(Number(value)))); },
+    GetLong: function (key, def) { return prefsApi.GetInt(key, def); },
+    SetLong: function (key, value) { prefsApi.SetInt(key, value); },
+    GetDouble: function (key, def) {
+      var v = prefsGetRaw(key);
+      if (v === undefined) return def === undefined ? 0 : def;
+      var n = Number(v);
+      return isNaN(n) ? (def === undefined ? 0 : def) : n;
+    },
+    SetDouble: function (key, value) { prefsSetRaw(key, String(Number(value))); },
+    GetBool: function (key, def) {
+      var v = prefsGetRaw(key);
+      if (v === undefined) return def === undefined ? false : def;
+      var s = String(v).toLowerCase();
+      if (s === 'true' || s === '1') return true;
+      if (s === 'false' || s === '0') return false;
+      return def === undefined ? false : def;
+    },
+    SetBool: function (key, value) { prefsSetRaw(key, value ? 'true' : 'false'); },
+    ContainsKey: function (key) { return prefsGetRaw(key) !== undefined; },
+    Remove: function (key) {
+      var had = prefsGetRaw(key) !== undefined;
+      delete prefsCache[key];
+      prefsStorageRemove(key);
+      return had;
+    },
+    Clear: function () {
+      Object.keys(prefsCache).forEach(function (k) {
+        delete prefsCache[k];
+        prefsStorageRemove(k);
+      });
+    },
+    Flush: function () { }
+  };
+
   var api = {
     str: str,
     fmt: fmt,
     cat: cat,
     iter: iter,
+    tuple: tuple,
+    tupleEq: tupleEq,
+    State: State,
+    batch: batch,
+    prefs: prefsApi,
     get: get,
     set: set,
     update: update,
     size: size,
     idiv: idiv,
+    compare: csCompare,
+    isInfinity: isInfinity,
+    indexFromEnd: indexFromEnd,
+    atIndex: atIndex,
+    throwIfNull: throwIfNull,
+    rangeSlice: rangeSlice,
+    arraySort: arraySort,
+    arraySortRange: arraySortRange,
+    arraySortPairs: arraySortPairs,
+    arraySortPairsRange: arraySortPairsRange,
+    arrayIndexOf: arrayIndexOf,
+    arrayExists: arrayExists,
+    arrayFindIndex: arrayFindIndex,
     defaultValue: defaultValue,
     array: array,
     init: init,
@@ -2791,6 +4914,11 @@
     List: List,
     Dictionary: Dictionary,
     HashSet: HashSet,
+    SortedSet: SortedSet,
+    SortedDictionary: SortedDictionary,
+    StringComparer: StringComparerApi,
+    char: CharApi,
+    Uri: UriApi,
     linq: linq,
     math: math,
     String: StringApi,
@@ -2806,11 +4934,14 @@
     tryParseBool: tryParseBool,
     tryGetValue: tryGetValue,
     DateTime: CsDateTime,
-    Guid: CsGuid,
+    DateTimeOffset: CsDateTimeOffset,
+    DateOnly: CsDateOnly,
+    TimeOnly: CsTimeOnly,
     TimeSpan: CsTimeSpan,
     StringBuilder: CsStringBuilder,
     Regex: CsRegex,
     Convert: ConvertApi,
+    Encoding: EncodingApi,
     Stopwatch: Stopwatch,
     Guid: GuidApi,
     json: jsonApi,
@@ -2824,6 +4955,7 @@
     Console: ConsoleApi,
     Task: TaskApi,
     wx: wxApi,
+    platform: platformApi,
     toPlain: toPlain,
     toViewData: toViewData,
     createPage: createPage,

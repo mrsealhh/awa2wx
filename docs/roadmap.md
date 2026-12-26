@@ -1,5 +1,84 @@
 # 路线图
 
+## v0.10.0 — 自定义组件 M3 + out 参数/元组/State shim + 真实 AwaLens.Core 逻辑样本（当前版本）
+
+主题：让自定义组件在真实小程序里具备独立实例状态与更强事件能力；补齐真实 `AwaLens.Core` 逻辑依赖的 `out` 参数/元组/解构和最小 `State<T>`/`Reactive.Batch`/`PreferencesStore` 兼容层；用真实上游逻辑与 .NET parity 验证编译器。
+
+### 真实 AwaLens.Core 逻辑样本
+- [x] **`samples/awalens-logic-mini`**：从 `awa-lens` commit `0744bff` 字节级零修改复制 11 个 MIT 逻辑源文件（`Contracts`/`TimeSeriesContracts`/`CellParsers`/`CsvParser`/`CsvImportImpl`/`LensTextImpl`/`DatasetBuilder`/`InsightsBuilder`/`QueryImpl`/`TimeSeriesImpl`/`TimeSeriesMathImpl`）；`AwaLensSamples.cs` 仅替换依赖反射/内嵌资源的 `SampleCatalog`（内嵌与上游一致的 `orders.csv`/`saas.csv`）；`LensLogicPage.cs` + `pages/Logic.awaui` 展示透视表/洞察/画像/区域过滤/3 个 `<Chart>`；`verify.js` 6 场景 × 32 视图成员与 .NET `expected.json` 全部一致（0 diff）
+- [x] **真实代码驱动的编译器/运行时修复**（带 `RealLogicSliceTests` 与 .NET parity）：交错数组 `new T[n][]`、BCL 目标类型 `new(...)`、`ArgumentNullException.ThrowIfNull`、`Math.Round(x, MidpointRounding)`、元素访问 `++`/`--`、字符串 `Trim` 字符集、日期时间值类型作为 `HashSet`/`Dictionary`/`SortedDictionary` 键、`List<T>.AsReadOnly()`、`DateTime.Ticks` 亚秒 128-tick 向下取整（跨日边界稳定）
+- [ ] 尚未复制：`SampleCatalog` 反射/嵌入资源加载、`Workbook*.cs`/`LensWorkbook.cs` 二进制 XLSX/XLS/CFB 解析（明确不自动迁移）；`samples/awalens-logic-mini` 尚未做 DevTools/真机验证
+
+### 自定义组件 M3
+- [x] **真实小程序每实例 C# 状态隔离**：组件 JS 改为 `Component(__rt.createComponent(() => new __types["Ns.Component"]()))`；`createComponent` 接受工厂函数并按微信组件实例 `this`（`WeakMap`/列表映射）懒创建独立 C# 对象（props/data/observer/事件方法/`OnMount` 一次性标记/`triggerEvent` 全部按实例隔离）；仍兼容旧的 `createComponent(componentObject)` 共享对象形式
+- [x] **`async` 组件事件 lambda**：支持 `async () => { await ...; ... }`、`async () => await ...`、`async () => Method()`（表达式体按语句包装）与无 await 的 async 块；生成 `async Task __evt_cN()` 包装并返回 Promise；`() => { await ...; }` 与既有零参/`Task` lambda 行为保持
+- [x] **带参数组件事件 lambda + detail 类型推断**：`(e) => Handler(e)`、`e => ...`、`(e) => { ... }`、`async (e) => { ... }`、`(e) => _ = TaskCall(e)`；`ComponentEventDetailResolver` 扫描子组件 C# 类 `TriggerEvent("event", payload)` 调用并用 Roslyn 解析 payload 类型（string/数值/bool/char/object/枚举/源码 class/struct/record；无 payload 事件推断为 `object`），生成带类型参数的 `__evt_cN(type e)` 包装并在 `__bindings` 写入参数类型元数据；未知事件/动态事件名/多类型冲突/无 payload 混用/不支持类型/显式类型不匹配均带 `.awaui:行号` 报错
+- [x] **slot fallback content**：组件 `<slot>fallback</slot>` / `<slot name="x">fallback</slot>` 允许子标记（走模板 lowering 与组件作用域、class 参与 WXSS 抽取），WXML 输出 `<slot>fallback</slot>`；禁止 fallback 内嵌套 `<slot>`；浏览器预览 shim 在父级未传对应 slot 时渲染 fallback（真实微信 WXML 对 `<slot>` 子节点是否作 fallback 取决于基础库，已文档化说明）
+- [x] **组件 CSS 动态 class 字面量保留**：组件 WXSS 抽取前扫描组件 C# 类（`@code` 合成源/外部组件类）字符串字面量 token 加入 `UsedClasses`，保留 `.stat-badge-hot`/`.stat-badge-calm`/`.chip-on`/`.chip-off` 等运行期 class 规则（启发式，已文档化）
+- [x] **测试/示例/文档**：`tests/Awa2Wx.Tests/ComponentM3Tests.cs`（6 个用例）；`samples/component-mini` 升级；`docs/components.md`/`supported-subset.md`/`roadmap.md`/README/AGENTS 刷新
+- [ ] 仍未做：捕获 `@foreach` 变量的组件事件 lambda（明确报错）、多参数组件事件 lambda、`ref/out` 属性与活对象 prop、外部 JS `Component` behavior、真机/DevTools 多实例与 slot fallback 验证
+
+### 用户自定义 out 参数 + 元组/解构 + AwAUI State shim
+- [x] **用户自定义 `out` 参数**：源码方法/局部函数 `out` 参数以额外回调槽（`$out_<name>`）编译；方法 prologue 声明局部默认值，方法内赋值与再次转传 `out` 调用同步回调调用方；调用方支持 `out var`/`out 类型 var`（提升到块级作用域）、`out existing`（局部/参数/字段）、`out _`、多个 `out`、`if`/`&&`/`||`/循环条件与命名/可选实参；带 `out` 参数方法不进入 `__methods` 事件元数据
+- [x] **元组 / ValueTuple 与解构**：元组字面量与命名元素、`(string Bg, string Fg)[]`/`List<(int,string)>` 等类型、`.ItemN`/命名访问、`==`/`!=` 元素递归比较、`default((int,string))`、`ValueTuple.Create`；局部 `var (a,b)`/`(int x,int y)`、交换赋值 `(a,b)=(b,a)`、丢弃 `_`、嵌套解构、`foreach (var (k,v) in dict)`（`KeyValuePair`）与元组集合；运行时数组 + 非枚举别名，`toPlain`/JSON 为数组
+- [x] **AwAUI 兼容 shim**：`AwAUI.UI.State<T>`（`new State<T>(v)`/目标类型 `new(v)`/`Value`/`Peek`/`Set`/`Update`，`toPlain` 取 `Value`）、`AwAUI.UI.Reactive.Batch`（同步执行无批合并）、`AwAUI.Platform.PreferencesStore`（`GetString/SetString` 等映射 `__cs.prefs` 同步内存 + `wx.getStorageSync/setStorageSync` / `localStorage`）
+- [x] **显式错误**：`ref`/`in` 参数、构造函数 `out` 参数、表达式体成员/表达式 Lambda 中的 `out var`/解构声明、自定义 `Deconstruct` 方法、8+ 元素元组、`params`+`out` 组合均抛带行号 `CompileException`
+- [x] **测试与文档**：新增 `tests/Awa2Wx.Tests/V010LanguageTests.cs`（Node 执行、.NET/JS 一致性、错误用例）；更新 `docs/csharp-subset.md`；真实 `AwaLens.Core` `CellParsers.cs` + `TimeSeriesMathImpl.cs` 冒烟编译通过
+
+### 真实 AwaLens.Core 逻辑示例（v0.10）
+- [x] **`samples/awalens-logic-mini`**：字节级复制上游 `AwaLens.Core`（MIT，commit `0744bff2ccee1da334dd51e5c79a1b310fc5b189`）11 个纯逻辑源码（`Contracts.cs`/`TimeSeriesContracts.cs`/`Internal/CellParsers.cs`/`CsvParser.cs`/`CsvImportImpl.cs`/`LensTextImpl.cs`/`DatasetBuilder.cs`/`InsightsBuilder.cs`/`QueryImpl.cs`/`TimeSeriesImpl.cs`/`TimeSeriesMathImpl.cs`，SHA-256 全部与上游一致、零改动；见 `logic/UPSTREAM.md` 与 `logic/AwaLens/LICENSE`）
+- [x] **最小 adapter**：仅 `logic/AwaLensSamples.cs` 替换依赖 `System.Reflection`/嵌入资源流的 `Internal/SampleCatalog.cs`（内嵌与上游逐字节一致的 `orders.csv` 620 行 / `saas.csv` 72 行，仍走真实 `CsvImportImpl`→`CsvParser`→`DatasetBuilder`）；`logic/LensLogicPage.cs` 仅调用公共 API，同一文件既被 awa2wx 编译也被 .NET 上游项目引用
+- [x] **真实管线**：CSV 解析（引号/分隔符/BOM/异常）→ 列类型推断/画像/直方图/质量评分 → 自动洞察（缺失+重复合并/趋势/集中度/IQR离群/相关性）→ 过滤/透视（Sum/Average/Count/Min/Max）/CSV+JSON 导出/建议 → 时间序列 TryBuild/Query/ComparePeriods/Normalize/Pearson/Overlap/Compare → `LensText` 格式化；页面含 3 个 `<Chart>`（透视柱状、列占比饼图、趋势折线）、嵌套透视表与区域筛选事件
+- [x] **编译器/运行时补齐**（均有 `tests/Awa2Wx.Tests/RealLogicSliceTests.cs` 覆盖）：交错数组创建 `new T[n][]`、目标类型 `new(...)` 映射 BCL 构造（`DateTime` 等）、`ArgumentNullException.ThrowIfNull`、`Math.Round(x, MidpointRounding)` / 3 参重载正确映射、数组/List 元素 `++/--` 读改写、`string.Trim/TrimStart/TrimEnd` 字符集、`HashSet/Dictionary/SortedDictionary` 的 `DateTime`/`DateTimeOffset`/`DateOnly`/`TimeOnly`/`TimeSpan` 值键、`List<T>.AsReadOnly()`、`DateTime.Ticks` 在 >2^53 时向下取整到 128-tick 网格避免边界上溢
+- [x] **.NET 上游 parity**：`expected.json` 由仓库外临时 harness 引用真实上游 `AwaLens.Core.csproj` 运行同一 `LensLogicPage.cs` 生成（6 场景 × 32 视图成员）；`verify.js` 通过 `Page` stub 执行生成页面、`deepStrictEqual` 全部成员、驱动 `data-evt` 区域筛选/聚合切换/样本切换，并验证导出类型、真实 `CsvParser.ParseTable` 分号/引号解析与 `<Chart>` Canvas 渲染
+- [x] 接入 `scripts/verify.ps1|sh`、CI（build + verify + `node --check` + artifact 上传）、README/AGENTS/`docs/csharp-subset.md`/`THIRD-PARTY-NOTICES.md`
+- [ ] 仍未做：`SampleCatalog` 的真实反射/嵌入资源加载、`Workbook*.cs` 与 `LensWorkbook.cs` 二进制 XLSX/XLS/CFB 解析、weather/live 示例数据内嵌、`Ticks` 超过 2^53 的精确大整数语义、`Math.Round` 十进制中点与 .NET 二进制中点完全一致的边界（如 `1.255`）
+- [ ] 剩余：ref/in 参数与 ref-return 传递、用户扩展方法（`this` 参数）、自定义 `Deconstruct`、元组按值复制语义/8+ 元素、`Range`/`Index` 值、集合/LINQ 自定义 `IComparer<T>`、AwAUI 细粒度响应式状态追踪与 `Computed`/`Inject`、`PreferencesStore.Changed` 事件（其余真实 AwaLens 文件仍可能受这些/Workbook/反射限制）
+
+## v0.9.0 — 语言语法 + comparer/BCL 对齐 + 平台能力适配（上一版本）
+
+主题：补齐 AwaLens.Core 等真实业务代码依赖的 C# 语法与 BCL 缺口，并保持不支持项显式报错。
+
+- [x] **命名实参**：方法/构造函数/对象创建/扩展与 LINQ 调用按参数名重排到声明顺序；处理位置+命名混用、跳过可选参数默认值、`params` 集合展开；`DateTime`/`Guid`/`StringBuilder` 等 BCL 构造与常用 BCL 调用同样支持
+- [x] **集合表达式（C# 12）**：`[]`、`[a, b]`、`[..items, x]` 目标类型化为数组/`List<T>`/`HashSet<T>`/`SortedSet<T>` 与常用集合接口；支持变量/赋值/返回/实参/对象初始化器/三元/强转；不支持目标（字典/自定义/`Span`/无目标）明确 `CompileException`
+- [x] **范围与索引**：`a[^1]`、`a[1..3]`、`a[..^1]`、`a[..]`、`s[1..^1]` 支持数组/string/List（切片语义、新数组/子串/新 List、`^` 读写与复合赋值、越界 `RangeError`）
+- [x] **异常子类与语法补齐**：用户类继承 `System.Exception`/BCL 异常（JS `extends Error`、`base(message)`、`throw new XxxException`、单 catch 语义）；`throw` 表达式（`??`/三元等表达式位置）
+- [x] **BCL 小接口**：`Array.Empty/Sort`（含 keys/items 与 index/length 重载）/`IndexOf`/`Exists`/`Find`/`FindIndex`；`Enumerable.Range/Repeat/Empty`；`double`/`float.IsNaN/IsInfinity/IsFinite/...`；`char.IsAsciiDigit/IsDigit/IsWhiteSpace/IsLetter/ToLowerInvariant/...`；`string.Compare/CompareOrdinal/Equals`；`Uri.EscapeDataString/UnescapeDataString`
+- [x] **StringComparer 与比较器感知集合/LINQ**：`StringComparer.Ordinal/OrdinalIgnoreCase/InvariantCulture*`；`Dictionary`/`HashSet`/`SortedDictionary`/`SortedSet` 构造比较器（容量/枚举/源字典 + comparer，忽略大小写保留原始键大小写）；`List.Sort(comparer/comparison)`/`GetRange`；LINQ `ThenBy/ThenByDescending` 与 `OrderBy*`/`Distinct`/`Contains`/`ToDictionary`/`GroupBy` 的 `StringComparer` 重载；其他自定义比较器显式报错
+- [x] **解析/格式一致性**：`tryParseNumber`/`tryParseInt` 尊重 `NumberStyles.AllowThousands`（默认严格）；`double/float.ToString("R")` 输出最短往返表示
+- [x] **测试与文档**：新增 `tests/Awa2Wx.Tests/LangParityTests.cs`（Node 执行、.NET/JS 同源一致性、错误用例）；刷新 `docs/csharp-subset.md` / `docs/roadmap.md`；真实 AwaLens `Contracts.cs`/`CsvParser.cs` 模式可编译
+- [ ] 剩余语法/BCL：`Range`/`Index` 值、集合/LINQ 自定义 `IComparer<T>`、`BigInteger`、完整 `JsonSerializer` 选项、`DateTime` 完整时区/日历（元组/解构与用户自定义 `out` 参数已在 v0.10 完成基础切片，`ref`/`in` 与自定义 `Deconstruct` 等仍待后续）
+
+## v0.8.0 — 模板 lowering M3 + BCL M3 + 配置 Schema / CLI DX（同批合入 v0.9.0）
+
+主题：补齐 `.awaui` 模板控制流与词法块/事件捕获、现代 .NET 日期/有序集合/解析/编码 BCL，并让编辑器与 AI/工具直接消费 awa2wx 配置与审计结果。
+
+### 模板 lowering M3
+- [x] **`@for` / `@while` / `@switch` 标记控制流**：解析新 AST 节点（`MarkupFor`/`MarkupWhile`/`MarkupSwitch`，JS 兼容子页面仍明确 `CompileException`）；`@for` 单变量声明 + probe 校验条件/递增，逐行生成包装项与 `@key`/表达式/事件参数快照；`@while` 生成有界循环（最多 1000 次，超出清晰运行时错误）；`@switch` 支持字符串/数字/枚举/字符常量与 `default`、可选 `break;`，lower 为 `wx:if`/`wx:elif`/`wx:else`，`when`/范围/关系/类型标签明确报 `.awaui:line` 错误
+- [x] **循环内 `@{ ... }` 语句块**：单层/嵌套 `@foreach`/`@for`/`@while` 体中的局部声明/赋值/表达式语句按项执行并存于包装项字段，供循环内表达式/条件/事件参数读取；外层循环局部可被内层循环使用
+- [x] **条件分支语句块惰性刷新**：`@if`/`@switch` 分支内 `@{ ... }` 仅在分支条件成立（含模式绑定/链式 `else if`/`else`）时执行，非活动分支跳过副作用并重置字段为默认值；顶层/循环内均生效
+- [x] **模式绑定单次求值（顶层）**：`__tplRefresh()` 重置缓存，`__tpl_eval_N()` 一次计算匹配结果与绑定值，`__tpl_match_N()`/`__tpl_bind_N()` 读取缓存；循环内访问器按调用求值（部分解决，已文档化）
+- [x] **事件捕获与更丰富 lambda**：顶层/输入事件包装 lambda（含块 lambda）可捕获 `@if` 模式变量与内联块局部（改写为绑定访问器/生成字段）；支持顶层 `async () => { await ...; }` 块 lambda 与 `async () => await ...` 表达式 lambda；循环内单调用/单调用块 lambda 扩展成员对象调用 `() => Store.Delete(item.Id)`（数据参数派发到生成的 `__evt_N(arg0, ...)` 包装，接收者不可依赖循环变量/局部）
+- [x] **测试与文档**：`tests/Awa2Wx.Tests/TemplateLoweringM3Tests.cs`（5 个用例：@for/@switch/@while/循环块/异步与成员事件、嵌套循环局部、事件捕获与缓存、惰性分支、错误行号）；更新 `docs/supported-subset.md`、`docs/roadmap.md`、README/AGENTS 能力边界
+- [ ] 后续：循环内模式绑定每项缓存、`@switch` 选择器缓存、循环内多语句/`async`/输入 lambda、循环内成员接收者依赖循环值、`@for` 多变量声明
+
+### BCL M3
+- [x] **`DateTimeOffset`**：UTC 时刻 + 偏移分钟表示；`Now/UtcNow/MinValue/MaxValue`、`Parse/TryParse/ParseExact/TryParseExact/Compare/Equals`、属性 `Year/Month/Day/Hour/Minute/Second/Millisecond/DayOfWeek/DayOfYear/Date/TimeOfDay/Ticks/UtcTicks/Offset/DateTime/UtcDateTime/LocalDateTime`、`Add*/Subtract/ToOffset/ToUniversalTime/ToLocalTime/ToUnixTimeSeconds/ToUnixTimeMilliseconds/ToString(fmt)`；比较/加减运算符（按 UTC 时刻比较）；`toPlain`/JSON 为带偏移 ISO 8601（如 `2026-12-26T10:30:45+08:00`）
+- [x] **`DateOnly` / `TimeOnly`**：构造、`FromDateTime`/`FromDayNumber`/`FromTimeSpan`、`MinValue/MaxValue/Today`、`Parse/TryParse`（`DateOnly` 另含 `ParseExact/TryParseExact`）、日期/时间属性与 `DayNumber/Ticks`、`AddDays/AddMonths/AddYears/ToDateTime(TimeOnly)`、`Add/AddHours/AddMinutes/ToTimeSpan`（24 小时回绕）、比较运算符与 `ToString(fmt)`；`toPlain`/JSON 为 `yyyy-MM-dd` / `HH:mm:ss[.fffffff]`
+- [x] **`SortedSet<T>` / `SortedDictionary<K,V>`**：自然比较器排序（数字数值、字符串 ordinal、日期时间按时间、bool `false<true`）；`SortedSet` 支持集合运算/`Min`/`Max`/`GetViewBetween`/`RemoveWhere`/`ToArray`/`ToList`；`SortedDictionary` 支持按键序 `foreach`/`Keys`/`Values`、索引器、`TryGetValue(out)`、`GetValueOrDefault`、集合初始化与字典/序列构造、LINQ、`toPlain`/JSON；均不支持自定义 `IComparer<T>`（编译期报错）
+- [x] **`TimeSpan` 解析**：`Parse/TryParse`（`[-][d.]hh:mm[:ss[.fffffff]]`）、`ParseExact/TryParseExact`（`c`/`g`/`G` 与 `hh\:mm\:ss` 等自定义格式，支持格式数组）
+- [x] **UTF-8 / Base64**：`Encoding.UTF8.GetBytes/GetString/GetByteCount`（纯 JS UTF-8 编解码，不依赖 `TextEncoder`/`TextDecoder`）、`Convert.ToBase64String/FromBase64String`（纯 JS 标准 Base64）
+- [x] **JSON M3**：`JsonSerializer` 序列化/反序列化支持 `DateTimeOffset`/`DateOnly`/`TimeOnly`/`SortedSet<T>`/`SortedDictionary<string,T>`；新类型成员白名单校验（未知成员带成员名与行号 `CompileException`）
+- [x] **测试与文档**：`tests/Awa2Wx.Tests/BclM3Tests.cs`（8 个用例，含 .NET/JS 同源一致性与错误用例）；刷新 `docs/csharp-subset.md`
+- [ ] BCL 后续：`BigInteger`、自定义 `JsonConverter`、`Serialize(value, Type)`/`Deserialize(string, Type)`、流式 JSON、`TimeOnly.ParseExact`、集合自定义 `IComparer<T>`、`DateTime` 完整时区/日历
+
+### 配置 Schema / CLI DX
+- [x] **JSON Schema**：`schema/awa2wx.schema.json`（draft 2020-12）覆盖 `awa2wx.json` 全部字段与嵌套对象（类型、默认值、pattern/enum）；`$schema` 属性静默接受；`docs/configuration.md` 记录编辑器校验用法
+- [x] **配置诊断**：未知顶层/嵌套字段默认产生带 JSON path 与 Did-you-mean 建议的 `ConfigWarning`；`csharp.sources` 空数组警告；`BuildResult.ConfigWarnings`；`REPORT.md` 增加 `## Config warnings` 章节；`build/dev --strict`（`Load(dir, strict)` / `Build(..., strict)`）把所有配置警告汇总为 `CompileException`
+- [x] **`awa2wx analyze --json`**：`AuditReport`（`version` / `summary` / `files[]`），每文件含元素、指令、事件与 `eventsByType`、`codeBlocks`、`tags/customTags/classNames`、C# 表达式/helper/lambda 信号与迁移提示；不加 `--json` 时人类可读输出不变
+- [x] **`awa2wx inspect <projectDir> [--json]`**：不编译，打印解析后的项目摘要（页面/组件/C#/markup/assets/配置警告）
+- [x] **测试与文档**：`tests/Awa2Wx.Tests/ConfigDxTests.cs`（schema 覆盖样例配置、未知字段路径/建议、严格模式、空 sources 警告、analyze JSON 计数与汇总）；README/AGENTS/configuration/architecture/roadmap/llms.txt 刷新
+
 ## v0.7.0 — BCL M2 / LINQ 扩展 + 模板 lowering M2 + 自定义组件 M2（当前版本）
 
 主题：补齐 JSON/Guid/集合/LINQ 常用 C# 写法，并让真实 AwaLens `MainView.awaui` 这类复杂标记更接近直接编译。
@@ -13,7 +92,7 @@
 - [x] **LINQ 扩展**：`SelectMany`（含结果选择器）、`GroupBy`（分组对象 `{ Key, Values }`/`.Count()`/可枚举）、`ToDictionary`、`Single`/`SingleOrDefault`、`ElementAt`/`ElementAtOrDefault`、`Contains`、`Reverse`、`Concat`、`SkipWhile`/`TakeWhile`、`DefaultIfEmpty`、`Cast`、`FirstOrDefault`/`LastOrDefault`/`SingleOrDefault` 默认值重载、`Dictionary.GetValueOrDefault`
 - [x] **测试与文档**：`tests/Awa2Wx.Tests/BclM2Tests.cs`（含 .NET/JS 一致性、错误用例）；刷新 `docs/csharp-subset.md`
 - [ ] JSON 完整选项与常用扩展：自定义 `JsonConverter`、`JsonSerializerDefaults.Web`、`JsonDocumentOptions`、`JsonElement.GetDateTime/Clone`、`Serialize(value, Type)`、流式 `Utf8JsonWriter`/`JsonSerializer.DeserializeAsync`
-- [ ] 更多 BCL：`DateTimeOffset`、`SortedSet<T>`/`SortedDictionary`、`TimeSpan.ParseExact`、`BigInteger`、`DateTime` 时区/日历
+- [x] 更多 BCL：`DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet<T>`/`SortedDictionary`、`TimeSpan.ParseExact` 已在 v0.8 BCL M3 落地；`BigInteger`、`DateTime` 时区/日历仍待做
 
 ### 模板 lowering
 - [x] **嵌套 `@foreach`**：任意层级包装类/嵌套列表（外层包装项持有 `__loop_M`、子包装项持有 `__parent`），跨层表达式/条件/helper/`@key`/事件参数/三层及以上嵌套；同名嵌套迭代变量明确报错
@@ -21,7 +100,7 @@
 - [x] **内联 `@{ ... }` 语句块**：局部声明/赋值/表达式语句 → 生成字段 + `internal __tplRefresh()`；运行时 `toViewData` 读取 `__view` 前调用；词法作用域；循环内显式报错
 - [x] **块 lambda 事件**：顶层/输入块 lambda 生成 `__evt_N` 包装方法；循环内单组件方法调用块 lambda 降为 `__event` 派发；多参数/async lambda 仍明确报错
 - [x] 测试与文档：`TemplateLoweringM2Tests`（嵌套三层循环/模式绑定/内联块/块 lambda/错误行号），更新 `docs/supported-subset.md`、路线图
-- [ ] 模板 lowering 后续：`@for`/`@while`/`@switch` 标记控制流、事件包装 lambda 捕获模板变量、分支内语句块按条件惰性刷新、模式条件单次求值
+- [x] 模板 lowering 后续：`@for`/`@while`/`@switch` 标记控制流、事件包装 lambda 捕获模板变量、分支内语句块按条件惰性刷新、模式条件单次求值（v0.8 模板 lowering M3 完成，见上）
 
 ### 自定义组件 M2
 - [x] **slot / children**：组件 `<slot>` / `<slot name="x">` → WXML `<slot>`；命名 slot 自动 `"options": { "multipleSlots": true }`；父级 `<StatBadge>...</StatBadge>` children 保留父级作用域并走正常 lowering；`slot="x"` 属性透传；无 slot/错误命名 slot/fallback content/页面 `<slot>` 均带 `path:line` 明确报错
@@ -29,7 +108,7 @@
 - [x] **有状态浏览器预览**：预览打包组件 WXML/JS/WXSS（`__AWUI_COMPONENT_DEFS`、组件 modules、`__previewRequireFresh`）；`wxml-shim.js` 实现 `Component()` 实例表（按节点路径持久化）、props observer、生命周期、内部事件、`triggerEvent` 派发、slot/命名 slot、嵌套组件、移除 detach；无预览定义时保留占位回退
 - [x] **外部组件 `csharpTemplates`**：`ComponentConfig.CSharpTemplates` 支持为无 `@code` 的外部 partial 组件类开启模板 lowering
 - [x] **示例/测试/文档**：`samples/component-mini`（slot child + `() => OnPick('stat')` + async lambda + 预览 smoke）、`tests/Awa2Wx.Tests/ComponentM2Tests.cs`（7 个用例）、`docs/components.md`/`supported-subset.md`/`roadmap.md` 刷新
-- [ ] 组件 M2 后续：带参/async lambda、slot fallback content、ref/out 属性与活对象 prop、组件 CSS 动态 class 自动推导、真实小程序多实例独立状态（模块级 C# 实例隔离）、真实 DevTools/真机验证
+- [x] 组件 M2 后续中的带参/async lambda、slot fallback content、组件 CSS 动态 class 推导、真实小程序多实例独立状态已在 v0.10 组件 M3 完成；ref/out 属性、活对象 prop、真实 DevTools/真机验证仍待后续
 
 ## v0.6.0 — 导入、`@code`/模板表达式、BCL、Chart、自定义组件
 
@@ -56,6 +135,18 @@
 - [x] **预览器**：`wxml-shim` 正确承载 `<image>`（HTML 解析为 `<img>`）与 `scroll-view` 的 `scroll-y/scroll-x`；`ToPreviewCss` 将 `view/text/image/scroll-view` 类型选择器映射到预览 DOM
 - [x] **示例 `samples/pigdesk-mini`**：PigDesk 手机版完整移植（五页签 + 底部弹层）：选餐批文/菜单、记账键盘与更正、周/月/年账本/分类占比、专注与摸鱼计时/暂停/跨重启书签、睡务登记/午休倒计时/补记与重叠校验、猪猪养成与成就、会员证/改名、年度报告、设置与本地存储；`verify.js` 约 500 行全流程断言；无头 Chrome 预览实测 13 张截图 0 异常
 - [ ] PigDesk 平台专属能力（透明悬浮桌宠、托盘/系统通知、导出 PNG、桌面/Android 原生宿主）在小程序内未移植；C# fluent AwAUI 页面（`Hall.cs` 等）不在 `awa2wx` 自动迁移范围
+
+## v0.9.0 — 平台能力适配（Capability Profile / 桥接 / 存档迁移）
+
+主题：把桌面/Android 项目里“小程序没有的能力”变成显式能力清单、编译期诊断与可验证桥接。
+
+- [x] **能力配置/报告**：`awa2wx.json` 新增 `target`、`capabilities`；`capabilities.json` + `REPORT.md` Capability 小节；未知/不可开启能力产生配置警告，`--strict` 升级失败；`inspect` 输出 target/capabilities
+- [x] **编译期门控**：`Capabilities.Supports("id")` 常量折叠（`if`/取反/三元裁剪不可达分支）；`Platform.SetFloatingPet/SetTray/NotifyBackground` 在微信目标下编译期报错（含能力 id、文件:行号、替代建议）；关闭已映射能力后调用对应桥接报错
+- [x] **运行时桥接**：`Wx.ExportCardPng`（offscreen Canvas 2D → 相册；浏览器 PNG data URL/下载；Node SVG data URL）、`Wx.NotifyForeground`、`Wx.RequestSubscribeMessage`、`Wx.ChooseTextFile`；浏览器/Node 降级
+- [x] **PigDesk 落地**：回执/会员证/年度报告保存图片；睡眠/就寝前台提醒走 `NotifyForeground`；存档备份（剪贴板/文件）与 PigDesk `prototype.json` 旧存档迁移（`PigImport.cs` 通过 `JsonSerializer` 解析菜单/记录/睡务/养成/设置/书签）
+- [x] **文档与测试**：`docs/capabilities.md`、schema/配置/子集文档更新；CapabilityTests 覆盖编译折叠/裁剪/拒绝/构建清单/strict/运行时桥接；PigDesk `verify.js` 增加导出、剪贴板/文件备份恢复、旧 JSON 迁移回归
+- [ ] AwA.Arc/C# fluent UI 整页自动转换（当前显式标记为手工移植，映射表见 capabilities.md）
+- [ ] 强类型 `Wx.Request`、WebSocket/设备 API 等其余 Issue #9 桥接
 
 ## v0.5.0 — 现代 C# 语法子集 + 运行时语义修复
 
@@ -113,8 +204,8 @@
 - [x] DevTools 自动化脚本（`tools/devtools-verify/`）
 - [x] GitHub Action 产出 `.nupkg` + 示例构建 artifact
 - [x] 社区基础设施：`CONTRIBUTING.md`、Issue / PR 模板、初始 Good First Issues
-- [ ] `awa2wx.json` JSON Schema + 更细配置诊断
-- [ ] 行列级诊断、`--strict` 模式
+- [x] `awa2wx.json` JSON Schema + 更细配置诊断（v0.8：`schema/awa2wx.schema.json`、未知字段警告、`ConfigWarnings`）
+- [ ] 模板/源码行列级诊断；配置 `--strict` 模式已在 v0.8 完成
 
 ## v0.1.0 — 路线验证与独立工具
 
@@ -130,7 +221,8 @@
 - [x] **BCL M2（v0.7）**：`JsonSerializer`/`JsonDocument`、`DateTime` `ParseExact`、`HashSet`、`Enum` 辅助、`Guid`、LINQ 扩展；本地时区 `DateTime.Now/Today`、`0.##`/`00` 数值格式、`AwAUI.UI.Component.Invalidate()` 手动刷新
 - [x] **自定义组件 M2（v0.7）**：slot/children（默认/命名）、组件事件 lambda/带参调用（`__evt_cN` + `__bindings`）、有状态浏览器预览（组件 markup/props/事件/实例复用）、`csharpTemplates` 外部组件开关
 - [x] **静态资源复制与大型示例**：`awa2wx.json.assets` 原样复制到 `miniprogram/` 与 `preview/`；新增 `samples/pigdesk-mini`（PigDesk 完整移植：1 个 C# 模板驱动页面 + 46 SVG + 全流程 `verify.js`）
-- [ ] BCL 后续：`DateTimeOffset`/`DateOnly`/`TimeOnly`、`SortedSet`/`SortedDictionary`、自定义 `JsonConverter`、`BigInteger`、`TimeSpan.ParseExact`
+- [x] **BCL M3（v0.8）**：`DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet<T>`/`SortedDictionary<K,V>`、`TimeSpan.Parse/TryParse/ParseExact/TryParseExact`、`Encoding.UTF8`、Base64 转换与 JSON 形状；详见 v0.8 节
+- [ ] BCL 后续：`BigInteger`、自定义 `JsonConverter`、流式 JSON、`TimeOnly.ParseExact`、自定义集合比较器
 - [ ] 元组、`throw` 表达式、`using var`/`await using`、record 值相等与 `ToString` 合成、`yield`
 - [ ] 强类型 `Wx.Request`（headers/JSON/错误模型）、WebSocket / File / 设备能力桥；小程序 PlatformServices 适配层
 - [ ] 泛型方法/泛型类、方法重载、接口多态、继承 BCL 类型

@@ -8,7 +8,8 @@
     "verify:basic": "node verify.mjs --scenario basic",
     "verify:awalens": "node verify.mjs --scenario awalens --out ../../artifacts/devtools",
     "verify:todo": "node verify.mjs --scenario todo --out ../../artifacts/devtools-todo",
-    "verify:notes": "node verify.mjs --scenario notes --out ../../artifacts/devtools-notes"
+    "verify:notes": "node verify.mjs --scenario notes --out ../../artifacts/devtools-notes",
+    "verify:pigdesk": "node verify.mjs --scenario pigdesk --out ../../artifacts/devtools-pigdesk"
   },
   "dependencies": {
     "miniprogram-automator": "^0.13.0"

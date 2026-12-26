@@ -21,7 +21,7 @@
 - **平台能力适配（v0.9）**：`awa2wx.json` 的 `target`/`capabilities` → `capabilities.json` 与编译期 usage（mapped/degraded/rejected）；`Wx.ExportCardPng`（Canvas 2D 纸面卡片→相册/下载）、`Wx.NotifyForeground`、`Wx.RequestSubscribeMessage`、`Wx.ChooseTextFile`、`Awa2Wx.Capabilities.Supports` 编译期折叠裁剪；`Platform.SetFloatingPet/SetTray/NotifyBackground` 在微信目标编译期拒绝；详见 [docs/capabilities.md](docs/capabilities.md)。
 - **语言/组件 v0.10**：用户自定义 `out` 参数、元组/ValueTuple 与解构（`var (a,b)`/交换/`foreach (var (k,v) in dict)`）、`AwAUI.UI.State<T>`/`Reactive.Batch`/`PreferencesStore` 最小兼容层；自定义组件 M3（真实小程序每实例独立状态、`async`/带参组件事件 lambda + detail 类型推断、slot fallback、动态 class CSS 保留）；新增 **`samples/awalens-logic-mini`**：11 个字节级复制且零修改的真实 `AwaLens.Core` MIT 源文件（CSV 解析/数据集画像/洞察/查询透视/时间序列/数学）编译为 JS，并与 .NET `expected.json` 做 32 项视图 × 6 场景 parity 回归（0 diff）。
 - **真实 AwaLens.Core 逻辑示例（v0.10）**：`samples/awalens-logic-mini` 直接编译未修改的 AwaLens.Core（MIT，commit `0744bff`）CSV 解析/画像/洞察/查询/时间序列源码为 JS；`verify.js` 对 6 个交互场景的 32 个视图成员与 .NET 上游运行生成的 `expected.json` 逐字段比对，并测试真实导出类型、`CsvParser` 解析与 `<Chart>` 渲染。
-- **真实示例**：`samples/awalens-mini` 与 `samples/todo-mini` **均无手写 JS behavior**，已在微信开发者工具模拟器验证 0 异常。
+- **真实示例**：`samples/awalens-mini`、`samples/todo-mini` 与 `samples/pigdesk-mini` **均无手写 JS behavior**，已在微信开发者工具模拟器验证 0 异常（PigDesk 含会员证 PNG 导出链路）。
 
 ## 快速开始
 
@@ -86,6 +86,8 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 
 ## 示例
 
+以下 8 个示例均可直接 `awa2wx build samples/<name>` 编译（`scripts/verify.ps1|sh` 会全部构建并运行各自的 `verify.js`）。
+
 | 示例 | 说明 |
 | --- | --- |
 | [`samples/awalens-mini`](samples/awalens-mini/README.md) | **旗舰**：AwaLens 真实界面/数据；`OverviewPage.cs` + `LensModels.cs` + `SnapshotData.cs` 编译为 JS，无手写 JS 逻辑文件 |
@@ -95,9 +97,9 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | `samples/notes-mini` | **纯 `@code` 单文件示例**（`Notes.awaui` 内嵌 C# + 模板表达式/循环包装/lambda 事件）；演示 `[State]`、嵌套 record/class、`Regex`、`int.TryParse(out var)`、`StringBuilder`、`DateTime`、async 事件、`Wx` 存储持久化 |
 | `samples/chart-mini` | Canvas 2D 图表示例：`ChartPage.cs` + `ChartPayload` → `<Chart>` 柱状/折线/饼图，`awa-chart` 组件 + 预览命中测试 |
 | `samples/component-mini` | 自定义组件 M3 示例：`components/StatBadge.awaui` / `FilterChip.awaui` + 页面 `Home.awaui`（`usingComponents`、props、`TriggerEvent`、双实例独立 Taps 状态、slot child + fallback、零参/`async` 块/带参数 lambda、动态 class CSS、有状态预览 smoke） |
-| [`samples/pigdesk-mini`](samples/pigdesk-mini/README.md) | **PigDesk（猪事办）手机版完整移植**：1 个 C# 模板驱动页面 + 3 个业务/迁移/页面 C# 文件 + 46 个 SVG 静态资源；覆盖选餐批文、菜单、记账键盘、周/月/年账本与分类占比、专注/摸鱼计时与跨重启书签、睡务登记/补记/校验、猪猪养成、会员证、年度报告、PNG 导出、存档迁移与本地持久化；`verify.js` 跑通全流程回归 |
+| [`samples/pigdesk-mini`](samples/pigdesk-mini/README.md) | **PigDesk（猪事办）手机版完整移植**：1 个 C# 模板驱动页面 + 3 个业务/迁移/页面 C# 文件 + 46 个 SVG 静态资源；覆盖选餐批文、菜单、记账键盘、周/月/年账本与分类占比、专注/摸鱼计时与跨重启书签、睡务登记/补记/校验、猪猪养成、会员证、年度报告、PNG 导出、存档迁移与本地持久化；`verify.js` 跑通全流程回归，微信开发者工具模拟器实测含导出链路 0 异常 |
 
-实测（微信开发者工具 `2.02.2611301` 模拟器）：AwaLens C# 页面与 Todo C# 页面均通过真实点击/输入，**0 日志 / 0 异常**；`notes-mini` / `chart-mini` / `component-mini` / `pigdesk-mini` 由 `scripts/verify.ps1` 的 Node 回归与预览测试覆盖（`pigdesk-mini` 另经无头 Chrome 驱动真实预览页面完成全流程交互并截图）；DevTools 场景 `notes` 已就绪，真机 / DevTools 新场景验证仍待有效测试 AppID。
+实测（微信开发者工具 `2.02.2611301` 模拟器）：AwaLens C# 页面、Todo C# 页面与 PigDesk 完整移植均通过真实点击/输入，**0 日志 / 0 异常**；其中 PigDesk 场景覆盖选餐批文 → 记账/键盘 → 账本 → 专注/养成/我的 → 会员证 PNG 导出 → 档案/回执 → 睡眠弹层，测试 AppID 仅通过本地 `--appid` 传入、不入库；`notes-mini` / `chart-mini` / `component-mini` / `pigdesk-mini` 均由 `scripts/verify.ps1` 的 Node 回归与预览测试覆盖（`pigdesk-mini` 另经无头 Chrome 驱动真实预览页面完成全流程交互并截图）；DevTools 场景 `notes` / `pigdesk` 已就绪，真机验证仍待补。
 
 ## 文档入口
 

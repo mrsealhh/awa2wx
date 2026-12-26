@@ -65,7 +65,7 @@ dotnet run --project src/Awa2Wx.Cli -c Release -- serve artifacts/pigdesk --port
 - `verify.js` 全绿：初始状态 → 菜单增删/复议/拒绝重复 → 批文归档 → 带入记账/键盘/校验 → 账本周月年/分类/编辑/删除/导出回执 → 专注暂停/恢复/完成/放弃 → 摸鱼暂停/估算/结算 → 跨重启计时书签 → 午休到点前台提醒/起床确认/更正/撤销/补记与重叠校验 → 猪猪养成升级/成就/喂食边界 → 会员与偏好/改名/就寝时间 → 年度报告 → 保存图片（回执/会员证/年报）→ 剪贴板/文件备份恢复 → PigDesk `prototype.json` 迁移 → 非法/损坏存档处理。
 - `capabilities.json` 列出 5 个支持能力、3 个不可用能力与 8 条实际桥接调用位置；`awa2wx build --strict` 同样通过（无配置警告）。
 - 浏览器预览（无头 Chrome + CDP，430×900）：真实点击走通菜单加菜 → 抽菜批文 → 去记账 → 键盘输入 → 入账回执 → 账本 → 专注/养成/我的 → 档案室筛选 → 回执查看 → 睡眠弹层；17 张 SVG 图片全部加载、无 JS 异常、无横向溢出，13 张截图见 `artifacts/pigdesk/screenshots/`（已忽略，不提交仓库）。
-- 微信开发者工具：本机 CLI 对 `touristappid` 返回 `APPID_ERROR`（需有效测试 AppID），因此未做 DevTools 模拟器回归；WXML/WXSS/JS/JSON 均为 awa2wx 标准产物。
+- 微信开发者工具模拟器（`miniprogram-automator`；有效测试 AppID 仅在本机通过 `--appid` 传入，不写入仓库）：真实点击走通大厅 → 选餐批文 → 带入记账（键盘输入 `18.8`、购物分类）→ 入账回执 → 账本 → 专注/养成（摸头）/我的 → 会员证图片导出（真实离屏 Canvas 绘制与临时文件生成；首次相册授权弹窗无法被自动化点击，仅在该场景中临时隔离 `saveImageToPhotosAlbum`）→ 综合档案室/回执 → 睡务弹层；**0 异常 / 0 控制台日志**，11 张截图见 `artifacts/pigdesk-devtools/screenshots/`（已忽略，不提交仓库）。复现命令见 `tools/devtools-verify/README.md` 的 `pigdesk` 场景。
 
 ## 未移植的 PigDesk 能力（平台边界）
 

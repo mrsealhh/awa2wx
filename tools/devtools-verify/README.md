@@ -17,7 +17,7 @@ npm install
 3. 先生成带有效测试 AppID 的示例小程序工程（CLI 不接受 `touristappid`）：
 
 ```powershell
-# 仓库根目录
+# 仓库根目录（示例可替换为 samples/pigdesk-mini 等）
 dotnet run --project src/Awa2Wx.Cli -- build samples/awalens-mini --out dist/awalens-mini --appid wx你的测试AppID
 ```
 
@@ -42,6 +42,9 @@ node verify.mjs --ws ws://127.0.0.1:9424 --scenario todo --out ../../artifacts/d
 
 # @code + 模板表达式示例（notes-mini）：输入添加（Regex/TryParse）、异步 Toggle、筛选 chip
 node verify.mjs --ws ws://127.0.0.1:9424 --scenario notes --out ../../artifacts/devtools-notes
+
+# PigDesk 完整移植（pigdesk-mini）：选餐批文 → 记账 → 账本 → 页签 → 会员证 PNG 导出 → 档案/回执 → 睡务
+node verify.mjs --ws ws://127.0.0.1:9424 --scenario pigdesk --out ../../artifacts/devtools-pigdesk
 
 # 任意项目：只检查页面加载、打印 data 字段、截图、收集异常
 node verify.mjs --ws ws://127.0.0.1:9424 --scenario basic --out ../../artifacts/devtools

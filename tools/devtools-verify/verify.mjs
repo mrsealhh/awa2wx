@@ -9,6 +9,7 @@
 //        node verify.mjs --ws ws://127.0.0.1:9424 --scenario basic
 //        node verify.mjs --ws ws://127.0.0.1:9424 --scenario awalens --out ../../artifacts/devtools
 //        node verify.mjs --ws ws://127.0.0.1:9424 --scenario todo --out ../../artifacts/devtools-todo
+//        node verify.mjs --ws ws://127.0.0.1:9424 --scenario pigdesk --out ../../artifacts/devtools-pigdesk
 //
 // The script connects to the already-running automation endpoint, checks console/exceptions,
 // drives simple interactions and saves simulator screenshots. It never stores tokens or AppIDs.
@@ -24,7 +25,7 @@ function parseArgs(argv) {
     else if (a === '--scenario' && i + 1 < argv.length) opts.scenario = argv[++i];
     else if (a === '--out' && i + 1 < argv.length) opts.out = argv[++i];
     else if (a === '--help' || a === '-h') {
-      console.log('Usage: node verify.mjs [--ws ws://127.0.0.1:9424] [--scenario basic|awalens|todo|notes] [--out dir]');
+      console.log('Usage: node verify.mjs [--ws ws://127.0.0.1:9424] [--scenario basic|awalens|todo|notes|pigdesk] [--out dir]');
       process.exit(0);
     }
   }
@@ -132,6 +133,165 @@ async function runNotes(mp) {
   await sleep(300);
 }
 
+function assertPigdesk(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+async function tapPigdeskText(page, selector, text) {
+  const els = await page.$$(selector);
+  for (const el of els) {
+    const t = ((await el.text()) || '').trim();
+    if (t.includes(text)) {
+      await el.tap();
+      await sleep(450);
+      return;
+    }
+  }
+  throw new Error(`pigdesk tap target not found: ${selector} / ${text}`);
+}
+
+async function runPigdesk(mp) {
+  // Reset storage between runs so initial state assertions are deterministic.
+  // Mock setStorage while reLaunching so the old page's OnUnload save cannot write state back.
+  await mp.mockWxMethod('setStorage', function () {});
+  try {
+    await mp.callWxMethod('clearStorageSync');
+    await mp.reLaunch('/pages/desk/desk');
+    await sleep(1500);
+  } finally {
+    await mp.restoreWxMethod('setStorage');
+  }
+  const page = await waitForPage(mp);
+  assertPigdesk(page.path === 'pages/desk/desk', 'pigdesk scenario expects pages/desk/desk, got ' + page.path);
+  let data = await page.data();
+  console.log('pigdesk initial:', JSON.stringify({
+    header: data.HeaderTitle,
+    member: data.MemberName,
+    coins: data.PetCoinsText,
+    menu: (data.DishItems || []).length,
+    tabs: (data.Tabs || []).length,
+    sheet: data.HasSheet,
+    notice: data.NoticeText,
+  }));
+  assertPigdesk(data.HeaderTitle === '猪事办', 'unexpected header title: ' + data.HeaderTitle);
+  assertPigdesk(data.MemberName === '小猪同学', 'unexpected member name: ' + data.MemberName);
+  assertPigdesk(data.PetCoinsText === '15 猪币', 'unexpected initial coins: ' + data.PetCoinsText);
+  assertPigdesk((data.DishItems || []).length === 12, 'expected 12 dishes');
+  assertPigdesk((data.Tabs || []).length === 5, 'expected 5 tabs');
+  await mp.screenshot({ path: path.join(outDir, 'pigdesk-01-home.png') });
+
+  // Meal approval -> decision -> carry into bill -> keypad -> filed receipt -> ledger.
+  await (await page.$('.request')).tap();
+  await sleep(500);
+  data = await page.data();
+  assertPigdesk(data.SheetKind === 'decision', 'expected decision sheet, got ' + data.SheetKind);
+  const dish = data.DecisionDish;
+  console.log('pigdesk decision:', JSON.stringify({ dish, canReview: data.DecisionCanReview }));
+  await mp.screenshot({ path: path.join(outDir, 'pigdesk-02-decision.png') });
+  await tapPigdeskText(page, '.sheet .actions .tap', '去记账');
+  data = await page.data();
+  assertPigdesk(data.SheetKind === 'bill', 'expected bill sheet, got ' + data.SheetKind);
+  assertPigdesk(data.BillTitleValue === dish, 'meal dish not carried into bill: ' + data.BillTitleValue);
+  for (const key of ['1', '8', '.', '8']) {
+    await tapPigdeskText(page, '.digit', key);
+    await sleep(120);
+  }
+  data = await page.data();
+  assertPigdesk(data.BillAmountDisplay === '18.8', 'keypad amount mismatch: ' + data.BillAmountDisplay);
+  await tapPigdeskText(page, '.sheet .segment .option', '购物');
+  await mp.screenshot({ path: path.join(outDir, 'pigdesk-03-bill.png') });
+  await tapPigdeskText(page, '.sheet .tap.action.primary', '确认入账');
+  await sleep(500);
+  data = await page.data();
+  assertPigdesk(data.SheetKind === 'filed', 'expected filed sheet, got ' + data.SheetKind);
+  assertPigdesk(data.FiledAmount === '¥ 18.80', 'filed amount mismatch: ' + data.FiledAmount);
+  console.log('pigdesk filed:', JSON.stringify({ title: data.FiledTitle, amount: data.FiledAmount, detail: data.FiledDetail }));
+  await mp.screenshot({ path: path.join(outDir, 'pigdesk-04-filed.png') });
+  await tapPigdeskText(page, '.sheet .actions .tap', '查看账本');
+  await sleep(500);
+  data = await page.data();
+  assertPigdesk(data.IsLedgerTab === true, 'ledger tab not active');
+  assertPigdesk(data.LedgerTotalText === '¥ 18.80', 'ledger total mismatch: ' + data.LedgerTotalText);
+  assertPigdesk(data.LedgerRows && data.LedgerRows.length === 1, 'ledger rows mismatch');
+  console.log('pigdesk ledger:', JSON.stringify({
+    total: data.LedgerTotalText,
+    bars: (data.LedgerBars || []).length,
+    slices: (data.SliceViews || []).length,
+  }));
+  await mp.screenshot({ path: path.join(outDir, 'pigdesk-05-ledger.png') });
+
+  // Tabs: focus, pet, mine.
+  let tabs = await page.$$('.tab');
+  await tabs[1].tap();
+  await sleep(500);
+  data = await page.data();
+  assertPigdesk(data.IsFocusTab === true && data.ClockText === '25:00', 'focus tab mismatch');
+  await mp.screenshot({ path: path.join(outDir, 'pigdesk-06-focus.png') });
+  tabs = await page.$$('.tab');
+  await tabs[3].tap();
+  await sleep(500);
+  data = await page.data();
+  assertPigdesk(data.IsPetTab === true, 'pet tab not active');
+  await tapPigdeskText(page, '.actions .tap', '摸摸头');
+  data = await page.data();
+  assertPigdesk(data.PetMoodText.includes('摸头'), 'pet pat reaction missing: ' + data.PetMoodText);
+  await mp.screenshot({ path: path.join(outDir, 'pigdesk-07-pet.png') });
+  tabs = await page.$$('.tab');
+  await tabs[4].tap();
+  await sleep(500);
+  data = await page.data();
+  assertPigdesk(data.IsMineTab === true, 'mine tab not active');
+  await mp.screenshot({ path: path.join(outDir, 'pigdesk-08-mine.png') });
+
+  // Export member card via Wx.ExportCardPng bridge (real offscreen canvas + canvasToTempFilePath).
+  // The first album save in DevTools shows a native permission dialog that automator cannot dismiss,
+  // so only saveImageToPhotosAlbum is stubbed inside the app context for this run.
+  await mp.evaluate(() => {
+    globalThis.__pigdeskOrigSave = wx.saveImageToPhotosAlbum;
+    wx.saveImageToPhotosAlbum = function (opts) {
+      const res = { errMsg: 'saveImageToPhotosAlbum:ok' };
+      if (opts && typeof opts.success === 'function') opts.success(res);
+      if (opts && typeof opts.complete === 'function') opts.complete(res);
+    };
+  });
+  try {
+    await tapPigdeskText(page, '.page .actions .tap', '保存会员证图片');
+    await sleep(2000);
+  } finally {
+    await mp.evaluate(() => {
+      if (globalThis.__pigdeskOrigSave) wx.saveImageToPhotosAlbum = globalThis.__pigdeskOrigSave;
+    });
+  }
+  data = await page.data();
+  console.log('pigdesk export:', JSON.stringify({ notice: data.NoticeText, sheetError: data.SheetError }));
+  await mp.screenshot({ path: path.join(outDir, 'pigdesk-09-export.png') });
+  assertPigdesk((data.NoticeText || '').includes('会员证图片已保存'), 'member card export notice missing: ' + data.NoticeText);
+
+  // Archive + receipt + sleep sheet.
+  await tapPigdeskText(page, '.mine-links .setting', '综合档案室');
+  await sleep(500);
+  data = await page.data();
+  assertPigdesk(data.SheetKind === 'archive', 'archive sheet not open');
+  assertPigdesk((data.ArchiveRows || []).length >= 2, 'archive rows missing');
+  await tapPigdeskText(page, '.sheet .entry', dish);
+  await sleep(500);
+  data = await page.data();
+  assertPigdesk(data.SheetKind === 'receipt', 'receipt sheet not open');
+  console.log('pigdesk receipt:', JSON.stringify({
+    meal: data.ReceiptIsMeal,
+    result: data.ReceiptResult,
+    note: data.ReceiptNote,
+  }));
+  await mp.screenshot({ path: path.join(outDir, 'pigdesk-10-receipt.png') });
+  await tapPigdeskText(page, '.sheet-bar .tool', '×');
+  await sleep(300);
+  await tapPigdeskText(page, '.mine-links .setting', '睡务管理处');
+  await sleep(500);
+  data = await page.data();
+  assertPigdesk(data.SheetKind === 'sleep', 'sleep sheet not open');
+  await mp.screenshot({ path: path.join(outDir, 'pigdesk-11-sleep.png') });
+}
+
 const errors = [];
 const logs = [];
 
@@ -231,6 +391,7 @@ async function runAwalens(mp) {
     if (opts.scenario === 'awalens') await runAwalens(mp);
     else if (opts.scenario === 'todo') await runTodo(mp);
     else if (opts.scenario === 'notes') await runNotes(mp);
+    else if (opts.scenario === 'pigdesk') await runPigdesk(mp);
     else if (opts.scenario === 'basic') await runBasic(mp);
     else throw new Error('unknown scenario: ' + opts.scenario);
     if (errors.length) throw new Error('WeChat DevTools reported exceptions: ' + JSON.stringify(errors).slice(0, 1000));

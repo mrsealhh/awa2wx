@@ -13,7 +13,7 @@
 
 ```powershell
 # 仓库根目录；Windows
-./scripts/verify.ps1                      # restore/build/test/pack + 3 示例 + Node 回归
+./scripts/verify.ps1                      # restore/build/test/pack + 8 示例 + Node 回归
 ./scripts/dev.ps1 -Project samples/awalens-mini -Port 5173 -Open
 
 # Linux/macOS/Git Bash
@@ -38,7 +38,7 @@ dotnet run --project src/Awa2Wx.Cli -- build samples/awalens-mini --strict --out
 dotnet run --project src/Awa2Wx.Cli -- build samples/awalens-mini --out dist/awalens-mini --appid wx你的测试AppID
 cli.bat auto --project dist/awalens-mini/miniprogram --auto-port 9424 --token <token> --lang zh
 cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario awalens --out ../../artifacts/devtools
-# scenarios: basic | awalens | todo
+# scenarios: basic | awalens | todo | notes | pigdesk（pigdesk 构建 samples/pigdesk-mini）
 ```
 
 > 开发者工具 CLI 会校验 AppID，`touristappid` 会报「不存在此 AppID」。CLI token / 密钥**不要**提交进仓库。
@@ -80,12 +80,12 @@ cd tools/devtools-verify; node verify.mjs --ws ws://127.0.0.1:9424 --scenario aw
 | `samples/notes-mini/` | `@code` C# 组件示例（`Notes.awaui` 内嵌 C# + 模板表达式） | 模板 lowering 回归 |
 | `samples/chart-mini/` | Canvas 2D 图表示例：`ChartPage.cs` + `ChartModels.cs` + `<Chart>`（柱状/折线/饼图）→ `awa-chart` 组件；`verify.js` 执行组件与渲染器 | `<Chart>` 属性/`awa2wx-canvas.js` 回归 |
 | `samples/component-mini/` | 自定义组件 M3 示例：`components/StatBadge.awaui`（`<slot>` fallback、独立 `Taps` 状态）、`FilterChip.awaui`（自动发现）+ `pages/Home.awaui`（slot child、`() => OnPick('stat')`、`(e) => OnPick(e)`、`() => _ = RefreshAsync()`、`async () => { await ... }`）+ `logic/HomePage.cs`（`partial`）；`verify.js` 覆盖静态 WXML、双实例 `createComponent` 隔离运行、事件包装、动态 class CSS 与预览有状态 smoke | `usingComponents`/props/slot+fallback/事件 lambda/多实例隔离/有状态预览回归 |
-| `samples/pigdesk-mini/` | **PigDesk（猪事办）手机版完整移植**：`pages/Desk.awaui` 单页五页签/弹层 + `logic/PigModels.cs`、`logic/DeskPage.cs` + 46 个 SVG 资源（`assets` 配置）；`verify.js` 回归选餐/记账/账本/计时/睡眠/养成/设置/持久化 | 模板 lowering/资产复制/定时刷新/`Guid`/本地时间回归 |
+| `samples/pigdesk-mini/` | **PigDesk（猪事办）手机版完整移植**：`pages/Desk.awaui` 单页五页签/弹层 + `logic/PigModels.cs`、`logic/PigImport.cs`、`logic/DeskPage.cs` + 46 个 SVG 资源（`assets` 配置）；`verify.js` 回归选餐/记账/账本/计时/睡眠/养成/设置/持久化/导出/旧存档迁移；DevTools `pigdesk` 场景已实测 | 模板 lowering/资产复制/定时刷新/`Guid`/本地时间/能力桥接回归 |
 | `samples/awalens-logic-mini/` | **真实 AwaLens.Core 逻辑示例（v0.10）**：字节级复制上游 `AwaLens.Core`（MIT，commit `0744bff`）11 个纯逻辑源码（`Contracts`/`TimeSeriesContracts`/`CellParsers`/`CsvParser`/`CsvImportImpl`/`LensTextImpl`/`DatasetBuilder`/`InsightsBuilder`/`QueryImpl`/`TimeSeriesImpl`/`TimeSeriesMathImpl`）+ `AwaLensSamples.cs`（替换依赖反射/嵌入资源的 `SampleCatalog`，内嵌与上游逐字节一致的 `orders.csv`/`saas.csv`）+ `logic/LensLogicPage.cs`；`expected.json` 由 .NET 上游项目运行同一页面类生成，`verify.js` 对 6 场景 × 32 视图成员 deepEqual + 导出类型/`CsvParser`/`<Chart>` 渲染断言 | 真实业务逻辑编译 parity/交错数组/目标类型 `new()`/`ThrowIfNull`/`Math.Round` 重载/元素 `++--`/字符串 Trim 字符集/DateTime 值键/`Ticks` 边界 |
 | `samples/todo-mini/` | 最小 C# 组件示例（`TodoPage.cs` + `TodoModels.cs`） | C# 子集示例 |
 | `samples/hello-mini/` | 最小 JS starter（无 C#） | `awa2wx init` 产物 |
 | `tools/snapshot-to-cs/snapshot_to_csharp.py` | AwaLens 快照 JS/JSON → 强类型 C# 数据 | 重新生成 `SnapshotData.cs` |
-| `tools/devtools-verify/verify.mjs` | 可选 DevTools 模拟器自动化（`basic/awalens/todo/notes`） | 依赖 `miniprogram-automator` |
+| `tools/devtools-verify/verify.mjs` | 可选 DevTools 模拟器自动化（`basic/awalens/todo/notes/pigdesk`） | 依赖 `miniprogram-automator` |
 | `docs/csharp-subset.md` | **C# 子集支持范围、差异、限制（扩展 C# 前必读）** | — |
 | `docs/capabilities.md` | 平台能力适配（target/capabilities、桥接 API、AwA.Arc 手工映射） | — |
 | `docs/supported-subset.md` | `.awaui` 语法子集与 CSS 抽取规则 | — |

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `tools/devtools-verify` 新增 `pigdesk` 场景：在微信开发者工具模拟器真实操作 `samples/pigdesk-mini`（选餐批文 → 记账/键盘 → 账本 → 专注/养成/我的 → 会员证 PNG 导出 → 档案/回执 → 睡眠弹层），0 异常；文档补充 PigDesk 示例可直接编译与验证说明（测试 AppID 仅本地 `--appid` 传入，不提交仓库）。
+
 ## 0.11.0 — 2026-12-26
 
 ### Added

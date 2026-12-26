@@ -120,6 +120,9 @@ public static class Awa2WxCompiler
         var csharpBaseSources = new List<CSharpSourceFile>(csharpSources);
         var componentTags = new HashSet<string>(components.Keys, StringComparer.Ordinal);
         var componentTypeNames = components.Values.ToDictionary(c => c.Tag, c => c.FullName, StringComparer.Ordinal);
+        var liveComponentProps = LivePropAnalysis.Analyze(
+            csharpBaseSources,
+            components.Values.Select(c => new KeyValuePair<string, string>(c.Tag, c.FullName)));
         var componentEventDetails = new ComponentEventDetailResolver(csharpBaseSources, componentTypeNames);
         var pageDocs = new Dictionary<string, AwauiDocument>(markupDocs, StringComparer.Ordinal);
         var pageEventCounts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -153,7 +156,7 @@ public static class Awa2WxCompiler
             {
                 throw new CompileException($"Page '{page.Name}' enables C# template expressions but has no C# 'component' (add @code or configure 'component').");
             }
-            TemplateLoweringResult lowered = TemplateLowering.Lower(effectiveDoc, page.Component!, page.Markup, csharpBaseSources, projectUsings);
+            TemplateLoweringResult lowered = TemplateLowering.Lower(effectiveDoc, page.Component!, page.Markup, csharpBaseSources, projectUsings, liveComponentProps);
             templateResults[page.Name] = lowered;
             if (!string.IsNullOrWhiteSpace(lowered.GeneratedSource))
             {
@@ -182,7 +185,7 @@ public static class Awa2WxCompiler
             comp.EventCount = eventLowered.EventCount;
             bool wantsTemplates = effectiveDoc.CodeBlocks.Count > 0 || comp.CSharpTemplates;
             if (!wantsTemplates) continue;
-            TemplateLoweringResult lowered = TemplateLowering.Lower(effectiveDoc, comp.FullName, comp.MarkupRel, csharpBaseSources, projectUsings);
+            TemplateLoweringResult lowered = TemplateLowering.Lower(effectiveDoc, comp.FullName, comp.MarkupRel, csharpBaseSources, projectUsings, liveComponentProps);
             comp.TemplateResult = lowered;
             if (!string.IsNullOrWhiteSpace(lowered.GeneratedSource))
             {
@@ -276,7 +279,7 @@ public static class Awa2WxCompiler
                 comp.Tag,
                 comp.KebabTag,
                 comp.FullName,
-                type.Props.Select(p => new ComponentPropBinding(p.Name, p.Type)),
+                type.Props.Select(p => new ComponentPropBinding(p.Name, p.Type, p.IsLive)),
                 ComponentSlotInfo.Analyze(comp.Doc.Nodes));
         }
 

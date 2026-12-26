@@ -21,13 +21,21 @@ const csharpJs = read('generated/csharp.js');
 const pageJson = JSON.parse(read('pages/store/store.json'));
 const appWxss = read('app.wxss');
 const pageWxss = read('pages/store/store.wxss');
+const filterBarWxml = read('components/filter-bar/filter-bar.wxml');
+const filterBarJs = read('components/filter-bar/filter-bar.js');
+const filterBarJson = JSON.parse(read('components/filter-bar/filter-bar.json'));
 
 assert.ok(pageJs.includes('new __types["AwaLensStore.LensStorePage"]'), 'page JS binds generated C# component');
 assert.ok(pageJs.includes('__rt.createPage'), 'page JS uses runtime createPage');
 assert.ok(wxml.includes('bindtap="FilterEast"') && wxml.includes('bindtap="ClearFilters"'), 'page events lowered');
 assert.ok(wxml.includes('{{PageTitle}}') && wxml.includes('{{RowSummary}}') && wxml.includes('{{PivotHeader}}'), 'page view bindings present');
 assert.ok(!wxml.includes('@onclick') && !wxml.includes('@('), 'no AwAUI directives survive');
-assert.strictEqual(pageJson.usingComponents && Object.keys(pageJson.usingComponents).length, 0, 'no extra components needed');
+assert.strictEqual(pageJson.usingComponents && pageJson.usingComponents['filter-bar'], '../../components/filter-bar/filter-bar', 'page uses discovered FilterBar component');
+assert.strictEqual(filterBarJson.component, true, 'FilterBar component JSON marks component:true');
+assert.ok(filterBarJs.includes('createComponent(() => new __types["AwaLens.Components.FilterBar"]())'), 'FilterBar JS binds real upstream component C# class');
+assert.ok(wxml.includes('store="__awa2wx_live__:Store"'), 'page passes FilterBar Store as a live C# owner-path token');
+assert.ok(filterBarWxml.includes('bindtap="ToggleColPicker"') && filterBarWxml.includes('bindtap="__event"') && filterBarWxml.includes('bindinput="OnValueInput"'), 'real upstream FilterBar markup lowered to WXML events');
+assert.ok(filterBarWxml.includes('app-icon ai ai-filter') && filterBarWxml.includes('ai-chevron-down') && filterBarWxml.includes('ai-check') && filterBarWxml.includes('ai-plus') && filterBarWxml.includes('ai-sliders') && filterBarWxml.includes('ai-x'), 'FilterBar AppIcon tags lowered to icon CSS');
 assert.ok(appWxss.includes('--amber: #d97706'), 'theme tokens extracted');
 assert.ok(pageWxss.includes('.code') && pageWxss.includes('max-height: 220px'), 'page styles kept');
 
@@ -65,6 +73,7 @@ const requiredExports = [
   'AwaLens.SavedView',
   'AwaLens.TrendSnapshot',
   'AwaLensStore.LensStorePage',
+  'AwaLens.Components.FilterBar',
 ];
 for (const name of requiredExports) {
   assert.ok(csharpJs.includes('__exports["' + name + '"]'), 'compiled module exports ' + name);
@@ -82,7 +91,7 @@ const sampleJs = [];
 })(__dirname);
 assert.deepStrictEqual(sampleJs, ['verify.js'], 'sample contains no handwritten JS behavior');
 
-for (const rel of ['pages/store/store.js', 'generated/csharp.js', 'runtime/awa2wx-runtime.js']) {
+for (const rel of ['pages/store/store.js', 'components/filter-bar/filter-bar.js', 'generated/csharp.js', 'runtime/awa2wx-runtime.js']) {
   const res = spawnSync(process.execPath, ['--check', path.join(root, rel)], { encoding: 'utf8' });
   assert.strictEqual(res.status, 0, `node --check failed for ${rel}: ${res.stderr}`);
 }
@@ -106,6 +115,89 @@ page.FilterEast({});
 assert.strictEqual(page.data.FilterSummary, '区域 等于 华东');
 page.__event({ currentTarget: { dataset: { evt: 'ClearFilters' } }, detail: {} });
 assert.strictEqual(page.data.FilterSummary, '全部数据');
+
+// --- live C# Store + real upstream FilterBar component ---
+// Mirrors WeChat's host protocol in Node: the page host registers its C# component on onLoad;
+// the FilterBar host receives the reserved live token for its store property and resolves the
+// owner's C# component through selectOwnerComponent() when attached.
+assert.strictEqual(page.data.VisibleSummary, '620 visible rows', 'page exposes live visible-row summary');
+let filterBarConfig = null;
+global.Component = cfg => { filterBarConfig = cfg; };
+require(path.join(root, 'components', 'filter-bar', 'filter-bar.js'));
+assert.ok(filterBarConfig && filterBarConfig.lifetimes && filterBarConfig.lifetimes.attached, 'FilterBar Component() registered');
+assert.ok(typeof filterBarConfig.properties.store.observer === 'function' && typeof filterBarConfig.properties.picker.observer === 'function', 'component props keep standard observer descriptors');
+
+const pickerTextKeys = [...filterBarWxml.matchAll(/class="picker-text">\{\{([^}]+)\}\}/g)].map(m => m[1]);
+const condKeys = [...filterBarWxml.matchAll(/wx:if="\{\{(__tpl_cond_\d+)\}\}"/g)].map(m => m[1]);
+const loopKeys = [...filterBarWxml.matchAll(/wx:for="\{\{([^}]+)\}\}"/g)].map(m => m[1]);
+const inputValueKey = /class="filter-input" value="\{\{([^}]+)\}\}"/.exec(filterBarWxml)[1];
+assert.ok(pickerTextKeys.length === 2 && condKeys.length >= 3 && loopKeys.length === 3, 'FilterBar WXML exposes picker/condition/loop data keys');
+
+const filterHost = {
+  properties: { store: '__awa2wx_live__:Store' },
+  data: JSON.parse(JSON.stringify(filterBarConfig.data || {})),
+  setData: function (patch) { Object.assign(this.data, patch); },
+  triggerEvent: function () {},
+  selectOwnerComponent: function () { return page; }
+};
+filterBarConfig.lifetimes.attached.call(filterHost);
+if (filterBarConfig.lifetimes.ready) filterBarConfig.lifetimes.ready.call(filterHost);
+const liveStore = page.__awa2wxComponent.Store;
+assert.ok(liveStore && filterHost.__awa2wxComponent, 'page and FilterBar host C# instances registered');
+assert.strictEqual(filterHost.__awa2wxComponent.Store, liveStore, 'FilterBar.Store resolves the same live LensStore instance (not a JSON copy)');
+assert.ok(!Object.prototype.hasOwnProperty.call(filterHost.data, 'store'), 'live Store prop is excluded from serialized component view data');
+assert.strictEqual(filterHost.data[pickerTextKeys[0]], '选择列', 'initial picker label comes from live Store.DraftColumn');
+assert.strictEqual(filterHost.data[pickerTextKeys[1]], '等于', 'initial operator label comes from live Store.DraftOp');
+assert.strictEqual(filterHost.data[condKeys[0]], false, 'column picker initially closed');
+assert.strictEqual(filterHost.data[condKeys[condKeys.length - 1]], false, 'filter chips initially hidden');
+assert.strictEqual(filterHost.data[inputValueKey], '', 'input bound to live Store.DraftValue');
+
+// 1) open column picker and select 区域 through component events only.
+filterBarConfig.methods.ToggleColPicker.call(filterHost, {});
+assert.strictEqual(filterHost.data[condKeys[0]], true, 'ToggleColPicker event refreshes component view');
+assert.strictEqual(filterHost.data[loopKeys[0]].length, 12, 'column options generated from live Store.Data');
+filterBarConfig.methods.__event.call(filterHost, { currentTarget: { dataset: { evt: 'PickColumn', arg0: '区域' } }, detail: {} });
+assert.strictEqual(liveStore.DraftColumn.Value, '区域', 'PickColumn event mutates the single shared store');
+assert.strictEqual(filterHost.data[pickerTextKeys[0]], '区域', 'component label reflects selected draft column');
+assert.strictEqual(filterHost.data[condKeys[0]], false, 'picker closes after selection');
+
+// 2) open operator picker and pick 包含 through component events only.
+filterBarConfig.methods.ToggleOpPicker.call(filterHost, {});
+assert.strictEqual(filterHost.data[condKeys[1]], true, 'ToggleOpPicker opens operator picker');
+assert.ok(filterHost.data[loopKeys[1]].length > 1, 'operator options generated from live Store.DraftOps');
+const containsOp = require(path.join(root, 'generated', 'csharp.js'))['AwaLens.Core.FilterOperator'].Contains;
+filterBarConfig.methods.__event.call(filterHost, { currentTarget: { dataset: { evt: 'PickOp', arg0: containsOp } }, detail: {} });
+assert.strictEqual(liveStore.DraftOp.Value, containsOp, 'PickOp event updates shared store draft op');
+assert.notStrictEqual(filterHost.data[pickerTextKeys[1]], '等于', 'component operator label updates after PickOp');
+
+// 3) type a value through the input event.
+filterBarConfig.methods.OnValueInput.call(filterHost, { detail: { value: '华东' } });
+assert.strictEqual(liveStore.DraftValue.Value, '华东', 'input event updates shared store draft value');
+assert.strictEqual(filterHost.data[inputValueKey], '华东', 'component input value view updates from Store.DraftValue');
+
+// 4) Add triggers SubmitDraftFilter; both page summary and component view refresh from the child event.
+filterBarConfig.methods.Add.call(filterHost, {});
+assert.strictEqual(liveStore.Filters.Value.Count, 1, 'Add submits one filter into the shared store');
+assert.strictEqual(page.data.FilterSummary, '区域 包含 华东', 'page FilterSummary refreshes automatically after child FilterBar event');
+assert.strictEqual(page.data.VisibleSummary, '256 visible rows', 'page visible summary refreshes automatically after child FilterBar event');
+assert.strictEqual(filterHost.data[condKeys[condKeys.length - 1]], true, 'component chip row appears');
+assert.strictEqual(filterHost.data[loopKeys[2]].length, 1, 'component chips list built from live Store.Filters');
+assert.ok(String(filterHost.data[loopKeys[2]][0].Text).includes('区域 包含 华东'), 'chip text reflects submitted filter');
+
+// 5) Mutating shared State directly (no event, no Invalidate) refreshes the affected hosts.
+liveStore.SetDraftValue('华南');
+assert.strictEqual(filterHost.data[inputValueKey], '华南', 'direct State<string> mutation refreshes FilterBar view');
+liveStore.RemoveFilter(0);
+assert.strictEqual(page.data.FilterSummary, '全部数据', 'direct State mutation refreshes page view');
+assert.strictEqual(page.data.VisibleSummary, '620 visible rows', 'page visible summary restored after direct RemoveFilter');
+assert.strictEqual(filterHost.data[condKeys[condKeys.length - 1]], false, 'FilterBar chips hide after direct RemoveFilter');
+assert.strictEqual(filterHost.data[loopKeys[2]].length, 0, 'FilterBar chips list empties after direct State mutation');
+liveStore.SetSearch('SO20250001');
+assert.strictEqual(page.data.VisibleSummary, '1 visible rows', 'page derived summary refreshes on Store.Search State change');
+liveStore.ClearSearch();
+assert.strictEqual(page.data.VisibleSummary, '620 visible rows', 'page summary restored on ClearSearch');
+assert.strictEqual(liveStore.DraftColumn.Value, '区域', 'store state stays shared across hosts');
+filterBarConfig.lifetimes.detached.call(filterHost);
 
 // --- direct LensStore workflow, mirroring the .NET fixture harness ---
 const mod = require(path.join(root, 'generated', 'csharp.js'));

@@ -70,10 +70,15 @@ internal sealed class CSharpEmitter
         {
             if (meta.Kind == "enum") continue;
             _sb.Append(meta.JsName).Append(".__view = ").Append(JsonSerializer.Serialize(meta.ViewMembers)).AppendLine(";");
-            var props = meta.Props.Select(p => new Dictionary<string, string>
+            var props = meta.Props.Select(p =>
             {
-                ["name"] = p.Name,
-                ["type"] = p.Type,
+                var entry = new Dictionary<string, object>
+                {
+                    ["name"] = p.Name,
+                    ["type"] = p.Type,
+                };
+                if (p.IsLive) entry["live"] = true;
+                return entry;
             }).ToList();
             _sb.Append(meta.JsName).Append(".__props = ").Append(JsonSerializer.Serialize(props)).AppendLine(";");
             var methods = new Dictionary<string, List<string>>(StringComparer.Ordinal);

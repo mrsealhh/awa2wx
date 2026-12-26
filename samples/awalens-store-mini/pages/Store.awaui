@@ -2,7 +2,7 @@
     <div class="hero">
         <text class="eyebrow">awa2wx sample · real AwaLens LensStore</text>
         <div class="title">@PageTitle</div>
-        <text class="summary">@RowSummary · @DataName</text>
+        <text class="summary">@RowSummary · @VisibleSummary · @DataName</text>
     </div>
 
     <div class="toolbar">
@@ -12,6 +12,8 @@
 
     <div class="card">
         <div class="card-title">Filter: @FilterSummary</div>
+        <text class="muted">@VisibleSummary</text>
+        <FilterBar Store="Store" />
         <text class="code">@PivotHeader</text>
         <text class="muted">@TrendTitle</text>
     </div>

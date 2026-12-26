@@ -1,8 +1,8 @@
-# awalens-store-mini — real upstream AwaLens LensStore compiled by awa2wx
+# awalens-store-mini — real upstream AwaLens LensStore + FilterBar compiled by awa2wx
 
-This sample proves that awa2wx compiles the **real, unmodified upstream `LensStore.cs` + `LensStore.Trend.cs`** (MIT) together with the unmodified `AwaLens.Core` sources to JavaScript, and that the compiled store runs the key store workflows in Node with `.NET` parity.
+This sample proves that awa2wx compiles the **real, unmodified upstream `LensStore.cs` + `LensStore.Trend.cs`** and the **unmodified upstream `FilterBar.awaui` component** (MIT, together with the unmodified `AwaLens.Core` sources) to a WeChat mini program, and that the compiled store and component run in Node with `.NET` parity.
 
-It is not a JS reimplementation: `LensStore` (state, dataset loading, filters, table paging/sorting/search, pivot, CSV/JSON export, saved views, preferences, trend snapshot, trend zoom/quick ranges/grains/aggregates/normalization/periods, CSV import) and `AwaLens.Core` are all compiled from C# by awa2wx into `generated/csharp.js`.
+It is not a JS reimplementation: `LensStore` (state, dataset loading, filters, table paging/sorting/search, pivot, CSV/JSON export, saved views, preferences, trend snapshot, trend zoom/quick ranges/grains/aggregates/normalization/periods, CSV import) and `AwaLens.Core` are all compiled from C# by awa2wx into `generated/csharp.js`. The page exposes its live `LensStore` as `public LensStore Store => _store` and renders the real upstream component with `<FilterBar Store="Store" />`; the child component resolves that same C# instance through a live-object prop token instead of a JSON copy, and `State<T>` changes refresh both page and component views automatically.
 
 ## What is copied from upstream
 
@@ -14,6 +14,7 @@ Source: <https://github.com/mrsealhh/awa-lens> at commit `0744bff2ccee1da334dd51
 - `logic/AwaLens/LensStore.Trend.cs` (trend computation, period comparison, view window)
 - `logic/AwaLens/Core/` — the same 11 unmodified `AwaLens.Core` sources used by `samples/awalens-logic-mini` (contracts, CSV parser/import, cell parsers, dataset builder, insights, query/pivot/export, text formatting, time series + math)
 - `logic/AwaLens/LICENSE` (upstream root MIT license)
+- `components/FilterBar.awaui` — real upstream FilterBar component markup + `@code` (`src/AwaLens/Components/FilterBar.awaui`; discovered automatically as `<FilterBar>`)
 
 **Adapters / local sample files (not upstream):**
 
@@ -21,8 +22,8 @@ Source: <https://github.com/mrsealhh/awa-lens> at commit `0744bff2ccee1da334dd51
 | --- | --- |
 | `logic/AwaLensSamples.cs` | Same SampleCatalog adapter as `samples/awalens-logic-mini` (loads verbatim `orders`/`saas` CSV literals through the real upstream `CsvParser`/`CsvImportImpl`/`DatasetBuilder` pipeline, since upstream reflection + embedded resource streams are outside the subset). |
 | `logic/StubWorkbook.cs` | Minimal stubs for `WorkbookFormat`, `WorkbookImportException` and `LensWorkbook` (`MaxBytes` + `DetectFormat`/`Parse`). Only used by `LensStore.ImportBytes`; see limitations. |
-| `logic/LensStorePage.cs` | Minimal AwAUI page controller binding an actual `LensStore` instance to a few view values and two filter events. |
-| `pages/Store.awaui`, `styles/theme.css`, `styles/page.wxss` | Minimal page markup/styles copied from the logic sample pattern. |
+| `logic/LensStorePage.cs` | Minimal AwAUI page controller binding an actual `LensStore` instance to view values plus two page filter events; also exposes `Store` for the live child binding. |
+| `pages/Store.awaui`, `styles/theme.css`, `styles/page.wxss` | Minimal page markup/styles copied from the logic sample pattern, plus local preview styles for the FilterBar classes. |
 
 ## Pipeline exercised
 
@@ -38,6 +39,7 @@ Source: <https://github.com/mrsealhh/awa-lens> at commit `0744bff2ccee1da334dd51
 - `ImportCsv` of a 3-row × 4-col CSV (updates dataset, profile/pivot/trend recomputed, custom id) and empty CSV failure with `ImportError`;
 - `LoadSample(id)` (announces) and `LoadSample(id, false)` (silent, keeps prior toast) overload dispatch;
 - generated page component through a `Page()` stub (`FilterEast`/`ClearFilters` events update view data);
+- real upstream `FilterBar` component driven through its generated `Component()` config with fake WeChat hosts: live `Store` resolves to the page's single `LensStore` C# instance (not a JSON copy and not in serialized view data); opening column/op pickers, selecting a column/op, typing a value and tapping Add mutate that shared store; the page summary and FilterBar view both refresh from the child event without page methods being called; direct `State<T>` mutations (no event/Invalidate) refresh the affected page and component views; string props containing token-like text stay literal;
 - preferences attach + dark mode + saved-view persistence across two `LensStore` instances.
 
 ## Parity with .NET
@@ -59,7 +61,7 @@ Or run `scripts/verify.ps1` (builds/tests the compiler and all samples including
 ## Honest limitations
 
 - **`ImportBytes` is stubbed:** upstream `LensWorkbook` (XLSX/XLS/CFB binary parsing and ZIP/stream/file APIs) is outside the awa2wx C# subset and is not copied. `StubWorkbook.cs` only reports `MaxBytes`, detects `Csv`, and throws `WorkbookImportException("stub")` from `Parse`. Consequently `ImportBytes` fails gracefully (`false`, `ImportError = "stub"`) and preserves the current dataset. Empty-byte and size-limit validation still run in real upstream `LensStore` code before reaching the stub. Real Excel/CSV byte import is not demonstrated.
-- **UI scope:** only a minimal page (`pages/Store.awaui`) is included; upstream AwAUI `Pages/Components` views are not ported. All store workflows are verified by executing the compiled controller directly in Node, not in WeChat DevTools.
+- **UI scope / live binding:** the page renders the real upstream `FilterBar.awaui` component in the generated mini program and browser preview shim, and `verify.js` drives both through generated `Page`/`Component` configs in Node. It is not run in WeChat DevTools or on a device. Live C# object props work only for custom component props whose C# type is a source class and whose markup attribute is a simple owner path (`Store`, `@Store`, `@(Store)`, `Store.Sub`); other expressions fall back to a JSON value copy (with a build warning) and are not live. In real WeChat, page-root components resolve their owner through the page stack fallback when `selectOwnerComponent()` returns `null`. Active hosts re-sync through State dependency tracking; this is host-level (coarse) tracking, not fine-grained property diffing.
 - **Overload support:** `LensStore` declares `LoadSample(string)` and `LoadSample(string, bool)`; this requires awa2wx's arity-based overload dispatch (main commit `088644f`, included in `fa46629`). Same-arity overloads remain unsupported.
 - **Preferences:** `AttachPreferences` is exercised through the runtime's `AwAUI.Platform.PreferencesStore` shim (synchronous memory cache + wx/localStorage); the sample's Node test passes a placeholder object because the generated prelude routes preferences through the shim.
 - **Timing / random values:** `ParsePerf`/`PivotPerf`/`TrendPerf` and toast parse milliseconds are wall-clock dependent and are not asserted; imported dataset GUIDs are normalized. `BuildPivotJson` is checked for determinism/content in Node rather than exact byte parity because it prints raw floating totals.

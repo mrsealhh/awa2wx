@@ -288,12 +288,14 @@ public static class CSharpTranspiler
             {
                 string? name = null;
                 string? typeName = null;
+                bool isLive = false;
                 if (member is IFieldSymbol field
                     && field.DeclaredAccessibility == Accessibility.Public
                     && !field.IsStatic && !field.IsConst && !field.IsReadOnly && !field.IsImplicitlyDeclared)
                 {
                     name = field.Name;
                     typeName = SimpleTypeName(field.Type);
+                    isLive = ctx.IsSourceType(field.Type) && field.Type.TypeKind == TypeKind.Class;
                 }
                 else if (member is IPropertySymbol property
                     && property.DeclaredAccessibility == Accessibility.Public
@@ -304,11 +306,12 @@ public static class CSharpTranspiler
                 {
                     name = property.Name;
                     typeName = SimpleTypeName(property.Type);
+                    isLive = ctx.IsSourceType(property.Type) && property.Type.TypeKind == TypeKind.Class;
                 }
                 if (name == null || name.StartsWith("__", StringComparison.Ordinal)) continue;
                 if (seen.Add(name))
                 {
-                    into.Add(new CSharpPropertyMetadata(JsNames.Identifier(name), typeName!));
+                    into.Add(new CSharpPropertyMetadata(JsNames.Identifier(name), typeName!, isLive));
                 }
             }
         }

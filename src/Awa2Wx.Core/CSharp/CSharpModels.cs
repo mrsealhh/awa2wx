@@ -37,14 +37,17 @@ public sealed class CSharpMethodMetadata
 
 public sealed class CSharpPropertyMetadata
 {
-    public CSharpPropertyMetadata(string name, string type)
+    public CSharpPropertyMetadata(string name, string type, bool isLive = false)
     {
         Name = name;
         Type = type;
+        IsLive = isLive;
     }
 
     public string Name { get; }
     public string Type { get; }
+    /// <summary>True for source-class properties/fields (candidate live object props for custom components).</summary>
+    public bool IsLive { get; }
 }
 
 public sealed class CSharpTypeMetadata

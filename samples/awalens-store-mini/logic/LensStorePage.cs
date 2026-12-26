@@ -20,11 +20,16 @@ public sealed class LensStorePage
 
     public string PageTitle => "AwaLens LensStore";
 
+    /// <summary>Shared live store exposed to custom components via live object props (<c>Store="Store"</c>).</summary>
+    public LensStore Store => _store;
+
     public string RowSummary => _store.RowCount + " rows x " + _store.ColumnCount + " cols";
 
     public string DataName => _store.Data.Value.Name;
 
     public string FilterSummary => _store.FilterSummary;
+
+    public string VisibleSummary => _store.VisibleRowCount + " visible rows";
 
     public string PivotHeader => _store.BuildPivotCsv().Split('\n')[0];
 

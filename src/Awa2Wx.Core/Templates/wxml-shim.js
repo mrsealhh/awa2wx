@@ -361,7 +361,7 @@
     });
   }
 
-  function createInstance(tag, config, path, props, dataset, bindings, host, slots) {
+  function createInstance(tag, config, path, props, dataset, bindings, host, slots, owner) {
     var inst = {
       __tag: tag,
       __path: path,
@@ -369,6 +369,7 @@
       __dataset: dataset || {},
       __bindings: bindings || {},
       __host: host,
+      __owner: owner || null,
       __slots: slots || {},
       __detached: false,
       data: deepClone(config.data || {}),
@@ -384,7 +385,9 @@
       triggerEvent: function (name, detail) {
         dispatchComponentEvent(inst, name, detail);
       },
-      selectComponent: function () { return null; }
+      selectComponent: function () { return null; },
+      // Preview equivalent of Component.selectOwnerComponent(): the parent page/component host.
+      selectOwnerComponent: function () { return inst.__owner || null; }
     };
     var methods = config.methods || {};
     Object.keys(methods).forEach(function (name) { inst[name] = methods[name]; });
@@ -482,10 +485,11 @@
         return;
       }
       isNew = true;
-      inst = createInstance(tag, config, nodeKey, props, dataset, bindings, ctx.host, slots);
+      inst = createInstance(tag, config, nodeKey, props, dataset, bindings, ctx.host, slots, ctx.host);
       componentInstances[nodeKey] = inst;
     } else {
       inst.__host = ctx.host;
+      inst.__owner = ctx.host;
       inst.__dataset = dataset;
       inst.__bindings = bindings;
       inst.__slots = slots;

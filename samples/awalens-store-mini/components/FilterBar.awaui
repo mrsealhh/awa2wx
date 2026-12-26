@@ -1,0 +1,156 @@
+@namespace AwaLens.Components
+
+<div class="filter-bar">
+    <div class="filter-builder">
+        <div class="picker-wrap">
+            <div class="@PickerClass("col")" role="button" tabindex="0" @onclick="ToggleColPicker">
+                <AppIcon Name="filter" Class="ic-xs" />
+                <text class="picker-text">@(string.IsNullOrEmpty(Store.DraftColumn.Value) ? "选择列" : Store.DraftColumn.Value)</text>
+                <AppIcon Name="chevron-down" Class="ic-xs" />
+            </div>
+            @if (Picker == "col")
+            {
+                <div class="picker-scrim" @onclick="Close"></div>
+                <div class="picker-panel">
+                    @foreach (var c in ColumnOptions())
+                    {
+                        <div @key="c.Name" class="@ItemClass(c.Selected)" role="button" tabindex="0" @onclick="() => PickColumn(c.Name)">
+                            <span class="pi-main"><span class="pi-name">@c.Name</span><span class="pi-kind">@c.Kind</span></span>
+                            @if (c.Selected)
+                            {
+                                <AppIcon Name="check" Class="ic-xs pi-check" />
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+        <div class="picker-wrap">
+            <div class="@PickerClass("op")" role="button" tabindex="0" @onclick="ToggleOpPicker">
+                <text class="picker-text">@LensText.OperatorLabel(Store.DraftOp.Value)</text>
+                <AppIcon Name="chevron-down" Class="ic-xs" />
+            </div>
+            @if (Picker == "op")
+            {
+                <div class="picker-scrim" @onclick="Close"></div>
+                <div class="picker-panel picker-panel-sm">
+                    @foreach (var o in OpOptions())
+                    {
+                        <div @key="o.Op" class="@ItemClass(o.Selected)" role="button" tabindex="0" @onclick="() => PickOp(o.Op)">
+                            <span class="pi-main"><span class="pi-name">@o.Label</span></span>
+                            @if (o.Selected)
+                            {
+                                <AppIcon Name="check" Class="ic-xs pi-check" />
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+        <input class="filter-input" value="@Store.DraftValue.Value" placeholder="条件值" @oninput="OnValueInput" />
+
+        <div class="btn btn-ink btn-sm" role="button" tabindex="0" @onclick="Add">
+            <AppIcon Name="plus" Class="ic-xs" />
+            <text>添加筛选</text>
+        </div>
+    </div>
+
+    @if (Store.Filters.Value.Count > 0)
+    {
+        <div class="filter-chips">
+            <span class="chips-label"><AppIcon Name="sliders" Class="ic-xs" /><text>生效中</text></span>
+            @foreach (var chip in Chips())
+            {
+                <span @key="chip.Index" class="filter-chip">
+                    <text class="chip-text">@chip.Text</text>
+                    <span class="chip-x" role="button" tabindex="0" title="移除条件" aria-label="移除条件" @onclick="() => Store.RemoveFilter(chip.Index)">
+                        <AppIcon Name="x" Class="ic-xs" />
+                    </span>
+                </span>
+            }
+            <div class="chip-clear" role="button" tabindex="0" @onclick="Store.ClearFilters"><text>清除全部</text></div>
+        </div>
+    }
+</div>
+
+@code {
+    public LensStore Store { get; set; } = null!;
+
+    [State] string _picker = string.Empty;
+
+    sealed record ColOption(string Name, string Kind, bool Selected);
+
+    sealed record OpOption(FilterOperator Op, string Label, bool Selected);
+
+    sealed record ChipView(int Index, string Text);
+
+    void Toggle(string id) => Picker = Picker == id ? string.Empty : id;
+
+    void Close() => Picker = string.Empty;
+
+    void ToggleColPicker() => Toggle("col");
+
+    void ToggleOpPicker() => Toggle("op");
+
+    string PickerClass(string id) => Picker == id ? "picker-btn filter-picker open" : "picker-btn filter-picker";
+
+    static string ItemClass(bool selected) => selected ? "picker-item selected" : "picker-item";
+
+    List<ColOption> ColumnOptions()
+    {
+        var d = Store.Data.Value;
+        string current = Store.DraftColumn.Value;
+        var list = new List<ColOption>(d.ColumnCount);
+        for (int i = 0; i < d.ColumnCount; i++)
+        {
+            string name = d.Columns[i];
+            list.Add(new ColOption(name, LensText.KindLabel(d.Kinds[i]), name == current));
+        }
+        return list;
+    }
+
+    List<OpOption> OpOptions()
+    {
+        var list = new List<OpOption>();
+        foreach (var op in Store.DraftOps())
+        {
+            list.Add(new OpOption(op, LensText.OperatorLabel(op), op == Store.DraftOp.Value));
+        }
+        return list;
+    }
+
+    List<ChipView> Chips()
+    {
+        var list = new List<ChipView>();
+        var filters = Store.Filters.Value;
+        for (int i = 0; i < filters.Count; i++)
+        {
+            var f = filters[i];
+            string val = f.Value.Length == 0 ? "（空）" : f.Value;
+            list.Add(new ChipView(i, f.Column + " " + LensText.OperatorLabel(f.Operator) + " " + val));
+        }
+        return list;
+    }
+
+    void PickColumn(string name)
+    {
+        Picker = string.Empty;
+        Store.SetDraftColumn(name);
+    }
+
+    void PickOp(FilterOperator op)
+    {
+        Picker = string.Empty;
+        Store.SetDraftOp(op);
+    }
+
+    void OnValueInput(InputEvent e) => Store.SetDraftValue(e.Value ?? string.Empty);
+
+    void Add()
+    {
+        Picker = string.Empty;
+        Store.SubmitDraftFilter();
+    }
+}

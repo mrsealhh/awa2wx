@@ -207,11 +207,23 @@ public static class CSharpTranspiler
             if (baseType.SpecialType == SpecialType.System_Object || full == "System.ValueType") continue;
             // AwAUI compatibility base: semantics only, no JS extends (runtime maps lifecycle methods by name).
             if (full is "AwAUI.UI.Component" or "AwaUI.UI.Component") continue;
+            // BCL exception subclassing: JS classes extend Error (constructor base(...) forwards the message).
+            if (IsExceptionType(baseType)) continue;
             if (!ctx.SourceTypes.Contains(baseType, SymbolEqualityComparer.Default))
             {
-                throw new CompileException($"Type '{type.ToDisplayString()}' inherits external base type '{full}', which is not supported yet. Only classes defined in the compiled sources (or AwAUI.UI.Component in @code) can be inherited.");
+                throw new CompileException($"Type '{type.ToDisplayString()}' inherits external base type '{full}', which is not supported yet. Only classes defined in the compiled sources (AwAUI.UI.Component in @code, or BCL exception types) can be inherited.");
             }
         }
+    }
+
+    private static bool IsExceptionType(ITypeSymbol? type)
+    {
+        for (ITypeSymbol? t = type; t != null; t = t.BaseType)
+        {
+            if (t.ToDisplayString() == "System.Exception") return true;
+            if (t.SpecialType == SpecialType.System_Object) break;
+        }
+        return false;
     }
 
     private static CSharpTypeMetadata BuildMetadata(TranspileContext ctx, INamedTypeSymbol type)

@@ -1,5 +1,19 @@
 # 路线图
 
+## v0.9.0 — 语言语法 + comparer/BCL 对齐（开发中）
+
+主题：补齐 AwaLens.Core 等真实业务代码依赖的 C# 语法与 BCL 缺口，并保持不支持项显式报错。
+
+- [x] **命名实参**：方法/构造函数/对象创建/扩展与 LINQ 调用按参数名重排到声明顺序；处理位置+命名混用、跳过可选参数默认值、`params` 集合展开；`DateTime`/`Guid`/`StringBuilder` 等 BCL 构造与常用 BCL 调用同样支持
+- [x] **集合表达式（C# 12）**：`[]`、`[a, b]`、`[..items, x]` 目标类型化为数组/`List<T>`/`HashSet<T>`/`SortedSet<T>` 与常用集合接口；支持变量/赋值/返回/实参/对象初始化器/三元/强转；不支持目标（字典/自定义/`Span`/无目标）明确 `CompileException`
+- [x] **范围与索引**：`a[^1]`、`a[1..3]`、`a[..^1]`、`a[..]`、`s[1..^1]` 支持数组/string/List（切片语义、新数组/子串/新 List、`^` 读写与复合赋值、越界 `RangeError`）
+- [x] **异常子类与语法补齐**：用户类继承 `System.Exception`/BCL 异常（JS `extends Error`、`base(message)`、`throw new XxxException`、单 catch 语义）；`throw` 表达式（`??`/三元等表达式位置）
+- [x] **BCL 小接口**：`Array.Empty/Sort`（含 keys/items 与 index/length 重载）/`IndexOf`/`Exists`/`Find`/`FindIndex`；`Enumerable.Range/Repeat/Empty`；`double`/`float.IsNaN/IsInfinity/IsFinite/...`；`char.IsAsciiDigit/IsDigit/IsWhiteSpace/IsLetter/ToLowerInvariant/...`；`string.Compare/CompareOrdinal/Equals`；`Uri.EscapeDataString/UnescapeDataString`
+- [x] **StringComparer 与比较器感知集合/LINQ**：`StringComparer.Ordinal/OrdinalIgnoreCase/InvariantCulture*`；`Dictionary`/`HashSet`/`SortedDictionary`/`SortedSet` 构造比较器（容量/枚举/源字典 + comparer，忽略大小写保留原始键大小写）；`List.Sort(comparer/comparison)`/`GetRange`；LINQ `ThenBy/ThenByDescending` 与 `OrderBy*`/`Distinct`/`Contains`/`ToDictionary`/`GroupBy` 的 `StringComparer` 重载；其他自定义比较器显式报错
+- [x] **解析/格式一致性**：`tryParseNumber`/`tryParseInt` 尊重 `NumberStyles.AllowThousands`（默认严格）；`double/float.ToString("R")` 输出最短往返表示
+- [x] **测试与文档**：新增 `tests/Awa2Wx.Tests/LangParityTests.cs`（Node 执行、.NET/JS 同源一致性、错误用例）；刷新 `docs/csharp-subset.md` / `docs/roadmap.md`；真实 AwaLens `Contracts.cs`/`CsvParser.cs` 模式可编译
+- [ ] 剩余语法/BCL：元组/值元组与解构、用户自定义 `out`/`ref`/`in` 参数（阻塞真实 `AwaLens.Core` `QueryImpl`/`CellParsers`/`TimeSeriesContracts` 全量编译）、`Range`/`Index` 值、集合/LINQ 自定义 `IComparer<T>`、`BigInteger`、完整 `JsonSerializer` 选项、`DateTime` 完整时区/日历
+
 ## v0.8.0 — BCL M3 + 配置 Schema / CLI DX（开发中）
 
 主题：补齐现代 .NET 日期/有序集合/解析/编码 BCL，并让编辑器与 AI/工具可以直接消费 awa2wx 配置与审计结果。

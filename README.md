@@ -14,7 +14,7 @@
 - **C# → JS**：Roslyn 受限子集编译器，支持类/record/struct/enum、属性、控制流、LINQ（`SelectMany`/`GroupBy`/`ToDictionary`/`Single`/`ElementAt` 等）、集合（`List`/`Dictionary`/`HashSet`）、字符串、数学、`async/await`、`Task`、`Wx.*` 桥；现代语法支持 `?.`/`?[]`、`switch` 表达式与模式匹配、局部函数、方法组、record `with`、异常语义与 `throw;`；BCL 支持 `DateTime`/`TimeSpan`/`StringBuilder`/`Regex`/`Convert`/`Stopwatch`/`Guid`/`Enum` 辅助、`System.Text.Json`（`JsonSerializer`/`JsonDocument`）、`out var`/`TryParse`/`TryGetValue`；遇到不支持的 C# 构造直接报错。
 - **`.awaui` → 小程序**：`@if/@foreach/@for/@while/@switch`、插值、事件、`<AppIcon>`、`<Chart>` → WXML；`app.css` Token 与可达规则 → WXSS；页面 `@code` 编译为 partial C# 组件，并支持 C# 模板表达式（v0.8 M3：`@for/@while/@switch`、循环内 `@{ ... }` 局部、条件分支惰性语句块、顶层模式绑定单次求值缓存、事件捕获与顶层 `async` 块 lambda、循环成员对象调用包装）；静态资源可通过 `awa2wx.json.assets` 原样复制到小程序与预览。
 - **Canvas 2D 图表**：`<Chart Data="..." Height="220" Kind="bar|line|pie|donut" @ontap="OnTap" />` 输出 `<awa-chart>` 组件（`components/awa-chart/` + `runtime/awa2wx-canvas.js`），支持柱状/折线/饼图/环形、图例、DPR、选中 tooltip 与 `usingComponents` 自动接入；预览器同样用 `<canvas>` 绘制。
-- **自定义组件（v0.7 M2）**：`components/<Tag>.awaui`（或 `awa2wx.json` 的 `components`）编译为 `components/<kebab>/<kebab>.{wxml,wxss,js,json}`；页面 `<StatBadge Label="Apple" Count="@Apples" @onpick="OnPick" />` → `<stat-badge label="Apple" count="{{Apples}}" bind:pick="OnPick">`，自动写入 `usingComponents`；C# 属性经 `__props` 生成小程序 `properties`，`TriggerEvent("pick", payload)` → `triggerEvent`，`createComponent()` 映射生命周期/事件。**M2 新增**：组件 `<slot>` / `<slot name="x">` + 父级 children（保留父级作用域，命名 slot 自动 `multipleSlots`）；组件事件零参 lambda / 带参调用（`@onpick="() => OnPick('stat')"`、`() => _ = AsyncCall()`）降为 `__evt_cN()` 包装；浏览器预览真实渲染组件 WXML（props/slots/嵌套组件/生命周期/`triggerEvent`，实例状态跨父级 `setData` 持久化）；外部组件可配 `csharpTemplates`（见 [docs/components.md](docs/components.md)）。
+- **自定义组件（v0.10 M3）**：`components/<Tag>.awaui`（或 `awa2wx.json` 的 `components`）编译为 `components/<kebab>/<kebab>.{wxml,wxss,js,json}`；页面 `<StatBadge Label="Apple" Count="@Apples" @onpick="OnPick" />` → `<stat-badge label="Apple" count="{{Apples}}" bind:pick="OnPick">`，自动写入 `usingComponents`；C# 属性经 `__props` 生成小程序 `properties`，`TriggerEvent("pick", payload)` → `triggerEvent`，`createComponent()` 映射生命周期/事件。**M3 新增**：每个真实小程序组件实例通过 `createComponent(() => new __types[...]())` 拥有独立 C# 状态；组件 `<slot>`/`<slot name="x">` 支持 fallback 内容（预览保证渲染，真实 WXML 取决于基础库，见文档）与父级 children；组件事件支持零参/`async`（`async () => { await ...; }`、`async () => await ...`）/带参数 lambda（`(e) => Handler(e)`，自动从子组件 `TriggerEvent` 推断 detail 类型）；组件 C# 字符串字面量中的动态 class 会保留对应 WXSS 规则；预览真实渲染 props/slots/嵌套组件/生命周期/`triggerEvent` 并持久化实例状态；外部组件可配 `csharpTemplates`（见 [docs/components.md](docs/components.md)）。
 - **页面自动绑定**：配置 `component` 后，C# 的 `public` 可读成员 → 视图 data，`public` 方法 → 事件方法，自动 `setData` diff，无需手写 JS behavior。
 - **配置与 CLI DX**：`schema/awa2wx.schema.json`（draft 2020-12，支持 `"$schema"` 编辑器校验）；未知字段给出带 JSON 路径与拼写建议的警告（`BuildResult.ConfigWarnings`、`REPORT.md`、`--strict` 严格模式）；`analyze --json` 与 `inspect --json` 提供机器可读输出。
 - **语言/BCL parity（v0.9）**：命名实参、C# 12 集合表达式 `[a, b]` / `[..items]`、范围/索引 `a[^1]`/`a[1..3]`、用户 `Exception` 子类、`throw` 表达式、`StringComparer` 感知的 `Dictionary`/`HashSet`/`Sorted*`/LINQ（`ThenBy*`/`Distinct`/`OrderBy` 等）、`Array.Empty/Sort/IndexOf`、`Enumerable.Range/Repeat`、`string.Compare`、`Uri.Escape/UnescapeDataString`、`double.IsNaN/IsInfinity` 等；BCL M3 支持 `DateTimeOffset`、`DateOnly`/`TimeOnly`、`SortedSet`/`SortedDictionary`、`TimeSpan.Parse/ParseExact`、`Encoding.UTF8` 与 Base64。
@@ -91,7 +91,7 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | [`samples/hello-mini`](samples/hello-mini/README.md) | `awa2wx init` 生成的最小 starter（JS behavior 模式） |
 | `samples/notes-mini` | **纯 `@code` 单文件示例**（`Notes.awaui` 内嵌 C# + 模板表达式/循环包装/lambda 事件）；演示 `[State]`、嵌套 record/class、`Regex`、`int.TryParse(out var)`、`StringBuilder`、`DateTime`、async 事件、`Wx` 存储持久化 |
 | `samples/chart-mini` | Canvas 2D 图表示例：`ChartPage.cs` + `ChartPayload` → `<Chart>` 柱状/折线/饼图，`awa-chart` 组件 + 预览命中测试 |
-| `samples/component-mini` | 自定义组件示例：`components/StatBadge.awaui` / `FilterChip.awaui` + 页面 `Home.awaui`（`usingComponents`、props、`TriggerEvent`、slot child、`() => OnPick('stat')` / `() => _ = RefreshAsync()` 事件 lambda、有状态预览 smoke） |
+| `samples/component-mini` | 自定义组件 M3 示例：`components/StatBadge.awaui` / `FilterChip.awaui` + 页面 `Home.awaui`（`usingComponents`、props、`TriggerEvent`、双实例独立 Taps 状态、slot child + fallback、零参/`async` 块/带参数 lambda、动态 class CSS、有状态预览 smoke） |
 | [`samples/pigdesk-mini`](samples/pigdesk-mini/README.md) | **PigDesk（猪事办）手机版完整移植**：1 个 C# 模板驱动页面 + 3 个业务/迁移/页面 C# 文件 + 46 个 SVG 静态资源；覆盖选餐批文、菜单、记账键盘、周/月/年账本与分类占比、专注/摸鱼计时与跨重启书签、睡务登记/补记/校验、猪猪养成、会员证、年度报告、PNG 导出、存档迁移与本地持久化；`verify.js` 跑通全流程回归 |
 
 实测（微信开发者工具 `2.02.2611301` 模拟器）：AwaLens C# 页面与 Todo C# 页面均通过真实点击/输入，**0 日志 / 0 异常**；`notes-mini` / `chart-mini` / `component-mini` / `pigdesk-mini` 由 `scripts/verify.ps1` 的 Node 回归与预览测试覆盖（`pigdesk-mini` 另经无头 Chrome 驱动真实预览页面完成全流程交互并截图）；DevTools 场景 `notes` 已就绪，真机 / DevTools 新场景验证仍待有效测试 AppID。
@@ -104,7 +104,7 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 | 导入已有 AwAUI 项目（`awa2wx import`） | [docs/import.md](docs/import.md) |
 | 配置 `awa2wx.json`（含 [JSON Schema](schema/awa2wx.schema.json)、配置警告与 `--strict`） | [docs/configuration.md](docs/configuration.md) |
 | 平台能力适配（capability 配置/`capabilities.json`/导出 PNG/通知/文件导入/编译期拒绝） | [docs/capabilities.md](docs/capabilities.md) |
-| 自定义组件（配置/自动发现/props/事件/slot/有状态预览/限制） | [docs/components.md](docs/components.md) |
+| 自定义组件（配置/自动发现/props/事件 lambda/slot+fallback/多实例状态/有状态预览/限制） | [docs/components.md](docs/components.md) |
 | `.awaui` 支持语法 | [docs/supported-subset.md](docs/supported-subset.md) |
 | C# → JS 支持范围与差异 | [docs/csharp-subset.md](docs/csharp-subset.md) |
 | 架构与扩展点 | [docs/architecture.md](docs/architecture.md) |
@@ -120,7 +120,7 @@ awa2wx build samples/awalens-mini --out dist/awalens-mini
 - `Wx.Request(url[, method, body])` 返回原始响应字符串，强类型 JSON/请求头/错误模型封装待补。
 - **平台能力适配**：`target` + `capabilities` 配置与 `capabilities.json` 报告；`Wx.ExportCardPng`（Canvas 2D 纸面卡片 → 相册/下载）、`Wx.NotifyForeground`、`Wx.RequestSubscribeMessage`（需真实模板 ID）、`Wx.ChooseTextFile` 桥接；`Capabilities.Supports` 编译期折叠 + 分支裁剪，`Platform.SetFloatingPet/SetTray/NotifyBackground` 在微信目标下编译期拒绝；详见 [docs/capabilities.md](docs/capabilities.md)。AwA.Arc/C# fluent UI 仍需手工移植为 `.awaui` 或自定义组件，不做自动整页翻译。
 - 图表为 M1：柱状/折线/饼图/环形（`<Chart>` → `awa-chart` + Canvas 2D 渲染器）；更多图表类型、缩放/拖拽、局部重绘与真机 iOS/Android/Skyline 验证待做（Issue #5/#6）。
-- 自定义组件为 M2：支持 props/事件/`usingComponents`/嵌套组件/自动发现、slot/children（默认/命名，无 fallback content）、组件事件零参 lambda/带参调用（JS behavior 页面仍仅纯方法名；带参/`async () =>` lambda、捕获 `@foreach` 变量明确报错）、有状态浏览器预览；**仍不支持对象引用按活对象传递、ref/out 属性、slot fallback、真实小程序同一组件多实例独立状态**；详见 [docs/components.md](docs/components.md)。
+- 自定义组件为 M3：支持 props/事件/`usingComponents`/嵌套组件/自动发现、slot/children（默认/命名，含 fallback）、组件事件零参/`async`/带参数 lambda（带参数需能从子组件 `TriggerEvent` 静态推断 detail 类型；捕获 `@foreach` 变量与多参数 lambda 仍明确报错；JS behavior 页面仍仅纯方法名）、真实小程序每实例独立 C# 状态、组件 C# 字符串字面量动态 class 的 WXSS 保留、有状态浏览器预览；**仍不支持对象引用按活对象传递、ref/out 属性、外部 JS `Component` behavior；slot fallback 在真实小程序 WXML 的渲染取决于基础库（未真机验证，预览保证渲染）**；详见 [docs/components.md](docs/components.md)。
 - WXML/WXSS 由微信重新排版，设计语言一致但非像素级还原。
 
 ## 许可

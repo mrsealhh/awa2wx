@@ -95,6 +95,16 @@
   color: var(--teal);
 }
 
+.stat-empty {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.stat-taps {
+  font-size: 10px;
+  color: var(--teal);
+}
+
 .badge-note {
   font-size: 10px;
   color: var(--muted);

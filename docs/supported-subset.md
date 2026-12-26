@@ -23,11 +23,11 @@ awa2wx 面向**声明式 UI 骨架 + C# 组件/JS behavior 逻辑**。所有不�
 | `<button ...>` | `<button ...>` | — |
 | `<AppIcon Name="..." Class="..." />` | `<view class="app-icon ai ai-<name> ...">` | 内置 CSS mask 图标；`Name` 可为静态或动态表达式 |
 | `<Chart ... />` | `<awa-chart ...>` | 内置 Canvas 2D 图表组件；需要 `usingComponents`，见第 7 节 |
-| `<StatBadge ... />` 等大写标签 | `<stat-badge ...></stat-badge>` | 自定义组件（`awa2wx.json.components` 或自动发现 `components/<Tag>.awaui`）；支持 props、事件、slot/children（`<StatBadge>...</StatBadge>`）、嵌套组件；详见 [components.md](components.md) |
-| `<slot>` / `<slot name="x">`（仅组件 markup） | `<slot></slot>` / `<slot name="x"></slot>` | 默认/命名 slot；`name` 必须静态；不支持 fallback content；命名 slot 组件 JSON 自动加 `"options": { "multipleSlots": true }`；页面内使用报错 |
+| `<StatBadge ... />` 等大写标签 | `<stat-badge ...></stat-badge>` | 自定义组件（`awa2wx.json.components` 或自动发现 `components/<Tag>.awaui`）；支持 props、事件（含 `async`/带参数 lambda）、slot/children 与 fallback、嵌套组件、真实小程序每实例独立 C# 状态；详见 [components.md](components.md) |
+| `<slot>` / `<slot name="x">`（仅组件 markup） | `<slot></slot>` / `<slot name="x"></slot>` 或 `<slot>fallback 标记</slot>` | 默认/命名 slot（v0.10 M3 支持 fallback 子标记，走模板 lowering 与组件作用域；预览保证渲染 fallback，真实小程序 WXML 是否渲染 `<slot>` 子节点取决于基础库，未真机验证）；`name` 必须静态；fallback 内禁止嵌套 `<slot>`；命名 slot 组件 JSON 自动加 `"options": { "multipleSlots": true }`；页面内使用报错 |
 | 其他标签 | — | 编译错误：`Unsupported element <X>` |
 
-> 基础标签 + `<AppIcon>` + `<Chart>` + 自定义组件（v0.7 M2：slots/children、组件事件 lambda、有状态预览）已实现；完整组件契约与剩余限制见 [components.md](components.md)。
+> 基础标签 + `<AppIcon>` + `<Chart>` + 自定义组件（v0.10 M3：slots/children + fallback、组件事件异步/带参数 lambda、每实例独立 C# 状态、动态 class 字面量保留、有状态预览）已实现；完整组件契约与剩余限制见 [components.md](components.md)。
 
 ## 2. 属性
 
@@ -93,7 +93,7 @@ __event: function (e) {
 ```
 
 - 不支持 `@onclick="() => Store.SetTab(...)"` 这类 lambda 表达式（旧版 JS/纯 component 无模板模式）：编译期报错；C# 模板模式见第 5 节。
-- 自定义组件标签上的 `@on<event>`：除纯方法名外，v0.7 起支持零参数 lambda（`() => OnPick('stat')`、`() => _ = RefreshAsync()`）和方法调用（`OnPick('stat')`）——由 `ComponentEventLowering` 生成 `__evt_cN()` 包装方法并绑定 `bind:<event>="__evt_cN"`（C# 页面/组件类需为 `partial`；JS behavior 页面仍只接受纯方法名；带参 lambda / `async () =>` / 捕获 `@foreach` 变量均明确报错；细节见 [components.md](components.md)）。
+- 自定义组件标签上的 `@on<event>`：除纯方法名外，支持零参数 lambda（`() => OnPick('stat')`、`() => _ = RefreshAsync()`）、`async` lambda（`async () => { await ...; OnPick('x'); }`、`async () => await PickAsync()` 等多语句/表达式形式）、带参数 lambda（`(e) => OnPick(e)`、`e => ...`、`(e) => { ... }`、`async (e) => { ... }`）和方法调用（`OnPick('stat')`）——由 `ComponentEventLowering` 生成 `__evt_cN` 包装方法并绑定 `bind:<event>="__evt_cN"`（C# 页面/组件类需为 `partial`；JS behavior 页面仍只接受纯方法名）。带参数 lambda 通过扫描子组件 C# 类中 `TriggerEvent("event", payload)` 推断 detail 类型（string/数值/bool/枚举/源码 class/object；无 payload 事件推断为 `object`），无法推断/类型冲突/不支持类型/显式类型不匹配均带 `.awaui:行号` 报错；仍不支持多参数 lambda 与捕获 `@foreach` 变量（明确报错）。细节见 [components.md](components.md)。
 
 ## 5. C# 模板模式（`@code` 自动启用 / `csharpTemplates` 显式开启）
 
@@ -141,6 +141,7 @@ __event: function (e) {
 - `@for` 仅支持单个带初始化器的循环变量声明；`@while` 最多 1000 次迭代；两者条件/递增表达式需为 probe 可校验的 C# 表达式。
 - `@switch` 仅支持常量 `case` 标签（字符串/数字/枚举/字符）与 `default`，可选 `break;`；不支持 `when`、范围 `..`、关系/类型/模式标签（明确报错）。每个分支条件独立求值选择器（未缓存选择器结果）。
 - 循环内模式绑定访问器未做每项缓存（见 5.4）；循环内成员对象事件调用接收者不能引用循环变量/局部变量；`async`/多参数 lambda 与循环内多语句块 lambda 仍报错。
+- 组件内动态 class 的 CSS 保留为启发式：仅扫描组件 C# 字符串字面量中的标识符 token，拼接出来的类名请写完整字面量或放入模板 class 属性。
 
 ## 6. `<AppIcon>` 图标库
 

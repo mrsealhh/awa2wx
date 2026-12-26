@@ -144,6 +144,24 @@
       var legendVal = interpValue(legendAttr, scope);
       payload.showLegend = legendVal === true || legendVal === 'true' || legendVal === 1 || legendVal === '1';
     }
+    var chartOptions = [
+      ['slices', 'slices'], ['series', 'series'], ['x-labels', 'xLabels'], ['xLabels', 'xLabels'],
+      ['categories', 'categories'], ['inner-radius-ratio', 'innerRadiusRatio'], ['innerRadiusRatio', 'innerRadiusRatio'],
+      ['show-slice-labels', 'showSliceLabels'], ['showSliceLabels', 'showSliceLabels'],
+      ['padding', 'padding'], ['smooth', 'smooth'], ['show-grid-lines', 'showGridLines'], ['showGridLines', 'showGridLines'],
+      ['show-crosshair', 'showCrosshair'], ['showCrosshair', 'showCrosshair'],
+      ['max-render-points', 'maxRenderPoints'], ['maxRenderPoints', 'maxRenderPoints'],
+      ['show-value-labels', 'showValueLabels'], ['showValueLabels', 'showValueLabels'],
+      ['corner-radius', 'cornerRadius'], ['cornerRadius', 'cornerRadius'],
+      ['use-portal-tooltip', 'usePortalTooltip'], ['usePortalTooltip', 'usePortalTooltip']
+    ];
+    for (var oi = 0; oi < chartOptions.length; oi++) {
+      var optAttr = el.getAttribute(chartOptions[oi][0]);
+      if (optAttr == null) continue;
+      var optVal = interpValue(optAttr, scope);
+      if (optVal === null || optVal === undefined || optVal === '') continue;
+      payload[chartOptions[oi][1]] = optVal;
+    }
 
     var canvas = document.createElement('canvas');
     canvas.className = 'awa-chart-canvas';

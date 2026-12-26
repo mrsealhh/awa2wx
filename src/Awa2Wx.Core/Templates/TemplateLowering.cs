@@ -34,6 +34,8 @@ internal static class TemplateLowering
 
     private static readonly Regex SimpleIdentifierRegex = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled);
 
+    private static bool IsChartTag(string tag) => tag is "Chart" or "PieChart" or "LineChart" or "BarChart";
+
     private static readonly HashSet<string> InputLikeEvents = new(StringComparer.Ordinal)
     {
         "input", "change", "confirm", "blur", "focus",
@@ -146,15 +148,22 @@ internal static class TemplateLowering
                             attrs.Add(attr);
                             continue;
                         }
-                        if (element.Tag == "Chart" && attr.Name.StartsWith("@", StringComparison.Ordinal))
+                        if (IsChartTag(element.Tag) && attr.Name.StartsWith("@", StringComparison.Ordinal))
                         {
                             if (attr.Name != "@ontap")
                             {
-                                throw Error(element.Line, $"Unsupported Chart attribute '{attr.Name}'. Supported: Data, Height, Kind, ShowLegend, @ontap.");
+                                string supported = element.Tag switch
+                                {
+                                    "Chart" => "Data, Height, Kind, ShowLegend, @ontap",
+                                    "PieChart" => "Slices, Width, Height, InnerRadiusRatio, ShowSliceLabels, ShowLegend, Padding, UsePortalTooltip, @ontap",
+                                    "LineChart" => "Series, XLabels, Width, Height, Smooth, ShowGridLines, ShowCrosshair, UsePortalTooltip, ShowLegend, MaxRenderPoints, Padding, @ontap",
+                                    _ => "Series, Categories, Width, Height, ShowGridLines, ShowValueLabels, UsePortalTooltip, CornerRadius, ShowLegend, Padding, @ontap",
+                                };
+                                throw Error(element.Line, $"Unsupported {element.Tag} attribute '{attr.Name}'. Supported: {supported}.");
                             }
                             if (!SimpleIdentifierRegex.IsMatch(attr.Value.Trim()))
                             {
-                                throw Error(element.Line, $"Unsupported event expression '@ontap=\"{attr.Value}\"'. <Chart> @ontap supports a method name only; move arguments or lambdas into a component method.");
+                                throw Error(element.Line, $"Unsupported event expression '@ontap=\"{attr.Value}\"'. <{element.Tag}> @ontap supports a method name only; move arguments or lambdas into a component method.");
                             }
                         }
                         if (attr.Name == "@key")

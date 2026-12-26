@@ -951,6 +951,11 @@ public static class Awa2WxCompiler
                 string? file = FindAutoComponentFile(projectDir, tag);
                 if (file == null)
                 {
+                    string? chartHint = WxmlEmitter.UnsupportedAwauiChartHint(tag);
+                    if (chartHint != null || (tag.EndsWith("Chart", StringComparison.Ordinal) && !WxmlEmitter.IsBuiltinTag(tag)))
+                    {
+                        throw new CompileException($"{displayPath}:{line}: Unsupported AwAUI chart tag <{tag}>. Supported chart tags: Chart, PieChart, LineChart, BarChart.{(chartHint != null ? " " + chartHint : string.Empty)}");
+                    }
                     throw new CompileException($"{displayPath}:{line}: Unsupported component <{tag}>: no 'components' entry in awa2wx.json and 'components/{tag}.awaui' was not found.");
                 }
                 string rel = Path.GetRelativePath(projectDir, file).Replace('\\', '/');

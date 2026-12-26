@@ -12,47 +12,149 @@
     return isFinite(n) ? n : (fallback === undefined ? 0 : fallback);
   }
 
+  function normColor(value) {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'string') return value.trim();
+    if (typeof value === 'object') {
+      if (typeof value.Hex === 'string') return value.Hex;
+      if (typeof value.hex === 'string') return value.hex;
+      var r = value.R !== undefined ? value.R : value.r;
+      var g = value.G !== undefined ? value.G : value.g;
+      var b = value.B !== undefined ? value.B : value.b;
+      var a = value.A !== undefined ? value.A : value.a;
+      if (r !== undefined && g !== undefined && b !== undefined) {
+        var ch = function (c) {
+          var n = Number(c);
+          if (!isFinite(n)) return '00';
+          if (n >= 0 && n <= 1) n = n * 255;
+          n = Math.round(Math.max(0, Math.min(255, n)));
+          var h = n.toString(16);
+          return h.length < 2 ? '0' + h : h;
+        };
+        if (a !== undefined && Number(a) < 1) {
+          return 'rgba(' + Math.round(Number(r) * 255) + ',' + Math.round(Number(g) * 255) + ',' + Math.round(Number(b) * 255) + ',' + Number(a) + ')';
+        }
+        return '#' + ch(r) + ch(g) + ch(b);
+      }
+    }
+    return '';
+  }
+
+  function normPadding(value) {
+    if (value === null || value === undefined) return null;
+    if (typeof value === 'number') {
+      var n = num(value, 0);
+      return { left: n, top: n, right: n, bottom: n };
+    }
+    if (typeof value === 'string') {
+      var parsed = Number(value);
+      if (!isFinite(parsed)) return null;
+      return { left: parsed, top: parsed, right: parsed, bottom: parsed };
+    }
+    if (typeof value === 'object') {
+      var left = value.left !== undefined ? value.left : (value.Left !== undefined ? value.Left : 0);
+      var top = value.top !== undefined ? value.top : (value.Top !== undefined ? value.Top : 0);
+      var right = value.right !== undefined ? value.right : (value.Right !== undefined ? value.Right : 0);
+      var bottom = value.bottom !== undefined ? value.bottom : (value.Bottom !== undefined ? value.Bottom : 0);
+      return { left: num(left, 0), top: num(top, 0), right: num(right, 0), bottom: num(bottom, 0) };
+    }
+    return null;
+  }
+
   function normPayload(payload) {
     payload = payload || {};
     var kind = String(payload.kind || payload.Kind || 'bar').toLowerCase();
     if (kind === 'donut') kind = 'donut';
-    var categories = payload.categories || payload.Categories || [];
+    var categories = payload.categories || payload.Categories || payload.xLabels || payload.XLabels || [];
     if (!Array.isArray(categories)) categories = [];
     categories = categories.map(function (c) { return String(c); });
     var seriesIn = payload.series || payload.Series || [];
     if (!Array.isArray(seriesIn)) seriesIn = [];
     var series = seriesIn.map(function (s, i) {
       s = s || {};
-      var values = s.values || s.Values || [];
-      if (!Array.isArray(values)) values = [];
+      var values = s.values || s.Values;
+      if (!Array.isArray(values)) {
+        var points = s.points || s.Points;
+        if (Array.isArray(points)) {
+          values = points.map(function (p) {
+            if (p !== null && typeof p === 'object') {
+              if (p.Y !== undefined) return num(p.Y, NaN);
+              if (p.y !== undefined) return num(p.y, NaN);
+              if (p.Value !== undefined) return num(p.Value, NaN);
+              if (p.value !== undefined) return num(p.value, NaN);
+              return NaN;
+            }
+            return num(p, NaN);
+          });
+        } else {
+          values = [];
+        }
+      }
       return {
         name: String(s.name || s.Name || ('Series ' + (i + 1))),
-        color: String(s.color || s.Color || DEFAULT_PALETTE[i % DEFAULT_PALETTE.length]),
-        values: values.map(function (v) { return num(v, NaN); })
+        color: normColor(s.color !== undefined ? s.color : s.Color) || DEFAULT_PALETTE[i % DEFAULT_PALETTE.length],
+        values: values.map(function (v) { return num(v, NaN); }),
+        isVisible: s.isVisible !== undefined ? !!s.isVisible : (s.IsVisible !== undefined ? !!s.IsVisible : true)
       };
     });
-    var slices = payload.slices || payload.Slices;
-    if (!Array.isArray(slices)) {
-      // Pie convenience form: payload.values / payload.labels or first series (also accepts C# PascalCase Values)
-      if (Array.isArray(payload.values)) slices = payload.values;
-      else if (Array.isArray(payload.Values)) slices = payload.Values;
-      else if (series.length === 1) slices = series[0].values;
-      else slices = [];
-    }
+    var slicesIn = payload.slices || payload.Slices;
+    if (!Array.isArray(slicesIn)) slicesIn = null;
+    var rawItems;
+    if (slicesIn !== null) rawItems = slicesIn;
+    else if (Array.isArray(payload.values)) rawItems = payload.values;
+    else if (Array.isArray(payload.Values)) rawItems = payload.Values;
+    else if (series.length === 1) rawItems = series[0].values;
+    else rawItems = [];
     var sliceLabels = payload.labels || payload.Labels || categories;
     if (!Array.isArray(sliceLabels)) sliceLabels = [];
-    var sliceValues = slices.map(function (v) { return num(v, 0); }).map(function (v) { return v < 0 ? 0 : v; });
-    if (kind === 'pie' || kind === 'donut') {
-      categories = sliceValues.map(function (_, i) { return String(sliceLabels[i] !== undefined ? sliceLabels[i] : ('Item ' + (i + 1))); });
+    var sliceValues = [];
+    var sliceColors = [];
+    var sliceLabelsFinal = [];
+    for (var si = 0; si < rawItems.length; si++) {
+      var item = rawItems[si];
+      var value, label, color;
+      if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
+        value = item.Value !== undefined ? item.Value : (item.value !== undefined ? item.value : (item.Y !== undefined ? item.Y : item.y));
+        label = item.Label !== undefined ? item.Label : (item.label !== undefined ? item.label : (item.Name !== undefined ? item.Name : item.name));
+        color = normColor(item.Color !== undefined ? item.Color : item.color);
+      } else {
+        value = item;
+        color = '';
+      }
+      var labelFallback = sliceLabels[si];
+      if (label === undefined || label === null || label === '') {
+        label = labelFallback !== undefined ? labelFallback : ('Item ' + (si + 1));
+      }
+      sliceValues.push(Math.max(0, num(value, 0)));
+      sliceLabelsFinal.push(String(label));
+      sliceColors.push(color || DEFAULT_PALETTE[si % DEFAULT_PALETTE.length]);
     }
+    if (kind === 'pie' || kind === 'donut') {
+      categories = sliceLabelsFinal.slice();
+    }
+    var rawRatio = payload.innerRadiusRatio !== undefined ? payload.innerRadiusRatio : payload.InnerRadiusRatio;
+    var hasRatio = rawRatio !== undefined && rawRatio !== null && rawRatio !== '' && isFinite(Number(rawRatio));
+    var innerRadiusRatio = hasRatio ? Math.max(0, Math.min(0.95, Number(rawRatio))) : 0;
+    var showGridRaw = payload.showGridLines !== undefined ? payload.showGridLines : payload.ShowGridLines;
+    var showValuesRaw = payload.showValues !== undefined ? payload.showValues
+      : (payload.ShowValues !== undefined ? payload.ShowValues
+        : (payload.showValueLabels !== undefined ? payload.showValueLabels : payload.ShowValueLabels));
     return {
       kind: kind === 'line' || kind === 'pie' || kind === 'donut' ? kind : 'bar',
       categories: categories,
       series: series,
       sliceValues: sliceValues,
+      sliceColors: sliceColors,
       stacked: !!(payload.stacked || payload.Stacked),
       showLegend: payload.showLegend !== undefined ? !!payload.showLegend : (payload.ShowLegend !== undefined ? !!payload.ShowLegend : true),
-      showValues: !!(payload.showValues || payload.ShowValues)
+      showValues: !!showValuesRaw,
+      showGridLines: showGridRaw !== undefined ? !!showGridRaw : true,
+      showCrosshair: !!(payload.showCrosshair !== undefined ? payload.showCrosshair : payload.ShowCrosshair),
+      smooth: !!(payload.smooth !== undefined ? payload.smooth : payload.Smooth),
+      maxRenderPoints: num(payload.maxRenderPoints !== undefined ? payload.maxRenderPoints : payload.MaxRenderPoints, 0),
+      cornerRadius: Math.max(0, num(payload.cornerRadius !== undefined ? payload.cornerRadius : payload.CornerRadius, 0)),
+      innerRadiusRatio: innerRadiusRatio,
+      padding: normPadding(payload.padding !== undefined ? payload.padding : payload.Padding)
     };
   }
 
@@ -63,16 +165,23 @@
     if (p.kind === 'pie' || p.kind === 'donut') {
       for (var i = 0; i < p.categories.length; i++) {
         if (p.sliceValues[i] > 0) {
-          legendEntries.push({ label: p.categories[i], color: DEFAULT_PALETTE[i % DEFAULT_PALETTE.length], value: p.sliceValues[i] });
+          legendEntries.push({ label: p.categories[i], color: p.sliceColors[i] || DEFAULT_PALETTE[i % DEFAULT_PALETTE.length], value: p.sliceValues[i] });
         }
       }
     } else {
       for (var j = 0; j < p.series.length; j++) {
+        if (p.series[j].isVisible === false) continue;
         legendEntries.push({ label: p.series[j].name, color: p.series[j].color });
       }
     }
     var showLegend = p.showLegend && legendEntries.length > 0;
     var padLeft = 40, padRight = 14, padTop = showLegend ? 26 : 12, padBottom = 24;
+    if (p.padding) {
+      padLeft = Math.max(4, p.padding.left);
+      padRight = Math.max(4, p.padding.right);
+      padTop = Math.max(4, p.padding.top) + (showLegend ? 16 : 0);
+      padBottom = Math.max(4, p.padding.bottom);
+    }
     return {
       width: w,
       height: h,
@@ -173,10 +282,12 @@
     for (var i = 0; i < ticks.length; i++) {
       var t = ticks[i];
       var y = plot.y + plot.h - ((t - range.min) / (range.max - range.min)) * plot.h;
-      callIf(ctx, 'beginPath');
-      callIf(ctx, 'moveTo', plot.x, y);
-      callIf(ctx, 'lineTo', plot.x + plot.w, y);
-      callIf(ctx, 'stroke');
+      if (p.showGridLines !== false) {
+        callIf(ctx, 'beginPath');
+        callIf(ctx, 'moveTo', plot.x, y);
+        callIf(ctx, 'lineTo', plot.x + plot.w, y);
+        callIf(ctx, 'stroke');
+      }
       ctx.fillText(shortNum(t), plot.x - 6, y);
     }
     // x labels (thin out when crowded)
@@ -209,6 +320,7 @@
     for (var c = 0; c < p.categories.length; c++) {
       var groupX = plot.x + c * slot + (slot - groupW) / 2;
       for (var s = 0; s < p.series.length; s++) {
+        if (p.series[s].isVisible === false) continue;
         var v = p.series[s].values[c];
         if (!isFinite(v)) continue;
         var x, value, bottomValue, topValue;
@@ -241,11 +353,33 @@
     return rects;
   }
 
+  function fillRoundedRect(ctx, rect, radius) {
+    if (!(radius > 0) || typeof ctx.arcTo !== 'function' || typeof ctx.beginPath !== 'function' || typeof ctx.fill !== 'function') {
+      if (typeof ctx.fillRect === 'function') ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+      return;
+    }
+    var x = rect.x, y = rect.y, w = rect.w, h = rect.h;
+    var r = Math.min(radius, w / 2, h / 2);
+    callIf(ctx, 'beginPath');
+    callIf(ctx, 'moveTo', x + r, y);
+    callIf(ctx, 'lineTo', x + w - r, y);
+    callIf(ctx, 'arcTo', x + w, y, x + w, y + r, r);
+    callIf(ctx, 'lineTo', x + w, y + h - r);
+    callIf(ctx, 'arcTo', x + w, y + h, x + w - r, y + h, r);
+    callIf(ctx, 'lineTo', x + r, y + h);
+    callIf(ctx, 'arcTo', x, y + h, x, y + h - r, r);
+    callIf(ctx, 'lineTo', x, y + r);
+    callIf(ctx, 'arcTo', x, y, x + r, y, r);
+    callIf(ctx, 'closePath');
+    callIf(ctx, 'fill');
+  }
+
   function linePoints(p, layout, range) {
     var plot = layout.plot;
     var n = Math.max(1, p.categories.length);
     var result = [];
     for (var s = 0; s < p.series.length; s++) {
+      if (p.series[s].isVisible === false) { result.push([]); continue; }
       var pts = [];
       for (var c = 0; c < p.categories.length; c++) {
         var v = p.series[s].values[c];
@@ -265,8 +399,8 @@
     var cx = layout.width / 2;
     var cy = layout.plot.y + layout.plot.h / 2;
     var radius = Math.max(8, Math.min(layout.plot.w, layout.plot.h) * 0.42);
-    var donut = p.kind === 'donut';
-    var inner = donut ? radius * 0.56 : 0;
+    var ratio = p.innerRadiusRatio > 0 ? p.innerRadiusRatio : (p.kind === 'donut' ? 0.56 : 0);
+    var inner = radius * Math.max(0, Math.min(0.95, ratio));
     var slices = [];
     if (!(total > 0)) return { slices: slices, cx: cx, cy: cy, radius: radius, inner: inner, total: 0 };
     var angle = -Math.PI / 2;
@@ -276,7 +410,7 @@
       var sweep = (v / total) * Math.PI * 2;
       slices.push({
         start: angle, end: angle + sweep, value: v, index: j,
-        label: p.categories[j], color: DEFAULT_PALETTE[j % DEFAULT_PALETTE.length],
+        label: p.categories[j], color: p.sliceColors[j] || DEFAULT_PALETTE[j % DEFAULT_PALETTE.length],
         mid: angle + sweep / 2
       });
       angle += sweep;
@@ -347,14 +481,33 @@
     drawAxes(ctx, p, layout, range);
     if (p.kind === 'bar') {
       var rects = barRects(p, layout, range);
+      if (p.showValues) {
+        ctx.font = '10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+      }
       for (var r = 0; r < rects.length; r++) {
         var rect = rects[r];
         ctx.fillStyle = rect.color;
-        if (typeof ctx.fillRect === 'function') ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+        if (p.cornerRadius > 0) fillRoundedRect(ctx, rect, p.cornerRadius);
+        else if (typeof ctx.fillRect === 'function') ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+        if (p.showValues && typeof ctx.fillText === 'function') {
+          ctx.fillStyle = '#475569';
+          ctx.fillText(shortNum(rect.value), rect.x + rect.w / 2, Math.max(0, rect.y - 2));
+        }
+      }
+      if (p.showValues) {
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
       }
       stats.bars = rects.length;
     } else {
       var seriesPts = linePoints(p, layout, range);
+      if (p.showValues) {
+        ctx.font = '10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+      }
       for (var ls = 0; ls < seriesPts.length; ls++) {
         var pts = seriesPts[ls];
         if (pts.length === 0) continue;
@@ -371,9 +524,17 @@
           callIf(ctx, 'beginPath');
           callIf(ctx, 'arc', pts[qi].x, pts[qi].y, 2.5, 0, Math.PI * 2);
           callIf(ctx, 'fill');
+          if (p.showValues && typeof ctx.fillText === 'function') {
+            ctx.fillStyle = '#475569';
+            ctx.fillText(shortNum(pts[qi].value), pts[qi].x, Math.max(0, pts[qi].y - 4));
+          }
           stats.points++;
         }
         stats.lines++;
+      }
+      if (p.showValues) {
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
       }
     }
     drawLegend(ctx, p, layout);

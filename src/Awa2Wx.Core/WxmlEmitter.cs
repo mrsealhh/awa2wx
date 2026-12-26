@@ -99,7 +99,20 @@ public sealed class WxmlEmitter
 
     public static bool IsBuiltinTag(string tag)
     {
-        return TagMap.ContainsKey(tag) || tag is "AppIcon" or "Chart";
+        return TagMap.ContainsKey(tag) || tag is "AppIcon" or "Chart" or "PieChart" or "LineChart" or "BarChart";
+    }
+
+    public static bool IsAwauiChartTag(string tag) => tag is "PieChart" or "LineChart" or "BarChart";
+
+    public static string? UnsupportedAwauiChartHint(string tag)
+    {
+        return tag switch
+        {
+            "DonutChart" => "Use <PieChart InnerRadiusRatio=\"0.56\" ... /> for a donut chart.",
+            "CandlestickChart" or "ScatterChart" or "StreamingLineChart" or "RadarChart" or "AreaChart" =>
+                "Only <Chart>, <PieChart>, <LineChart> and <BarChart> are supported by the Canvas 2D backend.",
+            _ => null,
+        };
     }
 
     public string Emit(List<MarkupNode> nodes)
@@ -167,6 +180,11 @@ public sealed class WxmlEmitter
             EmitChart(element, indent);
             return;
         }
+        if (IsAwauiChartTag(element.Tag))
+        {
+            EmitAwauiChart(element, indent);
+            return;
+        }
         if (_components != null && _components.TryGetValue(element.Tag, out ComponentBinding? componentBinding))
         {
             EmitComponent(element, componentBinding, indent);
@@ -174,6 +192,11 @@ public sealed class WxmlEmitter
         }
         if (!TagMap.TryGetValue(element.Tag, out string? wxmlTag))
         {
+            string? chartHint = UnsupportedAwauiChartHint(element.Tag);
+            if (chartHint != null || element.Tag.EndsWith("Chart", StringComparison.Ordinal))
+            {
+                throw new CompileException($"Unsupported AwAUI chart tag <{element.Tag}> at line {element.Line}. Supported chart tags: Chart, PieChart, LineChart, BarChart.{(chartHint != null ? " " + chartHint : string.Empty)}");
+            }
             throw new CompileException($"Unsupported element <{element.Tag}> at line {element.Line}. Supported tags: {string.Join(", ", TagMap.Keys)}.");
         }
         // WXML <text> is a leaf text container: only text/{{}} is allowed inside it.
@@ -719,6 +742,285 @@ public sealed class WxmlEmitter
         if (bindTap != null) sb.Append(" bind:tap=\"").Append(bindTap).Append('"');
         sb.Append(" style=\"display:block;width:100%;\"></awa-chart>");
         _sb.Append(' ', indent * 2).Append(sb).Append('\n');
+    }
+
+    private static bool IsAwauiChartAttrAllowed(string tag, string name)
+    {
+        return name switch
+        {
+            "Width" or "Height" or "ShowLegend" or "Padding" or "UsePortalTooltip" => true,
+            "Slices" or "InnerRadiusRatio" or "ShowSliceLabels" => tag == "PieChart",
+            "Series" => tag is "LineChart" or "BarChart",
+            "XLabels" or "Smooth" or "ShowCrosshair" or "MaxRenderPoints" => tag == "LineChart",
+            "ShowGridLines" => tag is "LineChart" or "BarChart",
+            "Categories" or "ShowValueLabels" or "CornerRadius" => tag == "BarChart",
+            _ => false,
+        };
+    }
+
+    private static string AwauiChartSupportedAttrs(string tag)
+    {
+        return tag switch
+        {
+            "PieChart" => "Slices, Width, Height, InnerRadiusRatio, ShowSliceLabels, ShowLegend, Padding, UsePortalTooltip, @ontap",
+            "LineChart" => "Series, XLabels, Width, Height, Smooth, ShowGridLines, ShowCrosshair, UsePortalTooltip, ShowLegend, MaxRenderPoints, Padding, @ontap",
+            _ => "Series, Categories, Width, Height, ShowGridLines, ShowValueLabels, UsePortalTooltip, CornerRadius, ShowLegend, Padding, @ontap",
+        };
+    }
+
+    private void EmitAwauiChart(MarkupElement element, int indent)
+    {
+        const string style = "display:block;width:100%;";
+        string tag = element.Tag;
+        _stats.Charts++;
+
+        string? slicesRaw = null;
+        string? seriesRaw = null;
+        string? xLabelsRaw = null;
+        string? categoriesRaw = null;
+        string? widthRaw = null;
+        string? heightRaw = null;
+        string? innerRadiusRaw = null;
+        string? showSliceLabelsRaw = null;
+        string? showLegendRaw = null;
+        string? smoothRaw = null;
+        string? showGridLinesRaw = null;
+        string? showCrosshairRaw = null;
+        string? maxRenderPointsRaw = null;
+        string? showValueLabelsRaw = null;
+        string? cornerRadiusRaw = null;
+        string? paddingRaw = null;
+        string? usePortalTooltipRaw = null;
+        string? handler = null;
+
+        foreach (MarkupAttr attr in element.Attrs)
+        {
+            if (attr.Name == "@ontap")
+            {
+                handler = attr.Value.Trim();
+                continue;
+            }
+            if (attr.Name.StartsWith("@", StringComparison.Ordinal) || !IsAwauiChartAttrAllowed(tag, attr.Name))
+            {
+                throw new CompileException($"Unsupported {tag} attribute '{attr.Name}' at line {element.Line}. Supported: {AwauiChartSupportedAttrs(tag)}.");
+            }
+            switch (attr.Name)
+            {
+                case "Width": widthRaw = attr.Value; break;
+                case "Height": heightRaw = attr.Value; break;
+                case "ShowLegend": showLegendRaw = attr.Value; break;
+                case "Padding": paddingRaw = attr.Value; break;
+                case "UsePortalTooltip": usePortalTooltipRaw = attr.Value; break;
+                case "Slices": slicesRaw = attr.Value; break;
+                case "InnerRadiusRatio": innerRadiusRaw = attr.Value; break;
+                case "ShowSliceLabels": showSliceLabelsRaw = attr.Value; break;
+                case "Series": seriesRaw = attr.Value; break;
+                case "XLabels": xLabelsRaw = attr.Value; break;
+                case "Smooth": smoothRaw = attr.Value; break;
+                case "ShowGridLines": showGridLinesRaw = attr.Value; break;
+                case "ShowCrosshair": showCrosshairRaw = attr.Value; break;
+                case "MaxRenderPoints": maxRenderPointsRaw = attr.Value; break;
+                case "Categories": categoriesRaw = attr.Value; break;
+                case "ShowValueLabels": showValueLabelsRaw = attr.Value; break;
+                case "CornerRadius": cornerRadiusRaw = attr.Value; break;
+            }
+        }
+
+        foreach (MarkupNode child in element.Children)
+        {
+            bool blankText = child is MarkupText text && string.IsNullOrWhiteSpace(text.Raw);
+            if (!blankText)
+            {
+                throw new CompileException($"<{tag}> is a self-closing element and cannot have children at line {element.Line}. Move <{tag}> into the surrounding layout instead.");
+            }
+        }
+
+        if (tag == "PieChart" && string.IsNullOrWhiteSpace(slicesRaw))
+        {
+            throw new CompileException($"<PieChart> requires a Slices attribute (e.g. Slices=\"@BuildPieSlices(pv)\") at line {element.Line}.");
+        }
+        if (tag == "LineChart" && string.IsNullOrWhiteSpace(seriesRaw))
+        {
+            throw new CompileException($"<LineChart> requires a Series attribute (e.g. Series=\"@BuildLineSeries(pv)\") at line {element.Line}.");
+        }
+        if (tag == "BarChart")
+        {
+            if (string.IsNullOrWhiteSpace(seriesRaw))
+            {
+                throw new CompileException($"<BarChart> requires a Series attribute (e.g. Series=\"@BuildBarSeries(pv)\") at line {element.Line}.");
+            }
+            if (string.IsNullOrWhiteSpace(categoriesRaw))
+            {
+                throw new CompileException($"<BarChart> requires a Categories attribute (e.g. Categories=\"@ChartCategories(pv)\") at line {element.Line}.");
+            }
+        }
+
+        if (widthRaw != null)
+        {
+            // Charts are responsive (width:100%) on mini-program; validate the attribute so typos still fail clearly.
+            _ = ParseAwauiChartNumber(widthRaw, "Width", tag, element.Line, positiveOnly: true);
+        }
+        string heightExpr = heightRaw == null ? "{{300}}" : ParseAwauiChartNumber(heightRaw, "Height", tag, element.Line, positiveOnly: true);
+        string showLegendExpr = showLegendRaw == null ? "{{true}}" : ParseAwauiChartBool(showLegendRaw, "ShowLegend", tag, element.Line);
+
+        string? innerRadiusExpr = null;
+        string kind = tag switch { "PieChart" => "pie", "LineChart" => "line", _ => "bar" };
+        if (innerRadiusRaw != null)
+        {
+            innerRadiusExpr = ParseAwauiChartNumber(innerRadiusRaw, "InnerRadiusRatio", tag, element.Line);
+            string trimmed = innerRadiusRaw.Trim();
+            if (!trimmed.StartsWith("@", StringComparison.Ordinal) && double.TryParse(trimmed.TrimEnd('f', 'F', 'd', 'D', 'm', 'M'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double ratio) && ratio > 0)
+            {
+                kind = "donut";
+            }
+        }
+
+        string? handlerWxml = null;
+        if (handler != null)
+        {
+            if (!Regex.IsMatch(handler, @"^[A-Za-z_][A-Za-z0-9_]*$"))
+            {
+                throw new CompileException($"Unsupported event expression '@ontap=\"{handler}\"' at line {element.Line}. <{tag}> @ontap supports a method name only; move arguments or lambdas into a component method.");
+            }
+            _stats.EventHandlers.Add(handler);
+            _stats.Events++;
+            handlerWxml = handler;
+        }
+
+        var parts = new List<string>();
+        void AddAttr(string name, string value) => parts.Add(name + "=\"" + value + "\"");
+        AddAttr("height", heightExpr);
+        AddAttr("kind", kind);
+        if (tag == "PieChart")
+        {
+            AddAttr("slices", "{{" + EscapeMustacheExpr(ParseAwauiChartBinding(slicesRaw!, "Slices", tag, element.Line)) + "}}");
+            if (innerRadiusExpr != null) AddAttr("inner-radius-ratio", innerRadiusExpr);
+            if (showSliceLabelsRaw != null) AddAttr("show-slice-labels", ParseAwauiChartBool(showSliceLabelsRaw, "ShowSliceLabels", tag, element.Line));
+        }
+        else if (tag == "LineChart")
+        {
+            AddAttr("series", "{{" + EscapeMustacheExpr(ParseAwauiChartBinding(seriesRaw!, "Series", tag, element.Line)) + "}}");
+            if (xLabelsRaw != null) AddAttr("x-labels", "{{" + EscapeMustacheExpr(ParseAwauiChartBinding(xLabelsRaw, "XLabels", tag, element.Line)) + "}}");
+            if (smoothRaw != null) AddAttr("smooth", ParseAwauiChartBool(smoothRaw, "Smooth", tag, element.Line));
+            if (showGridLinesRaw != null) AddAttr("show-grid-lines", ParseAwauiChartBool(showGridLinesRaw, "ShowGridLines", tag, element.Line));
+            if (showCrosshairRaw != null) AddAttr("show-crosshair", ParseAwauiChartBool(showCrosshairRaw, "ShowCrosshair", tag, element.Line));
+            if (maxRenderPointsRaw != null) AddAttr("max-render-points", ParseAwauiChartNumber(maxRenderPointsRaw, "MaxRenderPoints", tag, element.Line, positiveOnly: true));
+        }
+        else
+        {
+            AddAttr("series", "{{" + EscapeMustacheExpr(ParseAwauiChartBinding(seriesRaw!, "Series", tag, element.Line)) + "}}");
+            AddAttr("categories", "{{" + EscapeMustacheExpr(ParseAwauiChartBinding(categoriesRaw!, "Categories", tag, element.Line)) + "}}");
+            if (showGridLinesRaw != null) AddAttr("show-grid-lines", ParseAwauiChartBool(showGridLinesRaw, "ShowGridLines", tag, element.Line));
+            if (showValueLabelsRaw != null) AddAttr("show-value-labels", ParseAwauiChartBool(showValueLabelsRaw, "ShowValueLabels", tag, element.Line));
+            if (cornerRadiusRaw != null) AddAttr("corner-radius", ParseAwauiChartNumber(cornerRadiusRaw, "CornerRadius", tag, element.Line));
+        }
+        if (paddingRaw != null) AddAttr("padding", ParseAwauiChartPadding(paddingRaw, tag, element.Line));
+        if (usePortalTooltipRaw != null) AddAttr("use-portal-tooltip", ParseAwauiChartBool(usePortalTooltipRaw, "UsePortalTooltip", tag, element.Line));
+        AddAttr("show-legend", showLegendExpr);
+        if (handlerWxml != null) AddAttr("bind:tap", handlerWxml);
+        AddAttr("style", style);
+
+        _sb.Append(' ', indent * 2).Append("<awa-chart ").Append(string.Join(" ", parts)).Append("></awa-chart>\n");
+    }
+
+    private static string ParseAwauiChartBinding(string raw, string attrName, string tag, int line)
+    {
+        string value = raw.Trim();
+        if (value.Length == 0)
+        {
+            throw new CompileException($"<{tag}> {attrName} must not be empty at line {line}.");
+        }
+        string expr;
+        if (value.StartsWith("@(", StringComparison.Ordinal))
+        {
+            if (!value.EndsWith(")", StringComparison.Ordinal))
+            {
+                throw new CompileException($"Unterminated '@(' expression in <{tag}> {attrName} at line {line}: '{raw}'.");
+            }
+            expr = value.Substring(2, value.Length - 3).Trim();
+        }
+        else if (value.StartsWith("@", StringComparison.Ordinal))
+        {
+            expr = value[1..].Trim();
+        }
+        else
+        {
+            expr = value;
+        }
+        if (!Regex.IsMatch(expr, @"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"))
+        {
+            throw new CompileException($"<{tag}> {attrName} must be a WXML-safe data path or @expression at line {line}: '{raw}'. Complex expressions require @code/csharpTemplates template lowering.");
+        }
+        expr = Expr.Validate(expr, $"<{tag}> {attrName} at line {line}");
+        if (expr.IndexOfAny(new[] { '"', '{', '}', '<', '>' }) >= 0)
+        {
+            throw new CompileException($"<{tag}> {attrName} expression contains characters unsafe for WXML at line {line}: '{raw}'.");
+        }
+        return expr;
+    }
+
+    private static string ParseAwauiChartBool(string raw, string attrName, string tag, int line)
+    {
+        string value = raw.Trim();
+        if (value.Length == 0)
+        {
+            throw new CompileException($"<{tag}> {attrName} must not be empty at line {line}.");
+        }
+        if (value.StartsWith("@", StringComparison.Ordinal))
+        {
+            return "{{" + EscapeMustacheExpr(ParseAwauiChartBinding(value, attrName, tag, line)) + "}}";
+        }
+        if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase))
+        {
+            return "{{" + value.ToLowerInvariant() + "}}";
+        }
+        throw new CompileException($"<{tag}> {attrName} must be true, false or an @expression at line {line}: '{raw}'.");
+    }
+
+    private static string ParseAwauiChartNumber(string raw, string attrName, string tag, int line, bool positiveOnly = false)
+    {
+        string value = raw.Trim();
+        if (value.Length == 0)
+        {
+            throw new CompileException($"<{tag}> {attrName} must not be empty at line {line}.");
+        }
+        if (value.StartsWith("@", StringComparison.Ordinal))
+        {
+            return "{{" + EscapeMustacheExpr(ParseAwauiChartBinding(value, attrName, tag, line)) + "}}";
+        }
+        string numeric = value.TrimEnd('f', 'F', 'd', 'D', 'm', 'M');
+        if (!Regex.IsMatch(numeric, @"^-?\d+(\.\d+)?$")
+            || !double.TryParse(numeric, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double n)
+            || double.IsNaN(n) || double.IsInfinity(n))
+        {
+            throw new CompileException($"<{tag}> {attrName} must be a number or an @expression at line {line}: '{raw}'.");
+        }
+        if (n < 0)
+        {
+            throw new CompileException($"<{tag}> {attrName} must not be negative at line {line}: '{raw}'.");
+        }
+        if (positiveOnly && n <= 0)
+        {
+            throw new CompileException($"<{tag}> {attrName} must be a positive number at line {line}: '{raw}'.");
+        }
+        return "{{" + n.ToString("0.############", System.Globalization.CultureInfo.InvariantCulture) + "}}";
+    }
+
+    private static string ParseAwauiChartPadding(string raw, string tag, int line)
+    {
+        string value = raw.Trim();
+        if (value.StartsWith("@", StringComparison.Ordinal))
+        {
+            return "{{" + EscapeMustacheExpr(ParseAwauiChartBinding(value, "Padding", tag, line)) + "}}";
+        }
+        string numeric = value.TrimEnd('f', 'F', 'd', 'D', 'm', 'M');
+        if (!Regex.IsMatch(numeric, @"^\d+(\.\d+)?$")
+            || !double.TryParse(numeric, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double n)
+            || double.IsNaN(n) || double.IsInfinity(n))
+        {
+            throw new CompileException($"<{tag}> Padding must be a non-negative number, a WXML-safe @expression or @(new ChartPadding(...)) at line {line}: '{raw}'.");
+        }
+        return "{{" + n.ToString("0.############", System.Globalization.CultureInfo.InvariantCulture) + "}}";
     }
 
     private static string ParseChartData(string raw, int line)
